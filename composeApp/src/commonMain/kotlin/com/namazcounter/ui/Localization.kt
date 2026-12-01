@@ -1,0 +1,869 @@
+package com.namazcounter.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.namazcounter.domain.Posture
+
+/**
+ * Supported Languages: English, Urdu (اردو), Hindi (हिन्दी), Arabic (العربية).
+ */
+enum class AppLanguage(val code: String, val displayName: String, val nativeName: String, val isRtl: Boolean) {
+    ENGLISH("en", "English", "English", false),
+    URDU("ur", "Urdu", "اردو", true),
+    HINDI("hi", "Hindi", "हिन्दी", false),
+    ARABIC("ar", "Arabic", "العربية", true)
+}
+
+/**
+ * Type-safe string dictionary for complete multi-language localization.
+ */
+data class AppStrings(
+    // App Branding
+    val appName: String,
+    val appSubtitle: String,
+
+    // Navigation & Tabs
+    val fardTab: String,
+    val sunnahTab: String,
+    val historyTab: String,
+    val skip: String,
+    val continueButton: String,
+    val startPraying: String,
+    val allowCamera: String,
+    val cameraAccessReady: String,
+
+    // Quick Start & Custom Session
+    val quickStart: String,
+    val begin: String,
+    val customSession: String,
+    val rakatsLabel: String,
+    val start: String,
+    val rakatsPrayedSuffix: String,
+    val savedPrayerHistory: String,
+    val historySubtitle: String,
+    val sujudSahwNoted: String,
+
+    // Prayers
+    val fajrName: String,
+    val fajrDetail: String,
+    val dhuhrName: String,
+    val dhuhrDetail: String,
+    val asrName: String,
+    val asrDetail: String,
+    val maghribName: String,
+    val maghribDetail: String,
+    val ishaName: String,
+    val ishaDetail: String,
+    val jumuahName: String,
+    val jumuahDetail: String,
+    val tahajjudName: String,
+    val tahajjudDetail: String,
+    val duhaName: String,
+    val duhaDetail: String,
+    val witrName: String,
+    val witrDetail: String,
+    val sunnah2Name: String,
+    val sunnah2Detail: String,
+    val sunnah4Name: String,
+    val sunnah4Detail: String,
+    val taraweehName: String,
+    val taraweehDetail: String,
+    val customPrayerName: String,
+
+    // Postures
+    val qiyam: String,
+    val ruku: String,
+    val sajda: String,
+    val sajda1: String,
+    val jalsa: String,
+    val sajda2: String,
+    val sujudSahw: String,
+
+    // Onboarding Slide 1 (Doubt Resolution)
+    val slide1Title: String,
+    val slide1Desc: String,
+    val slide1Tag1: String,
+    val slide1Tag2: String,
+    val slide1RakatProgress: String,
+    val slide1RakatConfirmed: String,
+    val slide1Resolving: String,
+    val slide1VerifiedBadge: String,
+    val slide1DoubtBadge: String,
+    val slide1TrackingBadge: String,
+
+    // Onboarding Slide 2 (Omission Tracking)
+    val slide2Title: String,
+    val slide2Desc: String,
+    val slide2Tag1: String,
+    val slide2Tag2: String,
+    val slide2QiyamAlign: String,
+    val slide2RukuDetected: String,
+    val slide2SajdaDetected: String,
+    val slide2AlertBadge: String,
+
+    // Onboarding Slide 3 (Setup & Framing)
+    val slide3Title: String,
+    val slide3Desc: String,
+    val slide3Tag1: String,
+    val slide3Tag2: String,
+    val slide3Distance: String,
+    val slide3AutoZoomActive: String,
+    val slide3TooClose: String,
+    val slide3Step1: String,
+    val slide3Step2: String,
+    val slide3Step3: String,
+
+    // Onboarding Slide 4 (Privacy)
+    val slide4Title: String,
+    val slide4Desc: String,
+    val slide4Tag1: String,
+    val slide4Tag2: String,
+    val slide4PrivacyBadge: String,
+
+    // Camera HUD & Guidance
+    val inFrame: String,
+    val stepBack: String,
+    val rakatsCompleted: String,
+    val rakatSequence: String,
+    val completedOf: String,
+    val standingStepBack: String,
+    val standingStandUpright: String,
+    val standingStandingUpright: String,
+    val standingBowingDetected: String,
+    val standingStraighten: String,
+    val standingSajda1Detected: String,
+    val standingSitUpright: String,
+    val standingDropSajda2: String,
+    val standingSajda2Done: String,
+    val standingCompleted: String,
+    val scanningForWorshipper: String,
+    val resetButton: String,
+    val missedRukuWarning: String,
+    val matchWaiting: String,
+    val matchFewer: String,
+    val matchComplete: String,
+    val matchExtra: String,
+    val cameraFlip: String,
+    val cameraRear: String,
+    val dateToday: String,
+    val dateYesterday: String,
+    val dateJustNow: String
+)
+
+val EnglishStrings = AppStrings(
+    appName = "Namaz Counter",
+    appSubtitle = "AI Vision Engine",
+    fardTab = "Fard",
+    sunnahTab = "Sunnah",
+    historyTab = "History",
+    skip = "Skip",
+    continueButton = "Continue",
+    startPraying = "Start Praying",
+    allowCamera = "Allow Camera",
+    cameraAccessReady = "Camera Access Ready ✓",
+    quickStart = "QUICK START",
+    begin = "Begin →",
+    customSession = "Custom Session",
+    rakatsLabel = "Rakats",
+    start = "Start",
+    rakatsPrayedSuffix = "Rakats Prayed",
+    savedPrayerHistory = "SAVED PRAYER HISTORY",
+    historySubtitle = "Keep track of every prayer and rakat completed",
+    sujudSahwNoted = "⚠️ Sujud Sahw noted",
+
+    fajrName = "Fajr",
+    fajrDetail = "2 Rakats Fard (Dawn)",
+    dhuhrName = "Dhuhr",
+    dhuhrDetail = "4 Rakats Fard (Noon)",
+    asrName = "Asr",
+    asrDetail = "4 Rakats Fard (Afternoon)",
+    maghribName = "Maghrib",
+    maghribDetail = "3 Rakats Fard (Sunset)",
+    ishaName = "Isha",
+    ishaDetail = "4 Rakats Fard (Night)",
+    jumuahName = "Jumu'ah",
+    jumuahDetail = "2 Rakats Fard (Friday Congregational)",
+    tahajjudName = "Tahajjud",
+    tahajjudDetail = "2 Rakats Nafl (Night Vigil)",
+    duhaName = "Duha",
+    duhaDetail = "2 Rakats Nafl (Forenoon / Chasht)",
+    witrName = "Witr",
+    witrDetail = "3 Rakats Wajib (Night)",
+    sunnah2Name = "Sunnah / Nafl (2)",
+    sunnah2Detail = "2 Rakats Sunnah or Nafl",
+    sunnah4Name = "Sunnah (4)",
+    sunnah4Detail = "4 Rakats Sunnah Mu'akkadah",
+    taraweehName = "Taraweeh",
+    taraweehDetail = "2 Rakats Ramadan night prayer",
+    customPrayerName = "Custom Prayer",
+
+    qiyam = "Qiyam",
+    ruku = "Ruku",
+    sajda = "Sajda",
+    sajda1 = "Sajda 1",
+    jalsa = "Jalsa",
+    sajda2 = "Sajda 2",
+    sujudSahw = "Sujud Sahw",
+
+    slide1Title = "Did You Miss Your Rakat?",
+    slide1Desc = "Was that rakat 2 or 3? Did you perform one sajda or two? Glance at the screen anytime or verify your count at the end with 100% peace of mind.",
+    slide1Tag1 = "Resolves Prayer Doubt",
+    slide1Tag2 = "Check at the End",
+    slide1RakatProgress = "Rakat 2 in Progress",
+    slide1RakatConfirmed = "Rakat 2 Confirmed ✓",
+    slide1Resolving = "Resolving Count...",
+    slide1VerifiedBadge = "✓ AI Verified: Exactly 2 Rakats Counted • Zero Doubt",
+    slide1DoubtBadge = "🤔 Prayer Doubt: Was that Rakat 2 or 3? Glance to verify",
+    slide1TrackingBadge = "Tracking Rakat 2 • 0 Skipped Postures • Full Peace of Mind",
+
+    slide2Title = "Did You Miss Anything?",
+    slide2Desc = "AI monitors each sacred posture (Qiyam ➔ Ruku ➔ Sajda). If a ruku or sajda is accidentally skipped, the app alerts you so you can perform Sujud Sahw with certainty.",
+    slide2Tag1 = "Ruku & Sajda Checks",
+    slide2Tag2 = "Omission Warnings",
+    slide2QiyamAlign = "Standing (Qiyam) • 180° Vertical Spine Align ✓",
+    slide2RukuDetected = "Bowing (Ruku) • 90° Flat Back Detected ✓",
+    slide2SajdaDetected = "Prostration (Sajda) • 7 Touch Points Verified ✓",
+    slide2AlertBadge = "⚠️ Skipped Ruku Detected ➔ Reminder: Perform Sujud Sahw at End",
+
+    slide3Title = "Place in Corner & Pray",
+    slide3Desc = "Prop your phone in the corner, start the app, and walk back onto your mussalla (prayer mat). The camera locks focus ~1.5m around you so every prayer action is tracked accurately without background distractions.",
+    slide3Tag1 = "Corner Placement",
+    slide3Tag2 = "1.5m Mussalla Focus",
+    slide3Distance = "◄---- 1.5m – 2m to Mussalla ----►",
+    slide3AutoZoomActive = "✓ Focused on Mussalla (~1.5m Focus • No Distractions)",
+    slide3TooClose = "Step onto your mussalla to begin",
+    slide3Step1 = "1. Place phone in corner & start app",
+    slide3Step2 = "2. Walk back onto your mussalla",
+    slide3Step3 = "3. 1.5m focus locked on you • Ready to pray ✓",
+
+    slide4Title = "Camera Permission",
+    slide4Desc = "Camera access is needed solely for live posture detection. All frames are processed in volatile memory on your phone and discarded immediately.",
+    slide4Tag1 = "100% Offline",
+    slide4Tag2 = "No Video Saved",
+    slide4PrivacyBadge = "🔒 100% On-Device Inference • 0 Frames Saved • Zero Internet Needed",
+
+    inFrame = "In Frame",
+    stepBack = "Step Back",
+    rakatsCompleted = "RAKATS COMPLETED",
+    rakatSequence = "RAKAT SEQUENCE",
+    completedOf = "%d / 5 Completed",
+    standingStepBack = "Step back 2–3 m into frame",
+    standingStandUpright = "Stand upright to begin (Qiyam)",
+    standingStandingUpright = "Standing upright (Qiyam)",
+    standingBowingDetected = "Bowing (Ruku) detected",
+    standingStraighten = "Straighten up, then go to Sajda",
+    standingSajda1Detected = "1st Sajda detected",
+    standingSitUpright = "Sit upright (Jalsa)",
+    standingDropSajda2 = "Drop into 2nd Sajda",
+    standingSajda2Done = "2nd Sajda complete ✓",
+    standingCompleted = "Prayer Completed • Alhamdulillah!",
+    scanningForWorshipper = "Scanning for worshipper",
+    resetButton = "Reset",
+    missedRukuWarning = "⚠️ %d rakat(s) missed ruku — Plan Sujud Sahw",
+    matchWaiting = "Waiting for prayer to begin",
+    matchFewer = "%d more rakat(s) to go",
+    matchComplete = "Matched — %d rakats complete! Alhamdulillah",
+    matchExtra = "Extra rakat detected (%d over)",
+    cameraFlip = "Flip ↺",
+    cameraRear = "Rear ↺",
+    dateToday = "Today",
+    dateYesterday = "Yesterday",
+    dateJustNow = "Just now"
+)
+
+val UrduStrings = AppStrings(
+    appName = "نماز کاؤنٹر",
+    appSubtitle = "اے آئی وژن انجن",
+    fardTab = "فرض",
+    sunnahTab = "سنت",
+    historyTab = "تاریخ",
+    skip = "چھوڑیں",
+    continueButton = "جاری رکھیں",
+    startPraying = "نماز شروع کریں",
+    allowCamera = "کیمرہ کی اجازت دیں",
+    cameraAccessReady = "کیمرہ تیار ہے ✓",
+    quickStart = "فوری شروع",
+    begin = "شروع کریں ←",
+    customSession = "حسب ضرورت نماز",
+    rakatsLabel = "رکعات",
+    start = "شروع",
+    rakatsPrayedSuffix = "رکعات ادا کیں",
+    savedPrayerHistory = "محفوظ نماز کی تاریخ",
+    historySubtitle = "ہر نماز اور مکمل رکعت کا حساب رکھیں",
+    sujudSahwNoted = "⚠️ سجدہ سہو درج ہوا",
+
+    fajrName = "فجر",
+    fajrDetail = "2 رکعت فرض (صبح صادق)",
+    dhuhrName = "ظہر",
+    dhuhrDetail = "4 رکعت فرض (دوپہر)",
+    asrName = "عصر",
+    asrDetail = "4 رکعت فرض (سہ پہر)",
+    maghribName = "مغرب",
+    maghribDetail = "3 رکعت فرض (غروب آفتاب)",
+    ishaName = "عشاء",
+    ishaDetail = "4 رکعت فرض (رات)",
+    jumuahName = "جمعہ",
+    jumuahDetail = "2 رکعت فرض (نماز جمعہ)",
+    tahajjudName = "تہجد",
+    tahajjudDetail = "2 رکعت نفل (رات کا آخری پہر)",
+    duhaName = "ضحیٰ",
+    duhaDetail = "2 رکعت نفل (چاشت)",
+    witrName = "وتر",
+    witrDetail = "3 رکعت واجب (رات)",
+    sunnah2Name = "سنت / نفل (2)",
+    sunnah2Detail = "2 رکعت سنت یا نفل",
+    sunnah4Name = "سنت موکدہ (4)",
+    sunnah4Detail = "4 رکعت سنت موکدہ",
+    taraweehName = "تراویح",
+    taraweehDetail = "2 رکعت قیام رمضان",
+    customPrayerName = "حسب ضرورت نماز",
+
+    qiyam = "قیام",
+    ruku = "رکوع",
+    sajda = "سجدہ",
+    sajda1 = "پہلا سجدہ",
+    jalsa = "جلسہ",
+    sajda2 = "دوسرا سجدہ",
+    sujudSahw = "سجدہ سہو",
+
+    slide1Title = "کیا آپ رکعت بھول گئے؟",
+    slide1Desc = "کیا وہ دوسری رکعت تھی یا تیسری؟ کیا ایک سجدہ کیا یا دو؟ اطمینان کے ساتھ دوران نماز اسکرین دیکھیں یا آخر میں تصدیق کریں۔",
+    slide1Tag1 = "شک کا ازالہ",
+    slide1Tag2 = "آخر میں تصدیق",
+    slide1RakatProgress = "دوسری رکعت جاری ہے",
+    slide1RakatConfirmed = "دوسری رکعت کی تصدیق ہو گئی ✓",
+    slide1Resolving = "تعداد کی تصدیق جاری ہے...",
+    slide1VerifiedBadge = "✓ اے آئی تصدیق: بلکل 2 رکعتیں مکمل • بغیر کسی شک کے",
+    slide1DoubtBadge = "🤔 نماز میں شک: کیا رکعت 2 تھی یا 3؟ تصدیق کریں",
+    slide1TrackingBadge = "دوسری رکعت جاری • کوئی رکن نہیں چھوٹا • مکمل اطمینان",
+
+    slide2Title = "کیا آپ سے کوئی رکن چھوٹ گیا؟",
+    slide2Desc = "اے آئی نماز کے ہر رکن کی نگرانی کرتا ہے (قیام ➔ رکوع ➔ سجدہ)۔ اگر غلطی سے کوئی رکن چھوٹ جائے تو ایپ الرٹ کرتی ہے تاکہ آپ سجدہ سہو ادا کر سکیں۔",
+    slide2Tag1 = "رکوع اور سجدے کی تصدیق",
+    slide2Tag2 = "چھوٹنے پر الرٹ",
+    slide2QiyamAlign = "حالت قیام • سیدھی کمر کی تصدیق 180° ✓",
+    slide2RukuDetected = "حالت رکوع • 90° مکمل جھکاؤ کی تصدیق ✓",
+    slide2SajdaDetected = "حالت سجدہ • 7 اعضاء پر مکمل سجدہ ✓",
+    slide2AlertBadge = "⚠️ رکوع چھوٹ گیا ➔ یاد دہانی: نماز کے آخر میں سجدہ سہو ادا کریں",
+
+    slide3Title = "کونے میں فون رکھیں اور نماز پڑھیں",
+    slide3Desc = "اپنا فون کمرے کے کونے میں رکھیں، ایپ آن کریں، اور مصلے پر تشریف لے جائیں۔ کیمرہ مصلے کے ارد گرد 1.5 میٹر فوکس کر کے قیام سے سجدے تک بغیر کسی رکاوٹ کے گنتی کرتا ہے۔",
+    slide3Tag1 = "کونے میں فون",
+    slide3Tag2 = "مصلے پر 1.5m فوکس",
+    slide3Distance = "◄---- 1.5 تا 2 میٹر فاصلہ مصلے تک ----►",
+    slide3AutoZoomActive = "✓ مصلے پر فوکس (1.5 میٹر کا محفوظ دائرہ • مکمل یکسوئی)",
+    slide3TooClose = "نماز شروع کرنے کے لیے مصلے پر تشریف لائیں",
+    slide3Step1 = "1. فون کونے میں رکھیں اور ایپ شروع کریں",
+    slide3Step2 = "2. پیچھے مصلے پر تشریف لے جائیں",
+    slide3Step3 = "3. مصلے پر 1.5m فوکس مکمل • نماز کے لیے تیار ✓",
+
+    slide4Title = "کیمرہ کی اجازت",
+    slide4Desc = "کیمرے کی اجازت صرف حالت نماز کی شناخت کے لیے درکار ہے۔ تمام فریمز فون کی ریم میں پروسیس ہوتے ہیں اور فوراً ختم کر دیے جاتے ہیں۔",
+    slide4Tag1 = "100% آف لائن",
+    slide4Tag2 = "کوئی ویڈیو محفوظ نہیں",
+    slide4PrivacyBadge = "🔒 100% آن ڈیوائس پروسیسنگ • کوئی فریم محفوظ نہیں • انٹرنیٹ کی ضرورت نہیں",
+
+    inFrame = "فریم میں موجود",
+    stepBack = "پیچھے ہٹیں",
+    rakatsCompleted = "مکمل رکعات",
+    rakatSequence = "رکعت کے ارکان",
+    completedOf = "%d / 5 مکمل",
+    standingStepBack = "فریم میں آنے کے لیے 2 سے 3 میٹر پیچھے ہٹیں",
+    standingStandUpright = "شروع کرنے کے لیے سیدھے کھڑے ہوں (قیام)",
+    standingStandingUpright = "حالت قیام (قیام)",
+    standingBowingDetected = "رکوع کی شناخت ہو گئی",
+    standingStraighten = "سیدھے کھڑے ہوں، پھر سجدے میں جائیں",
+    standingSajda1Detected = "پہلا سجدہ مکمل",
+    standingSitUpright = "سیدھے بیٹھیں (جلسہ)",
+    standingDropSajda2 = "دوسرے سجدے میں جائیں",
+    standingSajda2Done = "دوسرا سجدہ مکمل ✓",
+    standingCompleted = "نماز مکمل ہو گئی • الحمد للہ!",
+    scanningForWorshipper = "نمازی کی تلاش جاری ہے",
+    resetButton = "دوبارہ",
+    missedRukuWarning = "⚠️ %d رکعت میں رکوع چھوٹا — سجدہ سہو کا ارادہ کریں",
+    matchWaiting = "نماز شروع ہونے کا انتظار ہے",
+    matchFewer = "%d مزید رکعتیں باقی ہیں",
+    matchComplete = "مبارک ہو — %d رکعات مکمل ہو گئیں! الحمد للہ",
+    matchExtra = "اضافی رکعت کی نشاندہی (%d زیادہ)",
+    cameraFlip = "کیمرہ بدلیں ↺",
+    cameraRear = "پچھلا کیمرہ ↺",
+    dateToday = "آج",
+    dateYesterday = "گزشتہ روز",
+    dateJustNow = "ابھی ابھی"
+)
+
+val HindiStrings = AppStrings(
+    appName = "नमाज़ काउंटर",
+    appSubtitle = "एआई विज़न इंजन",
+    fardTab = "फ़र्ज़",
+    sunnahTab = "सुन्नत",
+    historyTab = "इतिहास",
+    skip = "छोड़ें",
+    continueButton = "आगे बढ़ें",
+    startPraying = "नमाज़ शुरू करें",
+    allowCamera = "कैमरा अनुमति दें",
+    cameraAccessReady = "कैमरा तैयार है ✓",
+    quickStart = "त्वरित प्रारंभ",
+    begin = "शुरू करें →",
+    customSession = "कस्टम सत्र",
+    rakatsLabel = "रकात",
+    start = "शुरू",
+    rakatsPrayedSuffix = "रकात पढ़ी गई",
+    savedPrayerHistory = "सहेजा गया नमाज़ इतिहास",
+    historySubtitle = "हर नमाज़ और पूरी रकात का हिसाब रखें",
+    sujudSahwNoted = "⚠️ सजदा सहव दर्ज",
+
+    fajrName = "फ़ज्र",
+    fajrDetail = "2 रकात फ़र्ज़ (भोर)",
+    dhuhrName = "ज़ुहर",
+    dhuhrDetail = "4 रकात फ़र्ज़ (दोपहर)",
+    asrName = "असर",
+    asrDetail = "4 रकात फ़र्ज़ (तीसरा पहर)",
+    maghribName = "मग़रिब",
+    maghribDetail = "3 रकात फ़र्ज़ (सूर्यास्त)",
+    ishaName = "इशा",
+    ishaDetail = "4 रकात फ़र्ज़ (रात)",
+    jumuahName = "जुमा",
+    jumuahDetail = "2 रकात फ़र्ज़ (शुक्रवार की सामूहिक नमाज़)",
+    tahajjudName = "तहज्जुद",
+    tahajjudDetail = "2 रकात नफ़्ल (रात की नमाज़)",
+    duhaName = "दुहा",
+    duhaDetail = "2 रकात नफ़्ल (चाश्त)",
+    witrName = "वित्र",
+    witrDetail = "3 रकात वाजिब (रात)",
+    sunnah2Name = "सुन्नत / नफ़्ल (2)",
+    sunnah2Detail = "2 रकात सुन्नत या नफ़्ल",
+    sunnah4Name = "सुन्नत (4)",
+    sunnah4Detail = "4 रकात सुन्नत मोअक्कदा",
+    taraweehName = "तरावीह",
+    taraweehDetail = "2 रकात रमज़ान की नमाज़",
+    customPrayerName = "कस्टम नमाज़",
+
+    qiyam = "क़ियाम",
+    ruku = "रुकू",
+    sajda = "सजदा",
+    sajda1 = "सजदा 1",
+    jalsa = "जलसा",
+    sajda2 = "सजदा 2",
+    sujudSahw = "सजदा सहव",
+
+    slide1Title = "क्या आप रकात भूल गए?",
+    slide1Desc = "क्या वह रकात 2 थी या 3? क्या आपने एक सजदा किया या दो? मन की पूरी शांति के साथ स्क्रीन देखें या अंत में सत्यापित करें।",
+    slide1Tag1 = "नमाज़ का संशय दूर",
+    slide1Tag2 = "अंत में जांचें",
+    slide1RakatProgress = "रकात 2 प्रगति पर है",
+    slide1RakatConfirmed = "रकात 2 सत्यापित ✓",
+    slide1Resolving = "गिनती की पुष्टि हो रही है...",
+    slide1VerifiedBadge = "✓ एआई द्वारा सत्यापित: ठीक 2 रकात पूरी • कोई संशय नहीं",
+    slide1DoubtBadge = "🤔 नमाज़ में संशय: क्या रकात 2 थी या 3? जांचें",
+    slide1TrackingBadge = "रकात 2 ट्रैक की जा रही है • कोई मुद्रा नहीं छूटी • पूर्ण शांति",
+
+    slide2Title = "क्या आपसे कुछ छूट गया?",
+    slide2Desc = "एआई हर पवित्र मुद्रा (क़ियाम ➔ रुकू ➔ सजदा) की निगरानी करता है। यदि रुकू या सजदा छूट जाता है, तो ऐप अलर्ट करता है ताकि आप सजदा सहव कर सकें।",
+    slide2Tag1 = "रुकू और सजदा जांच",
+    slide2Tag2 = "छूटने पर चेतावनी",
+    slide2QiyamAlign = "खड़े होना (क़ियाम) • 180° सीधी रीढ़ का संरेखण ✓",
+    slide2RukuDetected = "झुकना (रुकू) • 90° समतल पीठ का पता चला ✓",
+    slide2SajdaDetected = "दंडवत (सजदा) • 7 संपर्क बिंदुओं की पुष्टि ✓",
+    slide2AlertBadge = "⚠️ रुकू छूट गया ➔ ध्यान दें: नमाज़ के अंत में सजदा सहव करें",
+
+    slide3Title = "कोने में फोन रखें और नमाज़ पढ़ें",
+    slide3Desc = "अपना फोन कोने में रखें, ऐप चालू करें, और मुसल्ले (जा-नमाज़) पर जाएं। कैमरा आपके चारों ओर 1.5 मीटर के दायरे में फोकस रखता है ताकि हर रकअत बिना किसी भटकाव के सही गिनी जा सके।",
+    slide3Tag1 = "कोने में फोन सेटअप",
+    slide3Tag2 = "मुसल्ले पर 1.5m फोकस",
+    slide3Distance = "◄---- मुसल्ले तक 1.5 से 2 मीटर दूरी ----►",
+    slide3AutoZoomActive = "✓ मुसल्ले पर फोकस (1.5 मीटर क्षेत्र • बिना किसी भटकाव के)",
+    slide3TooClose = "शुरू करने के लिए मुसल्ले पर आएं",
+    slide3Step1 = "1. कोने में फोन रखें और ऐप चालू करें",
+    slide3Step2 = "2. पीछे मुसल्ले (जा-नमाज़) पर जाएं",
+    slide3Step3 = "3. 1.5 मीटर का सटीक फोकस • नमाज़ के लिए तैयार ✓",
+
+    slide4Title = "कैमरा अनुमति",
+    slide4Desc = "कैमरा एक्सेस की आवश्यकता केवल नमाज़ की मुद्राओं का पता लगाने के लिए है। सभी फ्रेम फोन की रैम में प्रोसेस होते हैं और तुरंत हटा दिए जाते हैं।",
+    slide4Tag1 = "100% ऑफ़लाइन",
+    slide4Tag2 = "कोई वीडियो सहेजा नहीं जाता",
+    slide4PrivacyBadge = "🔒 100% ऑन-डिवाइस इन्फ़रेंस • कोई फ्रेम सहेजा नहीं जाता • इंटरनेट की आवश्यकता नहीं",
+
+    inFrame = "फ़्रेम में",
+    stepBack = "पीछे हटें",
+    rakatsCompleted = "रकात पूर्ण",
+    rakatSequence = "रकात क्रम",
+    completedOf = "%d / 5 पूर्ण",
+    standingStepBack = "फ़्रेम में आने के लिए 2–3 मीटर पीछे हटें",
+    standingStandUpright = "शुरू करने के लिए सीधे खड़े हों (क़ियाम)",
+    standingStandingUpright = "सीधे खड़े हैं (क़ियाम)",
+    standingBowingDetected = "रुकू का पता चला",
+    standingStraighten = "सीधे हों, फिर सजदे में जाएं",
+    standingSajda1Detected = "पहला सजदा पहचाना गया",
+    standingSitUpright = "सीधे बैठें (जलसा)",
+    standingDropSajda2 = "दूसरे सजदे में जाएं",
+    standingSajda2Done = "दूसरा सजदा पूर्ण ✓",
+    standingCompleted = "नमाज़ पूर्ण हुई • अल्हम्दुलिल्लाह!",
+    scanningForWorshipper = "नमाज़ी को खोजा जा रहा है",
+    resetButton = "रीसेट",
+    missedRukuWarning = "⚠️ %d रकात में रुकू छूटा — सजदा सहव करें",
+    matchWaiting = "नमाज़ शुरू होने की प्रतीक्षा है",
+    matchFewer = "%d और रकात शेष हैं",
+    matchComplete = "बधाई — %d रकात पूर्ण! अल्हम्दुलिल्लाह",
+    matchExtra = "अतिरिक्त रकात पहचानी गई (%d अधिक)",
+    cameraFlip = "कैमरा बदलें ↺",
+    cameraRear = "पिछला कैमरा ↺",
+    dateToday = "आज",
+    dateYesterday = "कल",
+    dateJustNow = "अभी-अभी"
+)
+
+val ArabicStrings = AppStrings(
+    appName = "عداد الصلاة",
+    appSubtitle = "محرك الرؤية الذكي",
+    fardTab = "فرض",
+    sunnahTab = "سنة",
+    historyTab = "السجل",
+    skip = "تخطي",
+    continueButton = "متابعة",
+    startPraying = "ابدأ الصلاة",
+    allowCamera = "السماح للكاميرا",
+    cameraAccessReady = "الكاميرا جاهزة ✓",
+    quickStart = "البدء السريع",
+    begin = "ابدأ ←",
+    customSession = "جلسة مخصصة",
+    rakatsLabel = "ركعات",
+    start = "ابدأ",
+    rakatsPrayedSuffix = "ركعات مؤداة",
+    savedPrayerHistory = "سجل الصلوات المحفوظ",
+    historySubtitle = "تتبع كل صلاة وركعة مكتملة",
+    sujudSahwNoted = "⚠️ سجود السهو مطلوب",
+
+    fajrName = "الفجر",
+    fajrDetail = "ركعتان فرض (الفجر)",
+    dhuhrName = "الظهر",
+    dhuhrDetail = "4 ركعات فرض (الظهيرة)",
+    asrName = "العصر",
+    asrDetail = "4 ركعات فرض (العصر)",
+    maghribName = "المغرب",
+    maghribDetail = "3 ركعات فرض (الغروب)",
+    ishaName = "العشاء",
+    ishaDetail = "4 ركعات فرض (الليل)",
+    jumuahName = "الجمعة",
+    jumuahDetail = "ركعتان فرض (صلاة الجمعة)",
+    tahajjudName = "التهجد",
+    tahajjudDetail = "ركعتان نفل (قيام الليل)",
+    duhaName = "الضحى",
+    duhaDetail = "ركعتان نفل (صلاة الضحى)",
+    witrName = "الوتر",
+    witrDetail = "3 ركعات واجب (الوتر)",
+    sunnah2Name = "سنة / نفل (2)",
+    sunnah2Detail = "ركعتان سنة أو نفل",
+    sunnah4Name = "سنة راتبة (4)",
+    sunnah4Detail = "4 ركعات سنة مؤكدة",
+    taraweehName = "التراويح",
+    taraweehDetail = "ركعتان قيام رمضان",
+    customPrayerName = "صلاة مخصصة",
+
+    qiyam = "قيام",
+    ruku = "ركوع",
+    sajda = "سجود",
+    sajda1 = "السجدة 1",
+    jalsa = "جلسة",
+    sajda2 = "السجدة 2",
+    sujudSahw = "سجود السهو",
+
+    slide1Title = "هل نسيت ركعتك؟",
+    slide1Desc = "هل كانت تلك الركعة الثانية أم الثالثة؟ هل سجدت سجدة واحدة أم اثنتين؟ انظر إلى الشاشة في أي وقت أو تأكد في النهاية براحة بال تامة.",
+    slide1Tag1 = "يزيل الشك في الصلاة",
+    slide1Tag2 = "تحقق في النهاية",
+    slide1RakatProgress = "الركعة 2 قيد الأداء",
+    slide1RakatConfirmed = "تم تأكيد الركعة 2 ✓",
+    slide1Resolving = "جاري التحقق من العدد...",
+    slide1VerifiedBadge = "✓ تم التحقق بالذكاء الاصطناعي: ركعتان بالضبط • لا شك",
+    slide1DoubtBadge = "🤔 شك في الصلاة: هل هي الركعة 2 أم 3؟ انظر للتأكد",
+    slide1TrackingBadge = "متابعة الركعة 2 • لم يفُت أي ركن • طمأنينة تامة",
+
+    slide2Title = "هل نسيت شيئاً من الأركان؟",
+    slide2Desc = "يراقب الذكاء الاصطناعي كل ركن (قيام ➔ ركوع ➔ سجود). إذا فاتك ركوع أو سجود سهواً، سينبهك التطبيق لتأدية سجود السهو بيقين.",
+    slide2Tag1 = "فحص الركوع والسجود",
+    slide2Tag2 = "تنبيهات السهو",
+    slide2QiyamAlign = "القيام • محاذاة عمودية مستقيمة 180° ✓",
+    slide2RukuDetected = "الركوع • تم رصد استواء الظهر 90° ✓",
+    slide2SajdaDetected = "السجود • تم التحقق من الأعضاء السبعة ✓",
+    slide2AlertBadge = "⚠️ ركوع فائت ➔ تذكير: يجب أداء سجود السهو في نهاية الصلاة",
+
+    slide3Title = "ضع الهاتف في الزاوية وابدأ الصلاة",
+    slide3Desc = "ضع هاتفك في زاوية الغرفة، وشغّل التطبيق، ثم ارجع إلى سجادة الصلاة (المصلى). تركز الكاميرا بذكاء على مساحة 1.5 متر حولك لتتبع كل ركعة بدقة دون أي تشتيت.",
+    slide3Tag1 = "وضع الهاتف في الزاوية",
+    slide3Tag2 = "تركيز 1.5م على المصلى",
+    slide3Distance = "◄---- مسافة 1.5 - 2 متر إلى المصلى ----►",
+    slide3AutoZoomActive = "✓ التركيز على المصلى (نطاق 1.5 متر • صلاة بدون تشتيت)",
+    slide3TooClose = "ارجع إلى سجادة الصلاة للبدء",
+    slide3Step1 = "1. ضع الهاتف في الزاوية وشغّل التطبيق",
+    slide3Step2 = "2. ارجع واقفاً على سجادة الصلاة (المصلى)",
+    slide3Step3 = "3. تم التركيز على نطاق 1.5م • جاهز للصلاة ✓",
+
+    slide4Title = "إذن الكاميرا",
+    slide4Desc = "إذن الكاميرا مطلوب فقط لاكتشاف وضعية الصلاة مباشرة. تتم معالجة جميع الإطارات في الذاكرة المؤقتة لهاتفك ويتم حذفها فوراً.",
+    slide4Tag1 = "100% بدون إنترنت",
+    slide4Tag2 = "لا يتم حفظ أي فيديو",
+    slide4PrivacyBadge = "🔒 معالجة 100% داخل الجهاز • لا يتم حفظ أي إطار • لا حاجة للإنترنت",
+
+    inFrame = "داخل الإطار",
+    stepBack = "تراجع للخلف",
+    rakatsCompleted = "الركعات المكتملة",
+    rakatSequence = "ترتيب الركعة",
+    completedOf = "%d / 5 مكتملة",
+    standingStepBack = "تراجع 2-3 أمتار داخل الإطار",
+    standingStandUpright = "قف معتدلاً للبدء (قيام)",
+    standingStandingUpright = "القيام المعتدل (قيام)",
+    standingBowingDetected = "تم اكتشاف الركوع",
+    standingStraighten = "اعتدل قائماً، ثم اهبط للسجود",
+    standingSajda1Detected = "تم اكتشاف السجدة الأولى",
+    standingSitUpright = "اجلس معتدلاً (جلسة)",
+    standingDropSajda2 = "اهبط للسجدة الثانية",
+    standingSajda2Done = "اكتملت السجدة الثانية ✓",
+    standingCompleted = "اكتملت الصلاة • الحمد لله!",
+    scanningForWorshipper = "جاري البحث عن المصلي",
+    resetButton = "إعادة ضبط",
+    missedRukuWarning = "⚠️ فات الركوع في %d ركعة — خطط لسجود السهو",
+    matchWaiting = "في انتظار بدء الصلاة",
+    matchFewer = "تبقى %d ركعة",
+    matchComplete = "مبارك — اكتملت %d ركعات! الحمد لله",
+    matchExtra = "تم اكتشاف ركعة إضافية (%d زيادة)",
+    cameraFlip = "تبديل ↺",
+    cameraRear = "خلفية ↺",
+    dateToday = "اليوم",
+    dateYesterday = "أمس",
+    dateJustNow = "الآن"
+)
+
+/**
+ * Global Language State (persisted across app restarts).
+ */
+object AppLocale {
+    private const val PREF_LANG = "app_selected_language"
+
+    private fun loadSavedLanguage(): AppLanguage {
+        val code = com.namazcounter.platform.AppPreferences.getString(PREF_LANG, AppLanguage.ENGLISH.code)
+        return AppLanguage.entries.firstOrNull { it.code == code } ?: AppLanguage.ENGLISH
+    }
+
+    var currentLanguage by mutableStateOf(loadSavedLanguage())
+
+    fun setLanguage(lang: AppLanguage) {
+        currentLanguage = lang
+        com.namazcounter.platform.AppPreferences.setString(PREF_LANG, lang.code)
+    }
+
+    val strings: AppStrings
+        get() = when (currentLanguage) {
+            AppLanguage.ENGLISH -> EnglishStrings
+            AppLanguage.URDU -> UrduStrings
+            AppLanguage.HINDI -> HindiStrings
+            AppLanguage.ARABIC -> ArabicStrings
+        }
+}
+
+val LocalAppStrings = compositionLocalOf { EnglishStrings }
+val LocalAppLanguage = compositionLocalOf { AppLanguage.ENGLISH }
+
+/**
+ * Language Selector Dialog for instant switching between English, Urdu, Hindi, and Arabic.
+ */
+@Composable
+fun LanguageSelectorDialog(
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        NeoGlassSlab(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            shape = RoundedCornerShape(28.dp),
+            backgroundColor = if (AppTheme.isDark) Color(0xFF131D2A).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.95f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Select Language / زبان منتخب کریں / भाषा चुनें",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.TextPrimary
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        val isSelected = AppLocale.currentLanguage == lang
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (isSelected) {
+                                        if (AppTheme.isDark) Color(0xFF0284C7).copy(alpha = 0.25f) else Color(0xFF0284C7).copy(alpha = 0.12f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .border(
+                                    1.2.dp,
+                                    if (isSelected) Color(0xFF0284C7) else Color.White.copy(alpha = 0.20f),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    AppLocale.setLanguage(lang)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) Color(0xFF0284C7) else Color.Transparent)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = lang.nativeName,
+                                        fontSize = 16.sp,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (isSelected) Color(0xFF0284C7) else AppTheme.TextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = lang.displayName,
+                                    fontSize = 12.5.sp,
+                                    color = AppTheme.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Localization helper for Prayer Names.
+ */
+fun AppStrings.getPrayerName(id: String, defaultName: String = ""): String {
+    val lower = id.lowercase().trim()
+    return when {
+        lower.startsWith("fajr") -> fajrName
+        lower.startsWith("dhuhr") -> dhuhrName
+        lower.startsWith("asr") -> asrName
+        lower.startsWith("maghrib") -> maghribName
+        lower.startsWith("isha") -> ishaName
+        lower.startsWith("jumuah") || lower.startsWith("jumu'ah") -> jumuahName
+        lower.startsWith("tahajjud") -> tahajjudName
+        lower.startsWith("witr") -> witrName
+        lower.startsWith("duha") -> duhaName
+        lower.startsWith("sunnah_2") || lower.startsWith("sunnah / nafl") -> sunnah2Name
+        lower.startsWith("sunnah_4") || lower.startsWith("sunnah (4)") -> sunnah4Name
+        lower.startsWith("taraweeh") -> taraweehName
+        lower.startsWith("custom") -> customPrayerName
+        defaultName.isNotBlank() -> defaultName
+        else -> id
+    }
+}
+
+/**
+ * Localization helper for Prayer Details.
+ */
+fun AppStrings.getPrayerDetail(id: String, defaultDetail: String = ""): String {
+    val lower = id.lowercase().trim()
+    return when {
+        lower.startsWith("fajr") -> fajrDetail
+        lower.startsWith("dhuhr") -> dhuhrDetail
+        lower.startsWith("asr") -> asrDetail
+        lower.startsWith("maghrib") -> maghribDetail
+        lower.startsWith("isha") -> ishaDetail
+        lower.startsWith("jumuah") || lower.startsWith("jumu'ah") -> jumuahDetail
+        lower.startsWith("tahajjud") -> tahajjudDetail
+        lower.startsWith("witr") -> witrDetail
+        lower.startsWith("duha") -> duhaDetail
+        lower.startsWith("sunnah_2") || lower.startsWith("sunnah / nafl") -> sunnah2Detail
+        lower.startsWith("sunnah_4") || lower.startsWith("sunnah (4)") -> sunnah4Detail
+        lower.startsWith("taraweeh") -> taraweehDetail
+        lower.startsWith("custom") -> "$customPrayerName ($defaultDetail)"
+        defaultDetail.isNotBlank() -> defaultDetail
+        else -> ""
+    }
+}
+
+/**
+ * Localization helper for Date labels in History.
+ */
+fun AppStrings.getDateLabel(raw: String): String = when (raw.lowercase().trim()) {
+    "today" -> dateToday
+    "yesterday" -> dateYesterday
+    "just now" -> dateJustNow
+    else -> raw
+}
+
+/**
+ * Intelligent prayer monogram initial letter generator.
+ * In Arabic, strips the definite article prefix "ال" (Al-) before taking initial,
+ * ensuring authentic distinct letters (Fajr -> ف, Dhuhr -> ظ, etc.) instead of repetitive "ا" (Alif).
+ */
+fun getPrayerMonogram(name: String, language: AppLanguage): String {
+    val clean = if (language == AppLanguage.ARABIC) {
+        name.removePrefix("ال").trim()
+    } else {
+        name.trim()
+    }
+    return clean.take(1)
+}
+
+/**
+ * Localization helper for Postures.
+ */
+fun AppStrings.getPostureName(posture: Posture): String = when (posture) {
+    Posture.QIYAM -> qiyam
+    Posture.RUKU -> ruku
+    Posture.SAJDA -> sajda
+    Posture.JALSA -> jalsa
+    Posture.UNKNOWN -> scanningForWorshipper
+}
+
