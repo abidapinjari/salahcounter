@@ -2,14 +2,20 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidApplication)
+    alias(libs.plugins.androidKotlinMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
 }
 
 kotlin {
-    androidTarget {
-        compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+    android {
+        namespace = "com.namazcounter.shared"
+        compileSdk = 36
+        minSdk = 26
+
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
     }
 
     listOf(iosX64(), iosArm64(), iosSimulatorArm64()).forEach {
@@ -45,41 +51,5 @@ kotlin {
 configurations.all {
     resolutionStrategy {
         force("androidx.graphics:graphics-path:1.0.1")
-    }
-}
-
-android {
-    namespace = "com.namazcounter"
-    compileSdk = 34
-
-    assetPacks += listOf(":pose_model")
-
-    if (providers.gradleProperty("bundleModel").orNull == "true") {
-        sourceSets.getByName("main").assets.srcDir("${rootDir}/pose_model/src/main/assets")
-    }
-
-    defaultConfig {
-        applicationId = "com.namazcounter"
-        minSdk = 26
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
-    }
-    buildTypes {
-        release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-        }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    packaging {
-        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        jniLibs {
-            useLegacyPackaging = false
-        }
     }
 }

@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 
 @Composable
-fun rememberCameraPermissionState(): CameraPermissionState {
+actual fun rememberCameraPermissionState(): CameraPermissionState {
     val context = LocalContext.current
     var granted by remember {
         mutableStateOf(

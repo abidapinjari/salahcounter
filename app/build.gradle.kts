@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.androidApplication)
-    alias(libs.plugins.composeCompiler)
 }
 
 configurations.all {
@@ -12,6 +11,8 @@ configurations.all {
 android {
     namespace = "com.namazcounter"
     compileSdk = 36
+
+    assetPacks += listOf(":pose_model")
 
     defaultConfig {
         applicationId = "com.namazcounter"
@@ -44,10 +45,6 @@ android {
         }
     }
 
-    buildFeatures {
-        compose = true
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -57,11 +54,12 @@ android {
         getByName("main") {
             manifest.srcFile("${rootDir}/composeApp/src/androidMain/AndroidManifest.xml")
             res.srcDirs("${rootDir}/composeApp/src/androidMain/res")
-            assets.srcDirs("${rootDir}/pose_model/src/main/assets")
-            java.srcDirs(
-                "${rootDir}/composeApp/src/commonMain/kotlin",
-                "${rootDir}/composeApp/src/androidMain/kotlin",
-            )
+            if (providers.gradleProperty("bundleModel").orNull == "true") {
+                assets.srcDir("${rootDir}/pose_model/src/main/assets")
+            }
+        }
+        getByName("debug") {
+            assets.srcDir("${rootDir}/pose_model/src/main/assets")
         }
     }
 
@@ -74,17 +72,5 @@ android {
 }
 
 dependencies {
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.camerax.core)
-    implementation(libs.camerax.camera2)
-    implementation(libs.camerax.lifecycle)
-    implementation(libs.camerax.view)
-    implementation(libs.mediapipe.tasks.vision)
-    implementation(libs.androidx.graphics.path)
+    implementation(project(":composeApp"))
 }

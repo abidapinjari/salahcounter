@@ -8,7 +8,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 
-object PlatformFeedback {
+actual object PlatformFeedback {
     private var vibrator: Vibrator? = null
     private var toneGenerator: ToneGenerator? = null
 
@@ -26,7 +26,7 @@ object PlatformFeedback {
         } catch (_: Throwable) {}
     }
 
-    fun rakatCounted() {
+    actual fun rakatCounted() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vibrator?.vibrate(VibrationEffect.createOneShot(130, VibrationEffect.DEFAULT_AMPLITUDE))
@@ -41,7 +41,7 @@ object PlatformFeedback {
         } catch (_: Throwable) {}
     }
 
-    fun prayerCompleted() {
+    actual fun prayerCompleted() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val timings = longArrayOf(0, 160, 120, 260)

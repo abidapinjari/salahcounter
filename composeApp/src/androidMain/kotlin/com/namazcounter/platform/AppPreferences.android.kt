@@ -3,7 +3,7 @@ package com.namazcounter.platform
 import android.content.Context
 import android.content.SharedPreferences
 
-object AppPreferences {
+actual object AppPreferences {
     private const val PREFS_NAME = "namaz_counter_prefs"
     private var prefs: SharedPreferences? = null
     private val memoryFallback = mutableMapOf<String, Any>()
@@ -14,7 +14,7 @@ object AppPreferences {
         }
     }
 
-    fun getBoolean(key: String, defaultValue: Boolean): Boolean {
+    actual fun getBoolean(key: String, defaultValue: Boolean): Boolean {
         val p = prefs
         return if (p != null) {
             p.getBoolean(key, defaultValue)
@@ -23,7 +23,7 @@ object AppPreferences {
         }
     }
 
-    fun setBoolean(key: String, value: Boolean) {
+    actual fun setBoolean(key: String, value: Boolean) {
         val p = prefs
         if (p != null) {
             p.edit().putBoolean(key, value).apply()
@@ -32,7 +32,7 @@ object AppPreferences {
         }
     }
 
-    fun getString(key: String, defaultValue: String): String {
+    actual fun getString(key: String, defaultValue: String): String {
         val p = prefs
         return if (p != null) {
             p.getString(key, defaultValue) ?: defaultValue
@@ -41,7 +41,7 @@ object AppPreferences {
         }
     }
 
-    fun setString(key: String, value: String) {
+    actual fun setString(key: String, value: String) {
         val p = prefs
         if (p != null) {
             p.edit().putString(key, value).apply()
