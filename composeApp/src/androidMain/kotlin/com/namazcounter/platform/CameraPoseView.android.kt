@@ -59,7 +59,7 @@ import java.util.concurrent.atomic.AtomicReference
 private const val TAG = "CameraPoseView"
 private const val MODEL_ASSET = "pose_landmarker_lite.task"
 
-actual fun currentTimeMillis(): Long = System.currentTimeMillis()
+fun currentTimeMillis(): Long = System.currentTimeMillis()
 
 private tailrec fun Context.findLifecycleOwner(): LifecycleOwner? = when (this) {
     is LifecycleOwner -> this
@@ -68,7 +68,7 @@ private tailrec fun Context.findLifecycleOwner(): LifecycleOwner? = when (this) 
 }
 
 @Composable
-actual fun CameraPoseView(
+fun CameraPoseView(
     modifier: Modifier,
     useFrontCamera: Boolean,
     onPose: (PoseFrame?) -> Unit,

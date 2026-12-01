@@ -18,16 +18,16 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-actual fun Modifier.neumorphic(
+fun Modifier.neumorphic(
     shape: Shape,
-    elevation: Dp,
-    lightShadowColor: Color,
-    darkShadowColor: Color,
-    strokeWidth: Dp,
-    strokeTopColor: Color,
-    strokeBottomColor: Color,
-    surfaceTopColor: Color,
-    surfaceBottomColor: Color,
+    elevation: Dp = 8.dp,
+    lightShadowColor: Color = Color.White.copy(alpha = 0.85f),
+    darkShadowColor: Color = Color(0xFFA3B8D8).copy(alpha = 0.55f),
+    strokeWidth: Dp = 1.dp,
+    strokeTopColor: Color = Color.White.copy(alpha = 0.9f),
+    strokeBottomColor: Color = Color(0xFFBACAE4).copy(alpha = 0.35f),
+    surfaceTopColor: Color = Color(0xFFF7FAFF),
+    surfaceBottomColor: Color = Color(0xFFE5EEFA),
 ): Modifier = this.drawBehind {
     val outline = shape.createOutline(size, layoutDirection, this)
     val roundRect = when (outline) {
@@ -113,13 +113,13 @@ actual fun Modifier.neumorphic(
     }
 }
 
-actual fun Modifier.coloredShadow(
+fun Modifier.coloredShadow(
     color: Color,
-    alpha: Float,
-    borderRadius: Dp,
-    shadowRadius: Dp,
-    offsetY: Dp,
-    offsetX: Dp,
+    alpha: Float = 0.45f,
+    borderRadius: Dp = 28.dp,
+    shadowRadius: Dp = 16.dp,
+    offsetY: Dp = 8.dp,
+    offsetX: Dp = 0.dp,
 ): Modifier = this.drawBehind {
     val radiusPx = shadowRadius.toPx().coerceAtLeast(1f)
     val offX = offsetX.toPx()
