@@ -435,6 +435,17 @@ private fun OnboardingSlidePermission(permissionState: CameraPermissionState) {
                 NeoTag(text = strings.slide4Tag1, isCyan = true)
                 NeoTag(text = strings.slide4Tag2)
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = strings.countingDisclaimer,
+                fontSize = 11.sp,
+                color = AppTheme.TextSecondary,
+                textAlign = TextAlign.Center,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
         }
     }
 }

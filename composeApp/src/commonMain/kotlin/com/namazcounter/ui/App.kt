@@ -346,7 +346,7 @@ private fun PrayerPickerScreen(
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "No prayers recorded yet.\nComplete your first prayer to see your verified history here!",
+                                    text = "No prayers recorded yet.\nComplete your first prayer to see your saved history here.",
                                     fontSize = 13.sp,
                                     color = AppTheme.TextSecondary,
                                     textAlign = TextAlign.Center,
@@ -682,24 +682,55 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
         lastCompletedCount = c.completed
     }
 
+    var pausedByBackground by remember(session) { mutableStateOf(false) }
+    var pausedByCamera by remember(session) { mutableStateOf(false) }
+
+    fun syncPauseState() {
+        if (pausedByBackground || pausedByCamera) {
+            session.pause()
+        } else {
+            session.resume()
+        }
+    }
+
+    SessionLifecycleObserver(
+        onPause = {
+            pausedByBackground = true
+            syncPauseState()
+        },
+        onResume = {
+            pausedByBackground = false
+            syncPauseState()
+        }
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
         // Live Camera Viewfinder with MediaPipe Pose Estimation
-        CameraPoseView(
-            modifier = Modifier.fillMaxSize(),
-            useFrontCamera = front,
-            onPose = { frame ->
-                session.onFrame(frame, currentTimeMillis())
+        CompositionLocalProvider(
+            LocalOnCameraInterrupted provides { interrupted ->
+                pausedByCamera = interrupted
+                syncPauseState()
             }
-        )
+        ) {
+            CameraPoseView(
+                modifier = Modifier.fillMaxSize(),
+                useFrontCamera = front,
+                onPose = { frame ->
+                    if (!session.state.value.paused) {
+                        session.onFrame(frame, currentTimeMillis())
+                    }
+                }
+            )
+        }
 
         // Viewfinder reticle overlay
         WaitingViewfinderOverlay(
             personVisible = state.personVisible,
-            isWaiting = c.phase == Phase.WAITING
+            isWaiting = !state.paused && c.phase == Phase.WAITING
         )
 
         // Floating Semi-Transparent HUD Controls
@@ -747,22 +778,47 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                         )
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = if (state.paused) Modifier.clickable {
+                            pausedByBackground = false
+                            pausedByCamera = false
+                            session.resume()
+                        } else Modifier
+                    ) {
                         NeoConcentricRing(
                             modifier = Modifier.size(32.dp),
-                            progress = if (state.personVisible) 1.0f else 0.4f
+                            progress = when {
+                                state.paused -> 0.25f
+                                state.personVisible -> 1.0f
+                                else -> 0.4f
+                            }
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (state.personVisible) Color(0xFF059669) else AppTheme.AccentAmber)
+                                    .background(
+                                        when {
+                                            state.paused -> AppTheme.AccentAmber
+                                            state.personVisible -> Color(0xFF059669)
+                                            else -> AppTheme.AccentAmber
+                                        }
+                                    )
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (state.personVisible) strings.inFrame else strings.stepBack,
-                            color = if (state.personVisible) Color(0xFF059669) else AppTheme.AccentAmber,
+                            text = when {
+                                state.paused -> strings.sessionPaused
+                                state.personVisible -> strings.inFrame
+                                else -> strings.stepBack
+                            },
+                            color = when {
+                                state.paused -> AppTheme.AccentAmber
+                                state.personVisible -> Color(0xFF059669)
+                                else -> AppTheme.AccentAmber
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )

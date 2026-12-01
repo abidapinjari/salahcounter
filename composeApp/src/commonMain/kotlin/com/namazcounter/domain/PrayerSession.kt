@@ -10,6 +10,7 @@ data class SessionState(
     val posture: Posture = Posture.UNKNOWN,
     val personVisible: Boolean = false,
     val running: Boolean = true,
+    val paused: Boolean = false,
 )
 
 /** Wires classifier -> stabilizer -> counter. Call [onFrame] for every camera frame (null = nobody detected). */
@@ -29,7 +30,7 @@ class PrayerSession(
 
     fun onFrame(frame: PoseFrame?, nowMs: Long) {
         val cur = _state.value
-        if (!cur.running) return
+        if (!cur.running || cur.paused) return
         val raw = classifier.classify(frame)
         if (frame != null && raw != Posture.UNKNOWN) {
             lastSeenAt = nowMs
@@ -44,10 +45,44 @@ class PrayerSession(
         )
     }
 
+    fun pause() {
+        val cur = _state.value
+        if (cur.paused) return
+        stabilizer.reset()
+        counter.clearLastPosture()
+        lastSeenAt = 0L
+        _state.value = cur.copy(
+            running = false,
+            paused = true,
+            posture = Posture.UNKNOWN,
+            personVisible = false,
+        )
+    }
+
+    fun resume() {
+        val cur = _state.value
+        if (!cur.paused && cur.running) return
+        stabilizer.reset()
+        counter.clearLastPosture()
+        lastSeenAt = 0L
+        _state.value = cur.copy(
+            running = true,
+            paused = false,
+            posture = Posture.UNKNOWN,
+            personVisible = false,
+        )
+    }
+
     fun setPrayer(prayer: Prayer) {
         counter = RakatCounter(prayer.rakats)
         stabilizer.reset()
-        _state.value = SessionState(prayer = prayer, counter = counter.state, running = _state.value.running)
+        lastSeenAt = 0L
+        _state.value = SessionState(
+            prayer = prayer,
+            counter = counter.state,
+            running = _state.value.running,
+            paused = _state.value.paused,
+        )
     }
 
     fun adjust(delta: Int) = publish(counter.adjust(delta))
@@ -55,6 +90,7 @@ class PrayerSession(
 
     fun simulatePosture(p: Posture) {
         val cur = _state.value
+        if (cur.paused) return
         val c = counter.onPosture(p)
         _state.value = cur.copy(counter = c, posture = p, personVisible = true)
     }
@@ -62,11 +98,12 @@ class PrayerSession(
     fun reset() {
         counter.reset()
         stabilizer.reset()
+        lastSeenAt = 0L
         _state.value = _state.value.copy(counter = counter.state, posture = Posture.UNKNOWN)
     }
 
     fun setRunning(running: Boolean) {
-        _state.value = _state.value.copy(running = running)
+        if (running) resume() else pause()
     }
 
     private fun publish(c: CounterState) {

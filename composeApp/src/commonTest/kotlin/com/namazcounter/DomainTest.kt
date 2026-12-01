@@ -217,6 +217,114 @@ class PrayerSessionTest {
         assertTrue(!s.state.value.personVisible)
         assertEquals(Posture.UNKNOWN, s.state.value.posture)
     }
+
+    private fun poseFrame(
+        shoulder: Pair<Float, Float>,
+        hip: Pair<Float, Float>,
+        ankle: Pair<Float, Float>,
+        timestampMs: Long = 0L,
+    ): PoseFrame {
+        val landmarks = MutableList(PoseIndex.COUNT) { Landmark(0.5f, 0.5f, 0f, 0.1f) }
+        landmarks[PoseIndex.LEFT_SHOULDER] = Landmark(shoulder.first, shoulder.second, 0f, 0.9f)
+        landmarks[PoseIndex.RIGHT_SHOULDER] = Landmark(shoulder.first, shoulder.second, 0f, 0.9f)
+        landmarks[PoseIndex.LEFT_HIP] = Landmark(hip.first, hip.second, 0f, 0.9f)
+        landmarks[PoseIndex.RIGHT_HIP] = Landmark(hip.first, hip.second, 0f, 0.9f)
+        landmarks[PoseIndex.LEFT_ANKLE] = Landmark(ankle.first, ankle.second, 0f, 0.9f)
+        landmarks[PoseIndex.RIGHT_ANKLE] = Landmark(ankle.first, ankle.second, 0f, 0.9f)
+        return PoseFrame(landmarks, timestampMs)
+    }
+
+    @Test fun pauseThenResumeDoesNotAddRakat() {
+        val qiyam = poseFrame(0.5f to 0.2f, 0.5f to 0.5f, 0.5f to 0.9f)
+        val ruku = poseFrame(0.8f to 0.45f, 0.5f to 0.5f, 0.5f to 0.9f)
+        val jalsa = poseFrame(0.5f to 0.55f, 0.5f to 0.8f, 0.55f to 0.9f)
+        val sajda = poseFrame(0.3f to 0.85f, 0.55f to 0.7f, 0.7f to 0.85f)
+
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+
+        fun hold(frame: PoseFrame, startMs: Long, durationMs: Long = 800L): Long {
+            session.onFrame(frame, startMs)
+            session.onFrame(frame, startMs + durationMs)
+            return startMs + durationMs + 100L
+        }
+
+        var t = 1_000L
+        // Reach the middle of the 2nd sajda (just before rising would normally count a rakat)
+        t = hold(qiyam, t)
+        t = hold(ruku, t)
+        t = hold(qiyam, t)
+        t = hold(sajda, t)
+        t = hold(jalsa, t)
+        t = hold(sajda, t)
+        assertEquals(0, session.state.value.counter.completed)
+        assertEquals(2, session.state.value.counter.sajdasInCurrent)
+        assertEquals(Posture.SAJDA, session.state.value.posture)
+
+        // Pause when backgrounded / interrupted
+        session.pause()
+        assertTrue(session.state.value.paused)
+        assertFalse(session.state.value.running)
+        assertFalse(session.state.value.personVisible)
+
+        // Frames arriving while paused must be ignored and keep counter frozen
+        session.onFrame(jalsa, t + 1_000L)
+        session.onFrame(qiyam, t + 2_000L)
+        assertEquals(0, session.state.value.counter.completed)
+
+        // Resume after a large time gap (30 seconds)
+        val resumedAt = t + 30_000L
+        session.resume()
+        assertFalse(session.state.value.paused)
+        assertTrue(session.state.value.running)
+
+        // Returning in Jalsa/Qiyam after the pause gap must NOT complete a rakat from the stale pre-pause sajda
+        session.onFrame(jalsa, resumedAt)
+        session.onFrame(jalsa, resumedAt + 800L)
+        session.onFrame(qiyam, resumedAt + 1_000L)
+        session.onFrame(qiyam, resumedAt + 1_800L)
+        assertEquals(0, session.state.value.counter.completed, "Pause then resume must not add a rakat from the time gap")
+
+        // Also verify hold timers reset: partial sajda hold before pause cannot instantly trigger on resume
+        session.onFrame(sajda, resumedAt + 2_000L) // starts candidate at +2000ms (not yet held 700ms)
+        session.pause()
+        session.resume()
+        session.onFrame(sajda, resumedAt + 20_000L) // single frame after gap must NOT satisfy hold timer
+        assertEquals(Posture.UNKNOWN, session.state.value.posture)
+        assertEquals(0, session.state.value.counter.completed)
+    }
+
+    @Test fun resumeResetsStabilizerHoldTimers() {
+        val qiyam = poseFrame(0.5f to 0.2f, 0.5f to 0.5f, 0.5f to 0.9f)
+        val sajda = poseFrame(0.3f to 0.85f, 0.55f to 0.7f, 0.7f to 0.85f)
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+
+        // Establish Qiyam first
+        session.onFrame(qiyam, 1_000L)
+        session.onFrame(qiyam, 1_700L)
+        assertEquals(Posture.QIYAM, session.state.value.posture)
+
+        // Start entering Sajda (400ms < 700ms required hold)
+        session.onFrame(sajda, 2_000L)
+        session.onFrame(sajda, 2_400L)
+        assertEquals(0, session.state.value.counter.sajdasInCurrent)
+
+        // App goes to ON_STOP -> pause()
+        session.pause()
+        assertTrue(session.state.value.paused)
+        assertEquals(Posture.UNKNOWN, session.state.value.posture)
+
+        // App returns -> resume(); a single Sajda frame 5s later + 500ms more must NOT complete the 700ms hold
+        session.resume()
+        session.onFrame(sajda, 7_000L)
+        session.onFrame(sajda, 7_500L)
+        assertEquals(Posture.UNKNOWN, session.state.value.posture, "Stabilizer hold timer must restart from zero on resume")
+        assertEquals(0, session.state.value.counter.sajdasInCurrent)
+
+        // Only after a full 700ms continuous hold post-resume does Sajda stabilize
+        session.onFrame(sajda, 7_750L)
+        assertEquals(Posture.SAJDA, session.state.value.posture)
+        assertEquals(1, session.state.value.counter.sajdasInCurrent)
+    }
 }
 
 class PersonFittingDetectorTest {

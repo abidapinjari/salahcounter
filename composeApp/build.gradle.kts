@@ -13,6 +13,8 @@ kotlin {
         compileSdk = 36
         minSdk = 26
 
+        withHostTest {}
+
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
         }
@@ -40,16 +42,9 @@ kotlin {
             implementation(libs.camerax.lifecycle)
             implementation(libs.camerax.view)
             implementation(libs.mediapipe.tasks.vision)
-            implementation(libs.androidx.graphics.path)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
-    }
-}
-
-configurations.all {
-    resolutionStrategy {
-        force("androidx.graphics:graphics-path:1.0.1")
     }
 }

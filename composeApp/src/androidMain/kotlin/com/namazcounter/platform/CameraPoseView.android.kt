@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -49,6 +51,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.namazcounter.domain.Landmark
 import com.namazcounter.domain.PersonFittingDetector
 import com.namazcounter.domain.PoseFrame
+import com.namazcounter.ui.LocalOnCameraInterrupted
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
@@ -84,6 +87,7 @@ actual fun CameraPoseView(
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
 
     val latestOnPose by rememberUpdatedState(onPose)
+    val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -106,6 +110,8 @@ actual fun CameraPoseView(
         val analysisExecutor = Executors.newSingleThreadExecutor()
         val modelExecutor = Executors.newSingleThreadExecutor()
         var provider: ProcessCameraProvider? = null
+        var cameraStateObserver: Observer<CameraState>? = null
+        var hasOpenedCamera = false
 
         var notFittingConsecutiveFrames = 0
         var lastZoomAdjustmentTime = 0L
@@ -210,15 +216,41 @@ actual fun CameraPoseView(
                 p.unbindAll()
                 val camera = p.bindToLifecycle(owner, selector, preview, analysis)
                 cameraRef.set(camera)
+                val observer = Observer<CameraState> { camState ->
+                    if (closed.get()) return@Observer
+                    when {
+                        camState.error != null -> {
+                            latestOnCameraInterrupted(true)
+                        }
+                        camState.type == CameraState.Type.OPEN -> {
+                            hasOpenedCamera = true
+                            latestOnCameraInterrupted(false)
+                        }
+                        hasOpenedCamera && (
+                            camState.type == CameraState.Type.CLOSED ||
+                                camState.type == CameraState.Type.CLOSING ||
+                                camState.type == CameraState.Type.PENDING_OPEN
+                            ) -> {
+                            latestOnCameraInterrupted(true)
+                        }
+                    }
+                }
+                cameraStateObserver = observer
+                camera.cameraInfo.cameraState.observe(owner, observer)
             } catch (t: Throwable) {
                 android.util.Log.e(TAG, "camera start failed", t)
                 show("Camera error: ${t.message}")
+                main.post { if (!closed.get()) latestOnCameraInterrupted(true) }
             }
         }, ContextCompat.getMainExecutor(context))
 
         onDispose {
             closed.set(true)
-            cameraRef.set(null)
+            val prevCamera = cameraRef.getAndSet(null)
+            cameraStateObserver?.let { obs ->
+                try { prevCamera?.cameraInfo?.cameraState?.removeObserver(obs) } catch (_: Throwable) { }
+            }
+            cameraStateObserver = null
             try { provider?.unbindAll() } catch (_: Throwable) { }
             analysisExecutor.shutdown()
             try { analysisExecutor.awaitTermination(300, TimeUnit.MILLISECONDS) } catch (_: Throwable) { }

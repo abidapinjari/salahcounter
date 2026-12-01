@@ -1,12 +1,37 @@
+import java.io.File
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.androidApplication)
 }
 
-configurations.all {
-    resolutionStrategy {
-        force("androidx.graphics:graphics-path:1.0.1")
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.isFile) {
+        FileInputStream(keystorePropertiesFile).use { load(it) }
     }
 }
+val releaseStoreFilePath = keystoreProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("NC_STORE_FILE")?.takeIf { it.isNotBlank() }
+val releaseStorePassword = keystoreProperties.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("NC_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("NC_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("NC_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
+val bundleModelInApk = providers.gradleProperty("bundleModel").orNull == "true"
+
+val releaseStoreFile = releaseStoreFilePath?.let { path ->
+    val raw = File(path)
+    if (raw.isAbsolute) raw else rootProject.file(path)
+}
+val hasReleaseSigning = releaseStoreFile != null &&
+    releaseStoreFile.isFile &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 
 android {
     namespace = "com.namazcounter"
@@ -18,23 +43,22 @@ android {
         applicationId = "com.namazcounter"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0.0"
     }
 
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
-        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -42,6 +66,15 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "${rootDir}/composeApp/proguard-rules.pro",
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "WARNING: Release signing not configured (provide keystore.properties or " +
+                        "NC_STORE_FILE, NC_STORE_PASSWORD, NC_KEY_ALIAS, NC_KEY_PASSWORD). " +
+                        "Building unsigned release artifact."
+                )
+            }
         }
     }
 
@@ -53,13 +86,15 @@ android {
     sourceSets {
         getByName("main") {
             manifest.srcFile("${rootDir}/composeApp/src/androidMain/AndroidManifest.xml")
-            res.srcDirs("${rootDir}/composeApp/src/androidMain/res")
-            if (providers.gradleProperty("bundleModel").orNull == "true") {
-                assets.srcDir("${rootDir}/pose_model/src/main/assets")
+            res.directories.add("${rootDir}/composeApp/src/androidMain/res")
+            if (bundleModelInApk) {
+                assets.directories.add("${rootDir}/pose_model/src/main/assets")
             }
         }
         getByName("debug") {
-            assets.srcDir("${rootDir}/pose_model/src/main/assets")
+            if (!bundleModelInApk) {
+                assets.directories.add("${rootDir}/pose_model/src/main/assets")
+            }
         }
     }
 

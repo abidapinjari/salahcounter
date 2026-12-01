@@ -462,4 +462,38 @@
     - Verified SSH authentication against `git@github.com` (`Hi abidapinjari/salahcounter!`).
     - Updated `.gitignore` to ignore `.kotlin/`, `xcuserdata/`, and `*.xcuserstate`.
     - Initialized git repository on `main`, configured `core.sshCommand` to use `~/.ssh/salahcounter`, added remote `origin` (`git@github.com:abidapinjari/salahcounter.git`), committed project files, and pushed `main` to `origin`.
+- **2026-12-01 (Session 19 - Android 16 / SDK 36 Upgrade, Release Signing, Lifecycle Safety, Honest Copy & KMP Host Tests)**:
+  - **Build & Test Fixes**:
+    - Removed custom `debugConfig` signing block from `app/build.gradle.kts` so AGP uses the standard `~/.android/debug.keystore` automatically.
+    - Enabled `withHostTest {}` inside `kotlin.android { ... }` in `composeApp/build.gradle.kts` so Android/JVM host unit tests in `commonTest` (`DomainTest.kt`) run via `:composeApp:testAndroidHostTest`.
+    - Note on `gradlew`: this cloud Linux container has no `.git` repository; run `chmod +x gradlew && git update-index --chmod=+x gradlew` locally before committing if `gradlew` mode is `100644`.
+  - **Target SDK 36 & Toolchain Upgrade**:
+    - Raised `compileSdk = 36`, `targetSdk = 36` (`minSdk = 26`), bumped `versionCode = 2`, `versionName = "1.0.0"`.
+    - Upgraded versions in `gradle/libs.versions.toml` and `gradle/wrapper/gradle-wrapper.properties`: Gradle `9.3.1`, AGP `9.1.1` (`com.android.application` + `com.android.kotlin.multiplatform.library`), Kotlin `2.2.21`, Compose Multiplatform `1.10.0`, Coroutines `1.10.2`, `activity-compose` `1.10.1`, CameraX `1.5.1`, MediaPipe `tasks-vision` `0.10.29` (16 KB page-size aligned, with `useLegacyPackaging = false`).
+    - Removed the obsolete `force("androidx.graphics:graphics-path:1.0.1")` workaround.
+    - Updated `MainActivity` in `AndroidManifest.xml` with `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"` so Android 16 large-screen rotation/resizing preserves active prayer sessions while keeping portrait preference on phones.
+  - **Release Signing & Hygiene**:
+    - Added `release` signing config in `app/build.gradle.kts` reading from `keystore.properties` or `NC_STORE_FILE` / `NC_STORE_PASSWORD` / `NC_KEY_ALIAS` / `NC_KEY_PASSWORD`, falling back cleanly to unsigned release builds with a warning when unset.
+    - Added `keystore.properties`, `*.jks`, and `*.keystore` to `.gitignore` and added `keystore.properties.example`.
+    - Hardened `composeApp/proguard-rules.pro` with MediaPipe, Protobuf-lite, JNI native methods, and CameraX `-keep` rules plus R8 stripping of debug `android.util.Log` (`v`/`d`/`i`) calls in release.
+  - **Session Lifecycle Safety**:
+    - Added `paused` state and `pause()` / `resume()` to shared `PrayerSession` (and `clearLastPosture()` in `RakatCounter`), stopping frame processing, freezing the counter, and resetting `PostureStabilizer` hold timers so backgrounding or camera interruption cannot add a rakat on return.
+    - Added multiplatform `SessionLifecycleObserver` (`ON_STOP`/`ON_START` on Android, no-op on iOS without touching iOS camera code) and CameraX `CameraState` interruption handling via `LocalOnCameraInterrupted`.
+    - Displayed localized "Paused" indicator in the session top dock and `StandingInstructionBanner`.
+    - Added `PrayerSessionTest.pauseThenResumeDoesNotAddRakat` to `DomainTest.kt`.
+  - **Honest Wording & Disclaimer**:
+    - Softened overclaiming accuracy copy ("100% peace of mind", "AI Verified", "Zero Doubt", "with certainty", etc.) across English, Urdu, Hindi, and Arabic in `Localization.kt` (and "verified history" in `App.kt`), keeping all true on-device/offline privacy statements intact.
+    - Added localized one-line counting aid disclaimer (`countingDisclaimer`) in all four languages on the final onboarding slide (`OnboardingScreen.kt`).
+  - **Lead-Developer Review Fixes**:
+    - Fixed relative `storeFile` resolution in `app/build.gradle.kts` (`File(path).isAbsolute` instead of Gradle's module-relative `file(path)`), guarded duplicate debug asset registration when `-PbundleModel=true`, and migrated deprecated `res.srcDirs` / `assets.srcDir` to `directories.add(...)`.
+    - Fixed `CameraState` observer leak and startup "Paused" flicker in `CameraPoseView.android.kt` by removing the observer in `onDispose` and only treating `CLOSED`/`PENDING_OPEN` as interruptions after initial camera open.
+    - Guarded `PrayerSession.simulatePosture` while paused so taps cannot mutate the frozen counter.
+  - **Verification**:
+    - `gradle :app:assembleDebug` (`compile_applet`): **PASSED**.
+    - `gradle :composeApp:testAndroidHostTest`: **PASSED** (**31 unit tests, 0 failures, 0 skipped** — all 30 existing tests + `pauseThenResumeDoesNotAddRakat`).
+    - `gradle :app:lintDebug` & `gradle :app:lintRelease`: **PASSED** (0 errors).
+    - `gradle :app:bundleRelease`: **PASSED** (generated unsigned `app-release.aab` with `:pose_model` asset pack and logged missing-signing warning).
+    - `gradle :app:assembleRelease -PbundleModel=true`: **PASSED** (generated R8-minified `app-release-unsigned.apk` with bundled model).
+    - **Not run in Linux cloud environment (run locally on macOS / Android device)**: `:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:iosSimulatorArm64Test`, `xcodebuild` (requires macOS/Xcode), on-device install/camera check of release APK (requires ADB/device), and `git update-index --chmod=+x gradlew` (no `.git` directory in cloud workspace).
+
 

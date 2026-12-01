@@ -3,10 +3,9 @@ agp = "9.1.1"
 kotlin = "2.2.21"
 compose-multiplatform = "1.10.0"
 coroutines = "1.10.2"
-activity-compose = "1.9.3"
-camerax = "1.4.1"
-mediapipe = "0.10.26.1"
-androidx-graphics-path = "1.0.1"
+activity-compose = "1.10.1"
+camerax = "1.5.1"
+mediapipe = "0.10.29"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -16,7 +15,6 @@ camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "ca
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 mediapipe-tasks-vision = { module = "com.google.mediapipe:tasks-vision", version.ref = "mediapipe" }
-androidx-graphics-path = { module = "androidx.graphics:graphics-path", version.ref = "androidx-graphics-path" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

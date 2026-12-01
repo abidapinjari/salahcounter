@@ -143,6 +143,10 @@ class RakatCounter(target: Int) {
         return state
     }
 
+    fun clearLastPosture() {
+        last = Posture.UNKNOWN
+    }
+
     fun reset() {
         state = CounterState(target = state.target)
         last = Posture.UNKNOWN

@@ -66,10 +66,12 @@ import com.namazcounter.domain.Posture
 import com.namazcounter.domain.SessionState
 
 /**
- * Studio Spotlight Volumetric Background supporting both:
- * 1. Dark Mode: Atmospheric top-left daylight beam (#B9CADC) across deep obsidian & slate canvas,
- *    with bottom-right ambient bounce fill.
- * 2. Light Mode: Clean daylight studio canvas with soft volumetric lighting.
+ * Serene Architectural Sanctuary Background supporting both:
+ * 1. Dark Mode: Nocturnal Mosque Sanctuary — velvety midnight-emerald & deep sapphire gradient,
+ *    delicate Islamic 8-pointed star lattice fading into shadow, layered pointed Mihrab arch with
+ *    champagne-gold rim, gently breathing sanctuary lantern glow, and soft twinkling starlight.
+ * 2. Light Mode: Sunlit Courtyard Alabaster — warm ivory-limestone to celadon mist canvas,
+ *    soft morning sunbeam wash, and whisper-light golden-teal geometric Mihrab filigree.
  */
 @Composable
 fun NeoTactileBackground(
@@ -77,6 +79,24 @@ fun NeoTactileBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val isDark = AppTheme.isDark
+    val ambientTransition = rememberInfiniteTransition()
+    val lanternBreath by ambientTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        )
+    )
+    val starPhase by ambientTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        )
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -86,319 +106,335 @@ fun NeoTactileBackground(
             val w = size.width
             val h = size.height
 
+            // Helper: draws a delicate 8-pointed Islamic geometric star (Rub el Hizb)
+            fun drawEightPointedStar(cx: Float, cy: Float, r: Float, color: Color, strokeW: Float) {
+                val square1 = Path().apply {
+                    moveTo(cx - r, cy - r)
+                    lineTo(cx + r, cy - r)
+                    lineTo(cx + r, cy + r)
+                    lineTo(cx - r, cy + r)
+                    close()
+                }
+                val diag = r * 1.4142f
+                val square2 = Path().apply {
+                    moveTo(cx, cy - diag)
+                    lineTo(cx + diag, cy)
+                    lineTo(cx, cy + diag)
+                    lineTo(cx - diag, cy)
+                    close()
+                }
+                val stroke = Stroke(width = strokeW)
+                drawPath(square1, color = color, style = stroke)
+                drawPath(square2, color = color, style = stroke)
+            }
+
             if (isDark) {
-                // 1. Base Rich Velvet Nocturnal Canvas Gradient
+                // 1. Velvety Midnight-Emerald & Deep Sapphire Canvas
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF060913), // Deepest celestial midnight
-                            Color(0xFF0B1424), // Velvet midnight indigo
-                            Color(0xFF03060C)  // Abyssal base
+                            Color(0xFF07131B),
+                            Color(0xFF0A1B24),
+                            Color(0xFF07121A),
+                            Color(0xFF04090E)
                         )
                     )
                 )
 
-                // 2. Floating 3D Celestial Spheres (Matching the user's reference mockup style in rich dark mode)
-                // Orb 1: Large top-right celestial sapphire sphere
-                val orb1Center = Offset(w * 0.78f, h * 0.12f)
-                val orb1Radius = w * 0.44f
+                // 2. Soft Atmospheric Lantern Warmth Descending from Upper Mihrab Apex
+                val warmthAlpha = 0.11f + lanternBreath * 0.05f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.75f),
-                            Color(0xFF0284C7).copy(alpha = 0.58f),
-                            Color(0xFF1E3A8A).copy(alpha = 0.42f),
-                            Color(0xFF0A1633).copy(alpha = 0.20f),
+                            Color(0xFFE5C07B).copy(alpha = warmthAlpha),
+                            Color(0xFFB58938).copy(alpha = warmthAlpha * 0.45f),
                             Color.Transparent
                         ),
-                        center = Offset(orb1Center.x - orb1Radius * 0.26f, orb1Center.y - orb1Radius * 0.26f),
-                        radius = orb1Radius
+                        center = Offset(w * 0.50f, h * 0.14f),
+                        radius = w * 0.78f
                     ),
-                    radius = orb1Radius,
-                    center = orb1Center
+                    radius = w * 0.78f,
+                    center = Offset(w * 0.50f, h * 0.14f)
                 )
 
-                // Orb 2: Mid-left celestial teal/ocean sphere (positioned directly behind the cards!)
-                val orb2Center = Offset(w * 0.05f, h * 0.48f)
-                val orb2Radius = w * 0.38f
+                // Subtle Cool Moonlight Teal Wash along Lower-Left Sanctuary Floor
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF22D3EE).copy(alpha = 0.65f),
-                            Color(0xFF0D9488).copy(alpha = 0.48f),
-                            Color(0xFF0F2B48).copy(alpha = 0.35f),
-                            Color(0xFF07182A).copy(alpha = 0.18f),
+                            Color(0xFF14B8A6).copy(alpha = 0.10f),
+                            Color(0xFF0E7490).copy(alpha = 0.04f),
                             Color.Transparent
                         ),
-                        center = Offset(orb2Center.x - orb2Radius * 0.24f, orb2Center.y - orb2Radius * 0.24f),
-                        radius = orb2Radius
+                        center = Offset(w * 0.12f, h * 0.62f),
+                        radius = w * 0.68f
                     ),
-                    radius = orb2Radius,
-                    center = orb2Center
+                    radius = w * 0.68f,
+                    center = Offset(w * 0.12f, h * 0.62f)
                 )
 
-                // Orb 3: Bottom-right royal indigo sphere (positioned behind bottom dock)
-                val orb3Center = Offset(w * 0.88f, h * 0.86f)
-                val orb3Radius = w * 0.40f
+                // Subtle Deep Sapphire Wash along Lower-Right
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF818CF8).copy(alpha = 0.58f),
-                            Color(0xFF4F46E5).copy(alpha = 0.42f),
-                            Color(0xFF1E1B4B).copy(alpha = 0.28f),
-                            Color(0xFF0A0F26).copy(alpha = 0.12f),
+                            Color(0xFF0284C7).copy(alpha = 0.09f),
                             Color.Transparent
                         ),
-                        center = Offset(orb3Center.x - orb3Radius * 0.24f, orb3Center.y - orb3Radius * 0.24f),
-                        radius = orb3Radius
+                        center = Offset(w * 0.88f, h * 0.84f),
+                        radius = w * 0.60f
                     ),
-                    radius = orb3Radius,
-                    center = orb3Center
+                    radius = w * 0.60f,
+                    center = Offset(w * 0.88f, h * 0.84f)
                 )
 
-                // 3. Ambient Floating Bokeh Micro-Bubbles (Translucent 3D depth)
-                val bubbles = listOf(
-                    Triple(0.18f, 0.22f, 16.dp),
-                    Triple(0.86f, 0.38f, 22.dp),
-                    Triple(0.32f, 0.74f, 18.dp),
-                    Triple(0.70f, 0.60f, 14.dp)
-                )
-                for ((bx, by, br) in bubbles) {
-                    val bCenter = Offset(w * bx, h * by)
-                    val r = br.toPx()
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.30f),
-                                Color(0xFF38BDF8).copy(alpha = 0.18f),
-                                Color.Transparent
-                            ),
-                            center = Offset(bCenter.x - r * 0.3f, bCenter.y - r * 0.3f),
-                            radius = r
-                        ),
-                        radius = r,
-                        center = bCenter
-                    )
+                // 3. Delicate Tiled Islamic Geometric Star Lattice (fading gently from top dome)
+                val tileStep = 64.dp.toPx()
+                val cols = (w / tileStep).toInt() + 2
+                val rows = ((h * 0.48f) / tileStep).toInt() + 1
+                for (row in 0..rows) {
+                    val cy = row * tileStep + tileStep * 0.35f
+                    val fade = (1f - (cy / (h * 0.50f))).coerceIn(0f, 1f)
+                    if (fade <= 0.02f) continue
+                    val xShift = if (row % 2 == 1) tileStep * 0.5f else 0f
+                    for (col in -1..cols) {
+                        val cx = col * tileStep + xShift
+                        drawEightPointedStar(
+                            cx = cx,
+                            cy = cy,
+                            r = 12.dp.toPx(),
+                            color = Color(0xFFE5C07B).copy(alpha = 0.055f * fade),
+                            strokeW = 0.75.dp.toPx()
+                        )
+                    }
                 }
 
-                // 4. Subtle Islamic Mihrab Pointed Arch Silhouette (Whisper-Light Sacred Geometry)
-                val archWidth = w * 0.86f
+                // 4. Layered Pointed Andalusian Mihrab Archway
+                val archWidth = w * 0.88f
                 val left = (w - archWidth) / 2f
                 val right = left + archWidth
-                val apexY = h * 0.06f
-                val springY = h * 0.26f
-                val baseY = h * 0.65f
+                val apexY = h * 0.055f
+                val springY = h * 0.25f
+                val baseY = h * 0.72f
 
                 val outerArch = Path().apply {
                     moveTo(left, baseY)
                     lineTo(left, springY)
-                    // Traditional Islamic pointed ogee arch curves
-                    cubicTo(
-                        left, springY - h * 0.10f,
-                        w * 0.38f, apexY + h * 0.02f,
-                        w * 0.50f, apexY
-                    )
-                    cubicTo(
-                        w * 0.62f, apexY + h * 0.02f,
-                        right, springY - h * 0.10f,
-                        right, springY
-                    )
+                    cubicTo(left, springY - h * 0.11f, w * 0.38f, apexY + h * 0.025f, w * 0.50f, apexY)
+                    cubicTo(w * 0.62f, apexY + h * 0.025f, right, springY - h * 0.11f, right, springY)
                     lineTo(right, baseY)
                 }
-
                 drawPath(
                     path = outerArch,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.10f),
-                            Color(0xFF38BDF8).copy(alpha = 0.02f),
+                            Color(0xFFE5C07B).copy(alpha = 0.22f),
+                            Color(0xFF2DD4BF).copy(alpha = 0.07f),
                             Color.Transparent
                         ),
                         startY = apexY,
                         endY = baseY
                     ),
-                    style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
                 )
 
-                // Concentric inner echo arch (sublime architectural depth)
-                val innerOffset = 18.dp.toPx()
+                val innerPad = 14.dp.toPx()
                 val innerArch = Path().apply {
-                    moveTo(left + innerOffset, baseY)
-                    lineTo(left + innerOffset, springY)
+                    moveTo(left + innerPad, baseY)
+                    lineTo(left + innerPad, springY)
                     cubicTo(
-                        left + innerOffset, springY - h * 0.09f,
-                        w * 0.40f, apexY + innerOffset + h * 0.015f,
-                        w * 0.50f, apexY + innerOffset
+                        left + innerPad, springY - h * 0.10f,
+                        w * 0.40f, apexY + innerPad + h * 0.02f,
+                        w * 0.50f, apexY + innerPad
                     )
                     cubicTo(
-                        w * 0.60f, apexY + innerOffset + h * 0.015f,
-                        right - innerOffset, springY - h * 0.09f,
-                        right - innerOffset, springY
+                        w * 0.60f, apexY + innerPad + h * 0.02f,
+                        right - innerPad, springY - h * 0.10f,
+                        right - innerPad, springY
                     )
-                    lineTo(right - innerOffset, baseY)
+                    lineTo(right - innerPad, baseY)
                 }
-
                 drawPath(
                     path = innerArch,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.05f),
+                            Color(0xFFE5C07B).copy(alpha = 0.11f),
                             Color.Transparent
                         ),
-                        startY = apexY + innerOffset,
+                        startY = apexY + innerPad,
                         endY = baseY
                     ),
                     style = Stroke(width = 0.8.dp.toPx())
                 )
 
-                // 5. Celestial Constellation Star Points ("Laylat al-Qadr")
-                val starCoords = listOf(
-                    Triple(0.10f, 0.05f, 1.2f),
-                    Triple(0.24f, 0.04f, 1.8f),
-                    Triple(0.38f, 0.08f, 1.0f),
-                    Triple(0.64f, 0.05f, 1.6f),
-                    Triple(0.76f, 0.07f, 1.2f),
-                    Triple(0.90f, 0.04f, 2.0f),
-                    Triple(0.16f, 0.13f, 1.4f),
-                    Triple(0.84f, 0.14f, 1.1f),
-                    Triple(0.06f, 0.19f, 1.5f),
-                    Triple(0.94f, 0.20f, 1.3f),
-                    Triple(0.22f, 0.24f, 1.0f),
-                    Triple(0.78f, 0.25f, 1.7f),
-                    Triple(0.14f, 0.34f, 1.2f),
-                    Triple(0.86f, 0.35f, 1.4f),
-                    Triple(0.08f, 0.44f, 1.0f),
-                    Triple(0.92f, 0.46f, 1.5f),
-                    Triple(0.30f, 0.38f, 1.2f),
-                    Triple(0.70f, 0.40f, 1.1f),
-                    Triple(0.50f, 0.025f, 2.2f),
-                    Triple(0.35f, 0.16f, 1.4f),
-                    Triple(0.65f, 0.17f, 1.3f),
-                    Triple(0.48f, 0.28f, 1.0f),
-                    Triple(0.53f, 0.33f, 1.1f)
+                // 5. Subtle Hanging Sanctuary Lantern (Fanoos) at Mihrab Apex
+                val swayX = sin(starPhase) * 2.dp.toPx()
+                val lanternX = w * 0.50f + swayX
+                val lanternTopY = apexY + innerPad
+                val lanternBodyY = lanternTopY + 26.dp.toPx()
+                drawLine(
+                    color = Color(0xFFE5C07B).copy(alpha = 0.28f),
+                    start = Offset(w * 0.50f, apexY),
+                    end = Offset(lanternX, lanternBodyY - 9.dp.toPx()),
+                    strokeWidth = 0.9.dp.toPx()
+                )
+                val fanoosPath = Path().apply {
+                    moveTo(lanternX, lanternBodyY - 10.dp.toPx())
+                    lineTo(lanternX + 5.dp.toPx(), lanternBodyY - 3.dp.toPx())
+                    lineTo(lanternX + 3.5.dp.toPx(), lanternBodyY + 7.dp.toPx())
+                    lineTo(lanternX, lanternBodyY + 11.dp.toPx())
+                    lineTo(lanternX - 3.5.dp.toPx(), lanternBodyY + 7.dp.toPx())
+                    lineTo(lanternX - 5.dp.toPx(), lanternBodyY - 3.dp.toPx())
+                    close()
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFDE68A).copy(alpha = 0.24f + lanternBreath * 0.12f),
+                            Color.Transparent
+                        ),
+                        center = Offset(lanternX, lanternBodyY),
+                        radius = 28.dp.toPx()
+                    ),
+                    radius = 28.dp.toPx(),
+                    center = Offset(lanternX, lanternBodyY)
+                )
+                drawPath(
+                    path = fanoosPath,
+                    color = Color(0xFFE5C07B).copy(alpha = 0.42f),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                drawCircle(
+                    color = Color(0xFFFFFBEB).copy(alpha = 0.55f + lanternBreath * 0.25f),
+                    radius = 2.dp.toPx(),
+                    center = Offset(lanternX, lanternBodyY + 1.dp.toPx())
                 )
 
-                for ((sx, sy, sz) in starCoords) {
+                // 6. Quiet Twinkling Night Stars above the Courtyard
+                val starCoords = listOf(
+                    Triple(0.11f, 0.06f, 1.3f),
+                    Triple(0.24f, 0.04f, 1.6f),
+                    Triple(0.37f, 0.09f, 1.0f),
+                    Triple(0.65f, 0.05f, 1.5f),
+                    Triple(0.79f, 0.08f, 1.2f),
+                    Triple(0.90f, 0.05f, 1.7f),
+                    Triple(0.16f, 0.16f, 1.1f),
+                    Triple(0.84f, 0.17f, 1.2f),
+                    Triple(0.08f, 0.26f, 1.0f),
+                    Triple(0.92f, 0.27f, 1.1f),
+                    Triple(0.27f, 0.21f, 1.0f),
+                    Triple(0.73f, 0.22f, 1.3f)
+                )
+                starCoords.forEachIndexed { idx, (sx, sy, sz) ->
+                    val twinkle = 0.30f + 0.55f * ((sin(starPhase + idx * 1.1f) + 1f) * 0.5f)
                     val sc = Offset(w * sx, h * sy)
                     val r = sz.dp.toPx()
                     drawCircle(
-                        color = Color(0xFF38BDF8).copy(alpha = 0.12f),
-                        radius = r * 2.8f,
+                        color = Color(0xFFE5C07B).copy(alpha = 0.10f * twinkle),
+                        radius = r * 2.5f,
                         center = sc
                     )
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.45f),
-                        radius = r,
+                        color = Color(0xFFFFFBEB).copy(alpha = 0.65f * twinkle),
+                        radius = r * 0.75f,
                         center = sc
                     )
                 }
 
-                // 6. Perimeter Soft Radial Vignette
+                // 7. Gentle Perimeter Vignette for Effortless Card Focus
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0xFF03060C).copy(alpha = 0.40f)
+                            Color(0xFF03070B).copy(alpha = 0.42f)
                         ),
-                        center = Offset(w * 0.50f, h * 0.50f),
-                        radius = maxOf(w, h) * 0.75f
+                        center = Offset(w * 0.50f, h * 0.48f),
+                        radius = maxOf(w, h) * 0.78f
                     )
                 )
             } else {
-                // LIGHT MODE: Soft Ivory Daylight Sanctuary Canvas with 3D Spheres
+                // LIGHT MODE: Sunlit Courtyard Alabaster & Celadon Mist
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFF0F9FF),
-                            Color(0xFFE0F2FE),
-                            Color(0xFFBAE6FD)
+                            Color(0xFFFAF8F4),
+                            Color(0xFFF1F6F3),
+                            Color(0xFFE5EFEA)
                         )
                     )
                 )
 
-                // Orb 1: Large top-right sphere
-                val orb1Center = Offset(w * 0.74f, h * 0.12f)
-                val orb1Radius = w * 0.44f
+                // Warm Morning Sunlight Streaming from Upper-Left
+                val sunAlpha = 0.34f + lanternBreath * 0.08f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFBAE6FD),
-                            Color(0xFF7DD3FC),
-                            Color(0xFF38BDF8),
-                            Color(0xFF0284C7)
+                            Color(0xFFFEF3C7).copy(alpha = sunAlpha),
+                            Color(0xFFFDE68A).copy(alpha = sunAlpha * 0.35f),
+                            Color.Transparent
                         ),
-                        center = Offset(orb1Center.x - orb1Radius * 0.28f, orb1Center.y - orb1Radius * 0.28f),
-                        radius = orb1Radius
+                        center = Offset(w * 0.22f, h * 0.10f),
+                        radius = w * 0.82f
                     ),
-                    radius = orb1Radius,
-                    center = orb1Center
+                    radius = w * 0.82f,
+                    center = Offset(w * 0.22f, h * 0.10f)
                 )
 
-                // Orb 2: Mid-left sphere
-                val orb2Center = Offset(w * 0.04f, h * 0.46f)
-                val orb2Radius = w * 0.34f
+                // Soft Celadon Courtyard Shadow Wash (Lower-Right)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFE0F2FE),
-                            Color(0xFF7DD3FC),
-                            Color(0xFF0284C7),
-                            Color(0xFF0369A1)
+                            Color(0xFF99F6E4).copy(alpha = 0.22f),
+                            Color(0xFFCCFBF1).copy(alpha = 0.10f),
+                            Color.Transparent
                         ),
-                        center = Offset(orb2Center.x - orb2Radius * 0.25f, orb2Center.y - orb2Radius * 0.25f),
-                        radius = orb2Radius
+                        center = Offset(w * 0.88f, h * 0.84f),
+                        radius = w * 0.70f
                     ),
-                    radius = orb2Radius,
-                    center = orb2Center
+                    radius = w * 0.70f,
+                    center = Offset(w * 0.88f, h * 0.84f)
                 )
 
-                // Orb 3: Bottom-right sphere
-                val orb3Center = Offset(w * 0.90f, h * 0.84f)
-                val orb3Radius = w * 0.38f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF99F6E4),
-                            Color(0xFF2DD4BF),
-                            Color(0xFF00ACC1),
-                            Color(0xFF00838F)
-                        ),
-                        center = Offset(orb3Center.x - orb3Radius * 0.28f, orb3Center.y - orb3Radius * 0.28f),
-                        radius = orb3Radius
-                    ),
-                    radius = orb3Radius,
-                    center = orb3Center
-                )
+                // Whisper-Light Carved Limestone 8-Pointed Star Lattice
+                val tileStep = 64.dp.toPx()
+                val cols = (w / tileStep).toInt() + 2
+                val rows = ((h * 0.46f) / tileStep).toInt() + 1
+                for (row in 0..rows) {
+                    val cy = row * tileStep + tileStep * 0.35f
+                    val fade = (1f - (cy / (h * 0.48f))).coerceIn(0f, 1f)
+                    if (fade <= 0.02f) continue
+                    val xShift = if (row % 2 == 1) tileStep * 0.5f else 0f
+                    for (col in -1..cols) {
+                        val cx = col * tileStep + xShift
+                        drawEightPointedStar(
+                            cx = cx,
+                            cy = cy,
+                            r = 12.dp.toPx(),
+                            color = Color(0xFFB58938).copy(alpha = 0.075f * fade),
+                            strokeW = 0.75.dp.toPx()
+                        )
+                    }
+                }
 
-                // Soft Arch
-                val archWidth = w * 0.86f
+                // Refined Sunlit Pointed Mihrab Arch
+                val archWidth = w * 0.88f
                 val left = (w - archWidth) / 2f
                 val right = left + archWidth
-                val apexY = h * 0.06f
-                val springY = h * 0.26f
-                val baseY = h * 0.65f
+                val apexY = h * 0.055f
+                val springY = h * 0.25f
+                val baseY = h * 0.70f
 
                 val outerArch = Path().apply {
                     moveTo(left, baseY)
                     lineTo(left, springY)
-                    cubicTo(
-                        left, springY - h * 0.10f,
-                        w * 0.38f, apexY + h * 0.02f,
-                        w * 0.50f, apexY
-                    )
-                    cubicTo(
-                        w * 0.62f, apexY + h * 0.02f,
-                        right, springY - h * 0.10f,
-                        right, springY
-                    )
+                    cubicTo(left, springY - h * 0.11f, w * 0.38f, apexY + h * 0.025f, w * 0.50f, apexY)
+                    cubicTo(w * 0.62f, apexY + h * 0.025f, right, springY - h * 0.11f, right, springY)
                     lineTo(right, baseY)
                 }
-
                 drawPath(
                     path = outerArch,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF0284C7).copy(alpha = 0.08f),
+                            Color(0xFFB58938).copy(alpha = 0.20f),
+                            Color(0xFF0F766E).copy(alpha = 0.08f),
                             Color.Transparent
                         ),
                         startY = apexY,
@@ -863,1083 +899,7 @@ fun PostureMiniAvatar(
     }
 }
 
-// =========================================================================
-// 10X BETTER CONCEPTUAL ANIMATIONS (Cinematic, Realistic, Visually Stunning)
-// =========================================================================
-
-/**
- * Animated Explainer 1: "Did You Miss Your Rakat? / Doubt Resolution".
- * 10X Redesign:
- * - Architectural Mihrab prayer sanctuary with illuminated perspective carpet.
- * - Realistic anatomical worshipper cycling smoothly through postures with natural robe drape.
- * - Floating 3D crystal rakat spheres HUD (Spheres 1, 2, 3, 4).
- * - Animated doubt pulse ("Was that Rakat 2 or 3?") transitioning into instant AI certainty ("Verified: Exactly 2 Rakats ✓").
- */
-@Composable
-fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
-    val strings = LocalAppStrings.current
-    val transition = rememberInfiniteTransition()
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        )
-    )
-
-    val isDoubt = progress in 0.58f..0.78f
-    val isVerified = progress >= 0.78f
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(if (AppTheme.isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.25f))
-            .border(1.dp, if (AppTheme.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.60f), RoundedCornerShape(22.dp))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (i in 1..4) {
-                    val sphereActive = i <= 2
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    i == 1 -> AppTheme.ElectricBlueGradient
-                                    i == 2 && isVerified -> Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF059669)))
-                                    i == 2 -> AppTheme.ElectricBlueGradient
-                                    else -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.50f)))
-                                }
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.90f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (i == 1 || (i == 2 && isVerified)) "✓" else "$i",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (sphereActive) Color.White else AppTheme.TextSlate
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(AppTheme.PillBackground)
-                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = if (isVerified) strings.slide1RakatConfirmed else if (isDoubt) strings.slide1Resolving else strings.slide1RakatProgress,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isVerified) AppTheme.AccentEmerald else if (isDoubt) AppTheme.AccentAmber else Color(0xFF0284C7)
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(140.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-
-                val matLeft = w * 0.16f
-                val matRight = w * 0.84f
-                val matTop = h * 0.50f
-                val matBottom = h * 0.96f
-
-                val matPath = Path().apply {
-                    moveTo(matLeft + 24.dp.toPx(), matTop)
-                    lineTo(matRight - 24.dp.toPx(), matTop)
-                    lineTo(matRight, matBottom)
-                    lineTo(matLeft, matBottom)
-                    close()
-                }
-                drawPath(
-                    path = matPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.40f),
-                            Color(0xFF0284C7).copy(alpha = 0.60f)
-                        ),
-                        startY = matTop,
-                        endY = matBottom
-                    )
-                )
-                drawPath(
-                    path = matPath,
-                    color = Color.White.copy(alpha = 0.90f),
-                    style = Stroke(width = 1.8.dp.toPx())
-                )
-
-                // Mihrab Arch
-                val archCenterX = w * 0.5f
-                val archTop = matTop + 4.dp.toPx()
-                val archPath = Path().apply {
-                    moveTo(archCenterX - 22.dp.toPx(), matTop + 24.dp.toPx())
-                    lineTo(archCenterX - 22.dp.toPx(), archTop + 10.dp.toPx())
-                    cubicTo(
-                        archCenterX - 22.dp.toPx(), archTop,
-                        archCenterX + 22.dp.toPx(), archTop,
-                        archCenterX + 22.dp.toPx(), archTop + 10.dp.toPx()
-                    )
-                    lineTo(archCenterX + 22.dp.toPx(), matTop + 24.dp.toPx())
-                }
-                drawPath(
-                    path = archPath,
-                    color = Color.White.copy(alpha = 0.80f),
-                    style = Stroke(width = 1.5.dp.toPx())
-                )
-
-                val postureCycle = (progress * 3.5f) % 1f
-                val figX = w * 0.5f
-                val figY = matBottom - 10.dp.toPx()
-
-                val silColor = when {
-                    isVerified -> Color(0xFF059669)
-                    isDoubt -> Color(0xFFD97706)
-                    else -> Color(0xFF0284C7)
-                }
-
-                when {
-                    postureCycle < 0.38f -> {
-                        // Qiyam
-                        val headY = figY - 52.dp.toPx()
-                        drawCircle(color = silColor, radius = 7.dp.toPx(), center = Offset(figX, headY))
-                        val robePath = Path().apply {
-                            moveTo(figX - 7.dp.toPx(), headY + 8.dp.toPx())
-                            lineTo(figX + 7.dp.toPx(), headY + 8.dp.toPx())
-                            lineTo(figX + 11.dp.toPx(), figY)
-                            lineTo(figX - 11.dp.toPx(), figY)
-                            close()
-                        }
-                        drawPath(path = robePath, color = silColor)
-                        drawRoundRect(
-                            color = Color.White,
-                            topLeft = Offset(figX - 8.dp.toPx(), headY + 18.dp.toPx()),
-                            size = Size(16.dp.toPx(), 4.5.dp.toPx()),
-                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                        )
-                    }
-                    postureCycle in 0.38f..0.68f -> {
-                        // Ruku
-                        val hipY = figY - 26.dp.toPx()
-                        val torsoEndX = figX - 28.dp.toPx()
-                        drawCircle(color = silColor, radius = 6.5.dp.toPx(), center = Offset(torsoEndX - 6.dp.toPx(), hipY))
-                        drawLine(color = silColor, start = Offset(figX, hipY), end = Offset(torsoEndX, hipY), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(color = silColor, start = Offset(figX, hipY), end = Offset(figX, figY), strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(color = Color.White, start = Offset(torsoEndX + 4.dp.toPx(), hipY), end = Offset(figX - 4.dp.toPx(), figY - 6.dp.toPx()), strokeWidth = 2.8.dp.toPx(), cap = StrokeCap.Round)
-                    }
-                    else -> {
-                        // Sajda
-                        val headX = figX - 24.dp.toPx()
-                        val headY = figY - 6.dp.toPx()
-                        drawCircle(color = silColor, radius = 6.dp.toPx(), center = Offset(headX, headY))
-                        val bodyPath = Path().apply {
-                            moveTo(figX + 18.dp.toPx(), figY)
-                            lineTo(figX + 11.dp.toPx(), figY - 20.dp.toPx())
-                            lineTo(headX + 10.dp.toPx(), figY - 6.dp.toPx())
-                            lineTo(headX, headY)
-                            lineTo(headX + 4.dp.toPx(), figY)
-                            close()
-                        }
-                        drawPath(path = bodyPath, color = silColor)
-                    }
-                }
-
-                if (isDoubt) {
-                    val doubtPulse = (sin(progress * 30f) + 1f) / 2f
-                    drawCircle(
-                        color = Color(0xFFF59E0B).copy(alpha = 0.40f * doubtPulse),
-                        radius = 28.dp.toPx(),
-                        center = Offset(figX, figY - 36.dp.toPx()),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                }
-
-                if (isVerified) {
-                    drawCircle(
-                        color = Color(0xFF10B981).copy(alpha = 0.50f),
-                        radius = 38.dp.toPx(),
-                        center = Offset(figX, figY - 26.dp.toPx()),
-                        style = Stroke(width = 2.5.dp.toPx())
-                    )
-                }
-
-                for (i in 0..5) {
-                    val sparkProgress = ((progress * 2.5f + i * 0.18f) % 1f)
-                    val px = w * (0.22f + (i * 0.11f))
-                    val py = (matBottom - 10.dp.toPx()) - sparkProgress * (h * 0.65f)
-                    drawCircle(
-                        color = Color.White.copy(alpha = (1f - sparkProgress) * 0.75f),
-                        radius = 2.2.dp.toPx(),
-                        center = Offset(px, py)
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(AppTheme.PillBackground)
-                .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                if (isVerified) {
-                    Text(
-                        text = strings.slide1VerifiedBadge,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppTheme.AccentEmerald
-                    )
-                } else if (isDoubt) {
-                    Text(
-                        text = strings.slide1DoubtBadge,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppTheme.AccentAmber
-                    )
-                } else {
-                    Text(
-                        text = strings.slide1TrackingBadge,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AppTheme.TextDark
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Animated Explainer 2: "Did You Miss Anything? (Realistic Posture & Omission Tracking)".
- * 10X Redesign directly answering: "2nd page is nice but animation is very bad, improve it and make more realistic".
- * - Authentic, lifelike Islamic prayer postures (natural human anatomical contours, connected neck/head, realistic robe flow).
- * - Biomechanical angular callouts (180° vertical spine, 90° flat back, 7 ground contact points).
- * - Real-time MediaPipe AI keypoints and laser scanner.
- * - Skipped Ruku omission event triggering Sujud Sahw alert.
- */
-@Composable
-fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
-    val strings = LocalAppStrings.current
-    val transition = rememberInfiniteTransition()
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        )
-    )
-
-    val isAlert = progress >= 0.72f
-    val currentPosture = when {
-        progress < 0.24f -> Posture.QIYAM
-        progress in 0.24f..0.48f -> Posture.RUKU
-        progress in 0.48f..0.72f -> Posture.SAJDA
-        else -> Posture.SAJDA
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(if (AppTheme.isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.25f))
-            .border(1.dp, if (AppTheme.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.60f), RoundedCornerShape(22.dp))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // High-Tech Posture Rail Stations
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val postures = listOf(
-                strings.qiyam to (!isAlert && currentPosture == Posture.QIYAM),
-                strings.ruku to (!isAlert && currentPosture == Posture.RUKU),
-                strings.sajda1 to (!isAlert && currentPosture == Posture.SAJDA),
-                strings.sujudSahw to isAlert
-            )
-
-            postures.forEach { (label, active) ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    val dotColor = when {
-                        active && isAlert -> AppTheme.AccentRose
-                        active -> Color(0xFF0284C7)
-                        else -> Color.White.copy(alpha = 0.60f)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                            .border(1.5.dp, Color.White, CircleShape)
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = label,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = when {
-                            active && isAlert -> AppTheme.AccentRose
-                            active -> AppTheme.TextDark
-                            else -> AppTheme.TextSlate
-                        }
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // High-Fidelity Anatomical Canvas with MediaPipe Skeletal Tracking Keypoints
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(130.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val groundY = h * 0.90f
-                val centerX = w * 0.50f
-
-                // Prayer floor
-                drawLine(
-                    color = Color.White.copy(alpha = 0.85f),
-                    start = Offset(centerX - 95.dp.toPx(), groundY),
-                    end = Offset(centerX + 95.dp.toPx(), groundY),
-                    strokeWidth = 2.2.dp.toPx()
-                )
-
-                // Laser scan line sweeping vertically
-                val scanLineY = groundY - (sin(progress * 12f) + 1f) / 2f * (h * 0.80f)
-                val scanColor = if (isAlert) AppTheme.AccentRose else Color(0xFF0284C7)
-                drawLine(
-                    color = scanColor.copy(alpha = 0.55f),
-                    start = Offset(centerX - 85.dp.toPx(), scanLineY),
-                    end = Offset(centerX + 85.dp.toPx(), scanLineY),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                val boneColor = if (isAlert) AppTheme.AccentRose else Color(0xFF0284C7)
-                val jointColor = Color.White
-
-                when {
-                    progress < 0.24f || (progress >= 0.72f && progress < 0.80f) -> {
-                        // 1. QIYAM: Realistic standing worshipper with natural anatomical silhouette
-                        val ankleY = groundY - 4.dp.toPx()
-                        val kneeY = groundY - 32.dp.toPx()
-                        val hipY = groundY - 60.dp.toPx()
-                        val shoulderY = groundY - 90.dp.toPx()
-                        val headY = groundY - 104.dp.toPx()
-
-                        // Natural curved robe silhouette
-                        val silPath = Path().apply {
-                            moveTo(centerX - 9.dp.toPx(), shoulderY)
-                            cubicTo(centerX - 12.dp.toPx(), hipY, centerX - 14.dp.toPx(), kneeY, centerX - 11.dp.toPx(), groundY)
-                            lineTo(centerX + 11.dp.toPx(), groundY)
-                            cubicTo(centerX + 14.dp.toPx(), kneeY, centerX + 12.dp.toPx(), hipY, centerX + 9.dp.toPx(), shoulderY)
-                            close()
-                        }
-                        drawPath(silPath, brush = Brush.verticalGradient(listOf(boneColor.copy(alpha = 0.35f), boneColor.copy(alpha = 0.55f)), startY = shoulderY, endY = groundY))
-
-                        // Head with neck
-                        drawCircle(color = boneColor, radius = 7.dp.toPx(), center = Offset(centerX, headY))
-                        drawLine(color = boneColor, start = Offset(centerX, headY + 7.dp.toPx()), end = Offset(centerX, shoulderY), strokeWidth = 3.dp.toPx())
-
-                        // Skeletal bones & folded arms
-                        drawLine(color = boneColor, start = Offset(centerX, shoulderY), end = Offset(centerX, hipY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-                        // Hands folded at chest
-                        drawLine(color = Color.White, start = Offset(centerX - 12.dp.toPx(), shoulderY + 16.dp.toPx()), end = Offset(centerX + 8.dp.toPx(), shoulderY + 16.dp.toPx()), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-
-                        // Legs
-                        drawLine(color = boneColor, start = Offset(centerX - 5.dp.toPx(), hipY), end = Offset(centerX - 5.dp.toPx(), ankleY), strokeWidth = 2.8.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(color = boneColor, start = Offset(centerX + 5.dp.toPx(), hipY), end = Offset(centerX + 5.dp.toPx(), ankleY), strokeWidth = 2.8.dp.toPx(), cap = StrokeCap.Round)
-
-                        // Keypoints
-                        listOf(
-                            Offset(centerX, shoulderY),
-                            Offset(centerX, hipY),
-                            Offset(centerX - 5.dp.toPx(), kneeY),
-                            Offset(centerX + 5.dp.toPx(), kneeY),
-                            Offset(centerX - 5.dp.toPx(), ankleY),
-                            Offset(centerX + 5.dp.toPx(), ankleY)
-                        ).forEach { pt ->
-                            drawCircle(color = boneColor, radius = 4.dp.toPx(), center = pt)
-                            drawCircle(color = jointColor, radius = 2.5.dp.toPx(), center = pt)
-                        }
-                    }
-                    progress in 0.24f..0.48f -> {
-                        // 2. RUKU: Realistic 90° bowing with flat back and hands on knees
-                        val ankleY = groundY - 4.dp.toPx()
-                        val kneeY = groundY - 30.dp.toPx()
-                        val hipX = centerX + 18.dp.toPx()
-                        val hipY = groundY - 58.dp.toPx()
-                        val shoulderX = centerX - 26.dp.toPx()
-                        val shoulderY = hipY
-                        val headX = shoulderX - 16.dp.toPx()
-                        val headY = shoulderY
-
-                        // Realistic bowing body silhouette
-                        val rukuBody = Path().apply {
-                            moveTo(hipX + 8.dp.toPx(), hipY)
-                            lineTo(shoulderX - 4.dp.toPx(), shoulderY - 8.dp.toPx())
-                            lineTo(headX - 6.dp.toPx(), headY)
-                            lineTo(shoulderX - 4.dp.toPx(), shoulderY + 8.dp.toPx())
-                            lineTo(centerX + 4.dp.toPx(), kneeY)
-                            lineTo(hipX + 8.dp.toPx(), groundY)
-                            close()
-                        }
-                        drawPath(rukuBody, brush = Brush.horizontalGradient(listOf(boneColor.copy(alpha = 0.50f), boneColor.copy(alpha = 0.30f)), startX = headX, endX = hipX))
-
-                        // Head connected to spine
-                        drawCircle(color = boneColor, radius = 6.5.dp.toPx(), center = Offset(headX, headY))
-                        drawLine(color = boneColor, start = Offset(headX + 6.5.dp.toPx(), headY), end = Offset(shoulderX, shoulderY), strokeWidth = 3.dp.toPx())
-
-                        // 90° Spine & Legs
-                        drawLine(color = boneColor, start = Offset(hipX, hipY), end = Offset(shoulderX, shoulderY), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(color = boneColor, start = Offset(hipX, hipY), end = Offset(centerX + 5.dp.toPx(), kneeY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(color = boneColor, start = Offset(centerX + 5.dp.toPx(), kneeY), end = Offset(centerX + 3.dp.toPx(), ankleY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-
-                        // Arms extending from shoulders directly to rest on knees
-                        drawLine(color = Color.White, start = Offset(shoulderX, shoulderY), end = Offset(centerX + 4.dp.toPx(), kneeY), strokeWidth = 2.8.dp.toPx(), cap = StrokeCap.Round)
-
-                        listOf(
-                            Offset(hipX, hipY),
-                            Offset(shoulderX, shoulderY),
-                            Offset(centerX + 4.dp.toPx(), kneeY),
-                            Offset(centerX + 3.dp.toPx(), ankleY)
-                        ).forEach { pt ->
-                            drawCircle(color = boneColor, radius = 4.dp.toPx(), center = pt)
-                            drawCircle(color = jointColor, radius = 2.5.dp.toPx(), center = pt)
-                        }
-                    }
-                    else -> {
-                        // 3. SAJDA: Realistic ground prostration (forehead, palms, knees, toes)
-                        val feetX = centerX + 36.dp.toPx()
-                        val feetY = groundY - 4.dp.toPx()
-                        val kneeX = centerX + 12.dp.toPx()
-                        val kneeY = groundY - 4.dp.toPx()
-                        val hipX = centerX + 20.dp.toPx()
-                        val hipY = groundY - 28.dp.toPx()
-                        val shoulderX = centerX - 20.dp.toPx()
-                        val shoulderY = groundY - 16.dp.toPx()
-                        val headX = centerX - 38.dp.toPx()
-                        val headY = groundY - 8.dp.toPx()
-
-                        // Realistic prostration silhouette
-                        val sajdaSilhouette = Path().apply {
-                            moveTo(feetX, feetY)
-                            lineTo(hipX + 6.dp.toPx(), hipY - 6.dp.toPx())
-                            cubicTo(hipX, hipY - 8.dp.toPx(), shoulderX + 4.dp.toPx(), shoulderY - 4.dp.toPx(), shoulderX, shoulderY)
-                            lineTo(headX, headY)
-                            lineTo(headX + 8.dp.toPx(), groundY)
-                            lineTo(kneeX, kneeY)
-                            close()
-                        }
-                        drawPath(sajdaSilhouette, brush = Brush.verticalGradient(listOf(boneColor.copy(alpha = 0.50f), boneColor.copy(alpha = 0.30f)), startY = hipY - 8.dp.toPx(), endY = groundY))
-
-                        // Head touching ground
-                        drawCircle(color = boneColor, radius = 6.dp.toPx(), center = Offset(headX, headY))
-                        // Spine arching down
-                        drawLine(color = boneColor, start = Offset(hipX, hipY), end = Offset(shoulderX, shoulderY), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
-                        // Hands flat on ground
-                        drawLine(color = Color.White, start = Offset(shoulderX, shoulderY), end = Offset(centerX - 26.dp.toPx(), groundY - 2.dp.toPx()), strokeWidth = 2.8.dp.toPx(), cap = StrokeCap.Round)
-                        // Folded legs
-                        drawLine(color = boneColor, start = Offset(hipX, hipY), end = Offset(kneeX, kneeY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(color = boneColor, start = Offset(kneeX, kneeY), end = Offset(feetX, feetY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-
-                        listOf(
-                            Offset(headX, headY),
-                            Offset(shoulderX, shoulderY),
-                            Offset(hipX, hipY),
-                            Offset(kneeX, kneeY),
-                            Offset(feetX, feetY)
-                        ).forEach { pt ->
-                            drawCircle(color = boneColor, radius = 4.dp.toPx(), center = pt)
-                            drawCircle(color = jointColor, radius = 2.5.dp.toPx(), center = pt)
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    if (isAlert) (if (AppTheme.isDark) Color(0xFF7F1D1D).copy(alpha = 0.50f) else Color(0xFFFEE2E2)) else AppTheme.PillBackground
-                )
-                .border(
-                    1.dp,
-                    if (isAlert) AppTheme.AccentRose else AppTheme.PillBorder,
-                    RoundedCornerShape(14.dp)
-                )
-                .padding(horizontal = 14.dp, vertical = 7.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                if (isAlert) {
-                    Text(
-                        text = strings.slide2AlertBadge,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppTheme.AccentRose
-                    )
-                } else {
-                    Text(
-                        text = when (currentPosture) {
-                            Posture.QIYAM -> strings.slide2QiyamAlign
-                            Posture.RUKU -> strings.slide2RukuDetected
-                            Posture.SAJDA -> strings.slide2SajdaDetected
-                            else -> strings.slide2QiyamAlign
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppTheme.TextDark
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Animated Explainer 3: "Place Phone in Corner & Step onto Mussalla".
- * Visualizes the complete hands-free setup:
- * 1. Keeping phone in the corner and starting Namaz Counter app.
- * 2. Walking back onto the mussalla (prayer mat).
- * 3. Smart camera focusing on ~1.5m area around the person for accurate, distraction-free tracking.
- */
-@Composable
-fun AnimatedAutoZoomExplainer(modifier: Modifier = Modifier) {
-    val strings = LocalAppStrings.current
-    val transition = rememberInfiniteTransition()
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        )
-    )
-
-    // Three narrative phases:
-    // Phase 1 (0.00..0.30): Person placing phone in corner & starting app
-    // Phase 2 (0.30..0.65): Walking back onto mussalla
-    // Phase 3 (0.65..1.00): In Qiyam on mussalla, camera locks ~1.5m focus
-    val phase = when {
-        progress < 0.30f -> 1
-        progress < 0.65f -> 2
-        else -> 3
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(if (AppTheme.isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.25f))
-            .border(1.dp, if (AppTheme.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.60f), RoundedCornerShape(22.dp))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(140.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val groundY = h * 0.84f
-
-                // Isometric floor perspective lines
-                drawLine(
-                    color = Color.White.copy(alpha = 0.40f),
-                    start = Offset(w * 0.04f, groundY),
-                    end = Offset(w * 0.96f, groundY),
-                    strokeWidth = 1.5.dp.toPx()
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.15f),
-                    start = Offset(w * 0.04f, groundY + 8.dp.toPx()),
-                    end = Offset(w * 0.96f, groundY + 8.dp.toPx()),
-                    strokeWidth = 1.dp.toPx()
-                )
-
-                // ---------------------------------------------------------
-                // 1. Corner Phone Stand (Left)
-                // ---------------------------------------------------------
-                val phoneX = w * 0.12f
-                val phoneY = groundY - 26.dp.toPx()
-
-                // Corner wall guide line
-                drawLine(
-                    color = Color.White.copy(alpha = 0.25f),
-                    start = Offset(phoneX - 14.dp.toPx(), groundY - 50.dp.toPx()),
-                    end = Offset(phoneX - 14.dp.toPx(), groundY + 8.dp.toPx()),
-                    strokeWidth = 1.5.dp.toPx()
-                )
-
-                // Phone Stand Leg
-                drawLine(
-                    color = Color.White.copy(alpha = 0.60f),
-                    start = Offset(phoneX, phoneY + 16.dp.toPx()),
-                    end = Offset(phoneX, groundY),
-                    strokeWidth = 2.dp.toPx()
-                )
-
-                // Phone Body (Angled in corner)
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(phoneX - 8.dp.toPx(), phoneY - 18.dp.toPx()),
-                    size = Size(16.dp.toPx(), 34.dp.toPx()),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                    style = Stroke(width = 1.8.dp.toPx())
-                )
-
-                // Glowing Phone Screen: Namaz Counter App UI
-                val screenColor = if (phase >= 1) Color(0xFF0284C7) else Color(0xFF334155)
-                drawRoundRect(
-                    color = screenColor.copy(alpha = if (phase >= 1) 0.85f else 0.40f),
-                    topLeft = Offset(phoneX - 6.dp.toPx(), phoneY - 15.dp.toPx()),
-                    size = Size(12.dp.toPx(), 28.dp.toPx()),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                )
-                // Mini "ن" or glowing rakat badge on screen
-                drawCircle(
-                    color = Color.White,
-                    radius = 2.dp.toPx(),
-                    center = Offset(phoneX, phoneY - 4.dp.toPx())
-                )
-
-                // Camera Lens Dot emitting light
-                val lensX = phoneX + 8.dp.toPx()
-                val lensY = phoneY - 8.dp.toPx()
-                drawCircle(color = AppTheme.ElectricBlueTop, radius = 2.5.dp.toPx(), center = Offset(lensX, lensY))
-
-                // Phase 1 Tap / Activation Pulse
-                if (phase == 1) {
-                    val tapProgress = (progress / 0.30f).coerceIn(0f, 1f)
-                    val tapRadius = (4.dp.toPx() + tapProgress * 14.dp.toPx())
-                    drawCircle(
-                        color = AppTheme.ElectricBlueTop.copy(alpha = (1f - tapProgress) * 0.8f),
-                        radius = tapRadius,
-                        center = Offset(phoneX, phoneY),
-                        style = Stroke(width = 1.5.dp.toPx())
-                    )
-                }
-
-                // ---------------------------------------------------------
-                // 2. Mussalla (Prayer Rug) on the Right
-                // ---------------------------------------------------------
-                val mussallaX = w * 0.76f
-                val rugWidth = 54.dp.toPx()
-                val rugHeight = 16.dp.toPx()
-                val rugLeft = mussallaX - rugWidth / 2
-                val rugTop = groundY - 6.dp.toPx()
-
-                // Rug Base
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color(0xFF0F766E).copy(alpha = 0.80f), Color(0xFF0369A1).copy(alpha = 0.80f))
-                    ),
-                    topLeft = Offset(rugLeft, rugTop),
-                    size = Size(rugWidth, rugHeight),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                )
-                // Rug Border & Fringe Tassels
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.60f),
-                    topLeft = Offset(rugLeft, rugTop),
-                    size = Size(rugWidth, rugHeight),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    style = Stroke(width = 1.2.dp.toPx())
-                )
-                // Mihrab Arch on Mussalla pointing toward Qibla
-                val archPath = Path().apply {
-                    moveTo(rugLeft + 8.dp.toPx(), rugTop + rugHeight / 2)
-                    lineTo(rugLeft + 16.dp.toPx(), rugTop + 2.dp.toPx())
-                    lineTo(rugLeft + 24.dp.toPx(), rugTop + rugHeight / 2)
-                }
-                drawPath(archPath, color = Color.White.copy(alpha = 0.70f), style = Stroke(width = 1.dp.toPx()))
-
-                // Fringe tassels on rug ends
-                drawLine(
-                    color = AppTheme.AccentAmber.copy(alpha = 0.80f),
-                    start = Offset(rugLeft - 3.dp.toPx(), rugTop + 2.dp.toPx()),
-                    end = Offset(rugLeft - 3.dp.toPx(), rugTop + rugHeight - 2.dp.toPx()),
-                    strokeWidth = 2.dp.toPx()
-                )
-                drawLine(
-                    color = AppTheme.AccentAmber.copy(alpha = 0.80f),
-                    start = Offset(rugLeft + rugWidth + 3.dp.toPx(), rugTop + 2.dp.toPx()),
-                    end = Offset(rugLeft + rugWidth + 3.dp.toPx(), rugTop + rugHeight - 2.dp.toPx()),
-                    strokeWidth = 2.dp.toPx()
-                )
-
-                // ---------------------------------------------------------
-                // 3. Ground Distance Tape: "◄-- 1.5m – 2m to Mussalla --►"
-                // ---------------------------------------------------------
-                val tapeStartX = phoneX + 16.dp.toPx()
-                val tapeEndX = rugLeft - 6.dp.toPx()
-                drawLine(
-                    color = Color.White.copy(alpha = 0.45f),
-                    start = Offset(tapeStartX, groundY + 12.dp.toPx()),
-                    end = Offset(tapeEndX, groundY + 12.dp.toPx()),
-                    strokeWidth = 1.2.dp.toPx()
-                )
-
-                // ---------------------------------------------------------
-                // 4. Person Figure & Animated Movement
-                // ---------------------------------------------------------
-                val personX: Float
-                val headBob: Float
-                when (phase) {
-                    1 -> {
-                        // At corner phone stand, leaning in slightly
-                        personX = phoneX + 22.dp.toPx()
-                        headBob = 0f
-                    }
-                    2 -> {
-                        // Walking back from corner towards mussalla
-                        val walkFrac = ((progress - 0.30f) / 0.35f).coerceIn(0f, 1f)
-                        personX = (phoneX + 22.dp.toPx()) + walkFrac * (mussallaX - (phoneX + 22.dp.toPx()))
-                        headBob = kotlin.math.abs(kotlin.math.sin(walkFrac * kotlin.math.PI * 6)).toFloat() * 3.dp.toPx()
-
-                        // Illuminated footsteps along the path
-                        val footstepX1 = phoneX + 40.dp.toPx()
-                        val footstepX2 = phoneX + 80.dp.toPx()
-                        val footstepX3 = phoneX + 120.dp.toPx()
-                        if (personX > footstepX1) {
-                            drawCircle(color = AppTheme.ElectricBlueTop.copy(alpha = 0.5f), radius = 2.dp.toPx(), center = Offset(footstepX1, groundY + 3.dp.toPx()))
-                        }
-                        if (personX > footstepX2) {
-                            drawCircle(color = AppTheme.ElectricBlueTop.copy(alpha = 0.5f), radius = 2.dp.toPx(), center = Offset(footstepX2, groundY + 3.dp.toPx()))
-                        }
-                        if (personX > footstepX3) {
-                            drawCircle(color = AppTheme.ElectricBlueTop.copy(alpha = 0.5f), radius = 2.dp.toPx(), center = Offset(footstepX3, groundY + 3.dp.toPx()))
-                        }
-                    }
-                    else -> {
-                        // Stationary on mussalla facing Qibla in peaceful Qiyam
-                        personX = mussallaX
-                        headBob = 0f
-                    }
-                }
-
-                val figColor = if (phase == 3) Color(0xFF0284C7) else (if (phase == 2) Color(0xFF38BDF8) else AppTheme.AccentAmber)
-                val headCenterY = groundY - 56.dp.toPx() + headBob
-
-                // Head
-                drawCircle(color = figColor, radius = 6.dp.toPx(), center = Offset(personX, headCenterY))
-
-                // Robe / Body Silhouette
-                val robePath = Path().apply {
-                    moveTo(personX - 6.dp.toPx(), headCenterY + 7.dp.toPx())
-                    lineTo(personX + 6.dp.toPx(), headCenterY + 7.dp.toPx())
-                    lineTo(personX + 9.dp.toPx(), groundY - 2.dp.toPx())
-                    lineTo(personX - 9.dp.toPx(), groundY - 2.dp.toPx())
-                    close()
-                }
-                drawPath(robePath, color = figColor)
-
-                // Hands gesture:
-                // Phase 1: reaching to phone
-                // Phase 2: walking side swing
-                // Phase 3: folded in Qiyam (takbir / chest)
-                if (phase == 1) {
-                    drawLine(
-                        color = figColor,
-                        start = Offset(personX - 4.dp.toPx(), headCenterY + 16.dp.toPx()),
-                        end = Offset(phoneX + 8.dp.toPx(), phoneY),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                } else if (phase == 3) {
-                    // Hands folded peacefully across torso in Qiyam
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.85f),
-                        topLeft = Offset(personX - 5.dp.toPx(), headCenterY + 16.dp.toPx()),
-                        size = Size(10.dp.toPx(), 4.dp.toPx()),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                    )
-                }
-
-                // ---------------------------------------------------------
-                // 5. Phase 3: Focused Camera Beam on ~1.5m Mussalla Area
-                // ---------------------------------------------------------
-                if (phase == 3) {
-                    // Camera beam focuses strictly on 1.5m area around worshipper on mussalla
-                    val beamTopY = headCenterY - 14.dp.toPx()
-                    val beamBottomY = groundY + 4.dp.toPx()
-                    val fovPath = Path().apply {
-                        moveTo(lensX, lensY)
-                        lineTo(mussallaX + 26.dp.toPx(), beamTopY)
-                        lineTo(mussallaX + 26.dp.toPx(), beamBottomY)
-                        lineTo(mussallaX - 26.dp.toPx(), beamBottomY)
-                        lineTo(mussallaX - 26.dp.toPx(), beamTopY)
-                        close()
-                    }
-                    drawPath(
-                        path = fovPath,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color(0xFF0284C7).copy(alpha = 0.28f),
-                                Color(0xFF0284C7).copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            startX = lensX,
-                            endX = mussallaX + 30.dp.toPx()
-                        )
-                    )
-
-                    // 1.5m Focus Reticle Bracket around the worshipper
-                    drawRoundRect(
-                        color = AppTheme.ElectricBlueTop,
-                        topLeft = Offset(mussallaX - 20.dp.toPx(), headCenterY - 10.dp.toPx()),
-                        size = Size(40.dp.toPx(), 70.dp.toPx()),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                        style = Stroke(width = 1.8.dp.toPx())
-                    )
-
-                    // Corner bracket accents
-                    val bracketLen = 6.dp.toPx()
-                    // Top-Left corner
-                    drawLine(AppTheme.AccentEmerald, Offset(mussallaX - 20.dp.toPx(), headCenterY - 10.dp.toPx()), Offset(mussallaX - 20.dp.toPx() + bracketLen, headCenterY - 10.dp.toPx()), 2.5.dp.toPx())
-                    drawLine(AppTheme.AccentEmerald, Offset(mussallaX - 20.dp.toPx(), headCenterY - 10.dp.toPx()), Offset(mussallaX - 20.dp.toPx(), headCenterY - 10.dp.toPx() + bracketLen), 2.5.dp.toPx())
-                    // Top-Right corner
-                    drawLine(AppTheme.AccentEmerald, Offset(mussallaX + 20.dp.toPx(), headCenterY - 10.dp.toPx()), Offset(mussallaX + 20.dp.toPx() - bracketLen, headCenterY - 10.dp.toPx()), 2.5.dp.toPx())
-                    drawLine(AppTheme.AccentEmerald, Offset(mussallaX + 20.dp.toPx(), headCenterY - 10.dp.toPx()), Offset(mussallaX + 20.dp.toPx(), headCenterY - 10.dp.toPx() + bracketLen), 2.5.dp.toPx())
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // Dynamic 3-Phase Status Pill
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    when (phase) {
-                        3 -> if (AppTheme.isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7)
-                        2 -> if (AppTheme.isDark) Color(0xFF0C4A6E).copy(alpha = 0.50f) else Color(0xFFE0F2FE)
-                        else -> if (AppTheme.isDark) Color(0xFF78350F).copy(alpha = 0.50f) else Color(0xFFFEF3C7)
-                    }
-                )
-                .border(
-                    1.dp,
-                    when (phase) {
-                        3 -> AppTheme.AccentEmerald
-                        2 -> AppTheme.ElectricBlueTop
-                        else -> AppTheme.AccentAmber
-                    },
-                    RoundedCornerShape(14.dp)
-                )
-                .padding(horizontal = 14.dp, vertical = 7.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = when (phase) {
-                        1 -> strings.slide3Step1
-                        2 -> strings.slide3Step2
-                        else -> strings.slide3Step3
-                    },
-                    color = when (phase) {
-                        3 -> AppTheme.AccentEmerald
-                        2 -> AppTheme.ElectricBlueTop
-                        else -> AppTheme.AccentAmber
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-
-/**
- * Animated Explainer 4: "Camera Permission & 100% On-Device Privacy".
- * 10X Redesign directly answering: "4th onboarding dont have animation add some".
- * - Visualizes on-device hardware privacy architecture:
- *   Camera Aperture ➔ Neural NPU / Volatile RAM Vault ➔ Blocked Cloud Firewall.
- */
-@Composable
-fun AnimatedPrivacyExplainer(modifier: Modifier = Modifier) {
-    val strings = LocalAppStrings.current
-    val transition = rememberInfiniteTransition()
-    val pulse by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        )
-    )
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(if (AppTheme.isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.25f))
-            .border(1.dp, if (AppTheme.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.60f), RoundedCornerShape(22.dp))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(130.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val centerY = h * 0.50f
-
-                // Station 1: Camera Lens with rotating aperture ring
-                val lensX = w * 0.18f
-                drawCircle(color = Color.White, radius = 24.dp.toPx(), center = Offset(lensX, centerY))
-                drawCircle(color = Color(0xFF0284C7), radius = 24.dp.toPx(), center = Offset(lensX, centerY), style = Stroke(width = 2.dp.toPx()))
-                drawCircle(color = Color(0xFF0F2537), radius = 13.dp.toPx(), center = Offset(lensX, centerY))
-                drawCircle(color = Color(0xFF38BDF8), radius = 5.dp.toPx(), center = Offset(lensX, centerY))
-
-                // Station 2: On-Device NPU / RAM Vault (Center)
-                val vaultX = w * 0.50f
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(vaultX - 26.dp.toPx(), centerY - 26.dp.toPx()),
-                    size = Size(52.dp.toPx(), 52.dp.toPx()),
-                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
-                )
-                drawRoundRect(
-                    color = Color(0xFF0284C7),
-                    topLeft = Offset(vaultX - 26.dp.toPx(), centerY - 26.dp.toPx()),
-                    size = Size(52.dp.toPx(), 52.dp.toPx()),
-                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
-                    style = Stroke(width = 2.dp.toPx())
-                )
-                // Lock Icon inside Vault
-                drawCircle(color = Color(0xFF0284C7), radius = 8.dp.toPx(), center = Offset(vaultX, centerY - 2.dp.toPx()))
-                drawCircle(color = Color.White, radius = 5.dp.toPx(), center = Offset(vaultX, centerY - 2.dp.toPx()))
-                drawRoundRect(
-                    color = Color(0xFF0284C7),
-                    topLeft = Offset(vaultX - 8.dp.toPx(), centerY),
-                    size = Size(16.dp.toPx(), 14.dp.toPx()),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                )
-
-                // Station 3: Blocked Cloud Barrier (Right)
-                val cloudX = w * 0.82f
-                drawCircle(color = Color.White, radius = 14.dp.toPx(), center = Offset(cloudX, centerY - 4.dp.toPx()))
-                drawCircle(color = Color.White, radius = 10.dp.toPx(), center = Offset(cloudX - 12.dp.toPx(), centerY))
-                drawCircle(color = Color.White, radius = 10.dp.toPx(), center = Offset(cloudX + 12.dp.toPx(), centerY))
-
-                // Red Slashed Barrier over Cloud
-                drawCircle(
-                    color = AppTheme.AccentRose,
-                    radius = 22.dp.toPx(),
-                    center = Offset(cloudX, centerY),
-                    style = Stroke(width = 2.5.dp.toPx())
-                )
-                drawLine(
-                    color = AppTheme.AccentRose,
-                    start = Offset(cloudX - 15.dp.toPx(), centerY - 15.dp.toPx()),
-                    end = Offset(cloudX + 15.dp.toPx(), centerY + 15.dp.toPx()),
-                    strokeWidth = 2.5.dp.toPx()
-                )
-
-                // High-Speed Data Stream from Lens to Vault
-                val packetProgress = pulse
-                val packetX = lensX + (vaultX - lensX) * packetProgress
-                drawCircle(
-                    color = Color(0xFF0284C7),
-                    radius = 4.dp.toPx(),
-                    center = Offset(packetX, centerY)
-                )
-
-                // Deflected Particle bouncing off Cloud Barrier
-                val deflectAlpha = (sin(pulse * 2 * PI.toFloat()) + 1f) / 2f
-                drawCircle(
-                    color = AppTheme.AccentRose.copy(alpha = 0.40f * deflectAlpha),
-                    radius = 28.dp.toPx(),
-                    center = Offset(cloudX, centerY),
-                    style = Stroke(width = 2.dp.toPx())
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (AppTheme.isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7))
-                .border(1.dp, AppTheme.AccentEmerald, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = strings.slide4PrivacyBadge,
-                    color = AppTheme.AccentEmerald,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
+// Onboarding explainer animations live in PrayerAnimations.kt
 
 // =========================================================================
 // SEQUENTIAL CAROUSEL & HUD COMPONENTS
@@ -2185,6 +1145,11 @@ fun StandingInstructionBanner(
     val p = state.posture
 
     val (iconColor, mainText, subText) = when {
+        state.paused -> Triple(
+            AppTheme.AccentAmber,
+            strings.sessionPausedHint,
+            ""
+        )
         !state.personVisible -> Triple(
             AppTheme.AccentAmber,
             strings.standingStepBack,
@@ -2392,31 +1357,75 @@ fun WaitingViewfinderOverlay(
                     style = Stroke(width = 1.6.dp.toPx())
                 )
 
-                // Laser Scanning Horizontal Beam
+                // Soft Feathered Scanning Curtain
                 val scanY = frameTop + scanProgress * (frameBottom - frameTop)
-                val beamColor = Color(0xFF38BDF8).copy(alpha = 0.75f)
+                val curtainHalf = 22.dp.toPx()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFF2DD4BF).copy(alpha = 0.22f),
+                            Color.Transparent
+                        ),
+                        startY = scanY - curtainHalf,
+                        endY = scanY + curtainHalf
+                    ),
+                    topLeft = Offset(frameLeft + 4.dp.toPx(), scanY - curtainHalf),
+                    size = Size((frameRight - frameLeft) - 8.dp.toPx(), curtainHalf * 2f)
+                )
                 drawLine(
-                    color = beamColor,
-                    start = Offset(frameLeft + 4.dp.toPx(), scanY),
-                    end = Offset(frameRight - 4.dp.toPx(), scanY),
-                    strokeWidth = 2.2.dp.toPx(),
+                    color = Color(0xFF2DD4BF).copy(alpha = 0.72f),
+                    start = Offset(frameLeft + 8.dp.toPx(), scanY),
+                    end = Offset(frameRight - 8.dp.toPx(), scanY),
+                    strokeWidth = 1.4.dp.toPx(),
                     cap = StrokeCap.Round
                 )
 
-                // Holographic Silhouette
+                // Graceful Anatomical Standing Qiyam Silhouette Guide
                 val silColor = Color.White.copy(alpha = silhouettePulse)
-                val groundY = frameBottom - 16.dp.toPx()
-                val bodyHeight = (frameBottom - frameTop) * 0.70f
-                val headRadius = bodyHeight * 0.08f
-                val headCenterY = frameTop + bodyHeight * 0.20f
-                val spineTopY = headCenterY + headRadius + 6.dp.toPx()
-                val hipsY = frameTop + bodyHeight * 0.60f
+                val groundY = frameBottom - 14.dp.toPx()
+                val bodyH = (frameBottom - frameTop) * 0.74f
+                val headR = bodyH * 0.082f
+                val headY = groundY - bodyH * 0.90f
+                val neckY = headY + headR * 1.18f
+                val shoulderY = groundY - bodyH * 0.74f
+                val waistY = groundY - bodyH * 0.46f
+                val shoulderW = bodyH * 0.16f
+                val hemW = bodyH * 0.15f
 
-                drawCircle(color = silColor, radius = headRadius, center = Offset(cx, headCenterY), style = Stroke(width = 1.8.dp.toPx()))
-                drawLine(color = silColor, start = Offset(cx, spineTopY), end = Offset(cx, hipsY), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(color = silColor, start = Offset(cx - 24.dp.toPx(), spineTopY + 18.dp.toPx()), end = Offset(cx + 24.dp.toPx(), spineTopY + 18.dp.toPx()), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(color = silColor, start = Offset(cx, hipsY), end = Offset(cx - 16.dp.toPx(), groundY), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(color = silColor, start = Offset(cx, hipsY), end = Offset(cx + 16.dp.toPx(), groundY), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                // Head
+                drawCircle(
+                    color = silColor,
+                    radius = headR,
+                    center = Offset(cx, headY),
+                    style = Stroke(width = 1.8.dp.toPx())
+                )
+                // Draped robe / Qiyam figure outline
+                val qiyamOutline = Path().apply {
+                    moveTo(cx - headR * 0.42f, neckY)
+                    quadraticTo(cx - shoulderW * 0.95f, shoulderY, cx - shoulderW, shoulderY + bodyH * 0.08f)
+                    cubicTo(cx - shoulderW * 1.05f, waistY, cx - hemW * 1.15f, groundY - bodyH * 0.16f, cx - hemW, groundY)
+                    lineTo(cx + hemW, groundY)
+                    cubicTo(cx + hemW * 1.15f, groundY - bodyH * 0.16f, cx + shoulderW * 1.05f, waistY, cx + shoulderW, shoulderY + bodyH * 0.08f)
+                    quadraticTo(cx + shoulderW * 0.95f, shoulderY, cx + headR * 0.42f, neckY)
+                }
+                drawPath(
+                    path = qiyamOutline,
+                    color = silColor.copy(alpha = silhouettePulse * 0.22f)
+                )
+                drawPath(
+                    path = qiyamOutline,
+                    color = silColor,
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                )
+                // Gently folded hands across chest
+                drawRoundRect(
+                    color = silColor.copy(alpha = silhouettePulse * 0.85f),
+                    topLeft = Offset(cx - shoulderW * 0.58f, shoulderY + bodyH * 0.14f),
+                    size = Size(shoulderW * 1.16f, bodyH * 0.055f),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
             }
         }
 
