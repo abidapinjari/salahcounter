@@ -1,5 +1,6 @@
 package com.namazcounter.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +16,12 @@ import androidx.compose.ui.graphics.Color
  */
 object AppTheme {
     private const val PREF_IS_DARK = "app_theme_is_dark"
+
+    // Shared Motion Tokens — subtle ease-in-out cubic-bezier for fluid, natural transitions
+    val SubtleEaseInOut = CubicBezierEasing(0.42f, 0.0f, 0.58f, 1.0f)
+    const val MotionFastMs = 240
+    const val MotionStandardMs = 340
+    const val MotionSlowMs = 440
 
     // Current Theme State (defaults to Dark Sanctuary mode, persisted)
     var isDark by mutableStateOf(com.namazcounter.platform.AppPreferences.getBoolean(PREF_IS_DARK, true))

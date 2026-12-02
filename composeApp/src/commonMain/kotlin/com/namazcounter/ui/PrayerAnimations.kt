@@ -1,11 +1,18 @@
 package com.namazcounter.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,24 +84,66 @@ private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 private fun lerpOffset(a: Offset, b: Offset, t: Float): Offset =
     Offset(lerpF(a.x, b.x, t), lerpF(a.y, b.y, t))
 
-private fun smoothstep(t: Float): Float {
-    val c = t.coerceIn(0f, 1f)
-    return c * c * (3f - 2f * c)
+private fun smoothstep(t: Float): Float =
+    AppTheme.SubtleEaseInOut.transform(t.coerceIn(0f, 1f))
+
+/**
+ * Interpolates a child joint around its parent joint using shortest-arc polar rotation + length
+ * interpolation so limbs swing along realistic anatomical arcs instead of shrinking linearly.
+ */
+private fun lerpJointArc(
+    parentA: Offset,
+    childA: Offset,
+    parentB: Offset,
+    childB: Offset,
+    parentOut: Offset,
+    t: Float,
+): Offset {
+    val dxA = childA.x - parentA.x
+    val dyA = childA.y - parentA.y
+    val dxB = childB.x - parentB.x
+    val dyB = childB.y - parentB.y
+    val lenA = kotlin.math.hypot(dxA, dyA)
+    val lenB = kotlin.math.hypot(dxB, dyB)
+    val angA = atan2(dyA.toDouble(), dxA.toDouble())
+    val angB = atan2(dyB.toDouble(), dxB.toDouble())
+    var delta = angB - angA
+    while (delta > PI) delta -= 2.0 * PI
+    while (delta < -PI) delta += 2.0 * PI
+    val ang = angA + delta * t.toDouble()
+    val len = lerpF(lenA, lenB, t)
+    return Offset(
+        parentOut.x + (cos(ang) * len).toFloat(),
+        parentOut.y + (sin(ang) * len).toFloat()
+    )
 }
 
 private fun lerpPose(a: KinematicPose, b: KinematicPose, rawT: Float): KinematicPose {
     val t = smoothstep(rawT)
+    val ankle = lerpOffset(a.ankle, b.ankle, t)
+    val toe = lerpOffset(a.toe, b.toe, t)
+    val knee = lerpOffset(a.knee, b.knee, t)
+    val hip = lerpOffset(a.hip, b.hip, t)
+
+    // Rotate torso, neck, head, and arms along natural anatomical arcs around their parent joints
+    val shoulder = lerpJointArc(a.hip, a.shoulder, b.hip, b.shoulder, hip, t)
+    val chest = lerpJointArc(a.hip, a.chest, b.hip, b.chest, hip, t)
+    val neck = lerpJointArc(a.shoulder, a.neck, b.shoulder, b.neck, shoulder, t)
+    val head = lerpJointArc(a.neck, a.head, b.neck, b.head, neck, t)
+    val elbow = lerpJointArc(a.shoulder, a.elbow, b.shoulder, b.elbow, shoulder, t)
+    val wrist = lerpJointArc(a.elbow, a.wrist, b.elbow, b.wrist, elbow, t)
+
     return KinematicPose(
-        head = lerpOffset(a.head, b.head, t),
-        neck = lerpOffset(a.neck, b.neck, t),
-        shoulder = lerpOffset(a.shoulder, b.shoulder, t),
-        chest = lerpOffset(a.chest, b.chest, t),
-        elbow = lerpOffset(a.elbow, b.elbow, t),
-        wrist = lerpOffset(a.wrist, b.wrist, t),
-        hip = lerpOffset(a.hip, b.hip, t),
-        knee = lerpOffset(a.knee, b.knee, t),
-        ankle = lerpOffset(a.ankle, b.ankle, t),
-        toe = lerpOffset(a.toe, b.toe, t),
+        head = head,
+        neck = neck,
+        shoulder = shoulder,
+        chest = chest,
+        elbow = elbow,
+        wrist = wrist,
+        hip = hip,
+        knee = knee,
+        ankle = ankle,
+        toe = toe,
         shadowCenterX = lerpF(a.shadowCenterX, b.shadowCenterX, t),
         shadowHalfWidth = lerpF(a.shadowHalfWidth, b.shadowHalfWidth, t),
     )
@@ -179,6 +228,22 @@ private object PrayerPoses {
         toe = Offset(0.27f, -0.01f),
         shadowCenterX = 0.09f,
         shadowHalfWidth = 0.25f,
+    )
+
+    // 6. Natural rise transition (pushing gently off knees/thighs from Jalsa back toward Qiyam)
+    val KNEEL_RISE = KinematicPose(
+        head = Offset(-0.10f, -0.68f),
+        neck = Offset(-0.05f, -0.59f),
+        shoulder = Offset(-0.02f, -0.54f),
+        chest = Offset(0.03f, -0.42f),
+        elbow = Offset(-0.05f, -0.37f),
+        wrist = Offset(-0.08f, -0.24f),
+        hip = Offset(0.10f, -0.34f),
+        knee = Offset(-0.03f, -0.16f),
+        ankle = Offset(0.08f, -0.02f),
+        toe = Offset(-0.04f, -0.01f),
+        shadowCenterX = 0.02f,
+        shadowHalfWidth = 0.22f,
     )
 }
 
@@ -352,6 +417,7 @@ private fun DrawScope.drawRealisticWorshipper(
     showSkeletonOverlay: Boolean = false,
     skeletonColor: Color = Color(0xFF2DD4BF),
     showHipAngleArc: Boolean = false,
+    clothLagX: Float = 0f,
 ) {
     fun pt(p: Offset) = Offset(origin.x + p.x * scale, origin.y + p.y * scale)
 
@@ -366,96 +432,227 @@ private fun DrawScope.drawRealisticWorshipper(
     val ankle = pt(pose.ankle)
     val toe = pt(pose.toe)
 
-    // 1. Dynamic ambient-occlusion contact shadow on the prayer mat
+    // Helper: draws a smooth tapered organic limb segment (wider near origin, narrower near end)
+    fun drawTaperedSegment(
+        start: Offset,
+        end: Offset,
+        startRadius: Float,
+        endRadius: Float,
+        brush: Brush,
+    ) {
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val len = kotlin.math.hypot(dx, dy).coerceAtLeast(0.5f)
+        val nx = -dy / len
+        val ny = dx / len
+        val path = Path().apply {
+            moveTo(start.x + nx * startRadius, start.y + ny * startRadius)
+            lineTo(end.x + nx * endRadius, end.y + ny * endRadius)
+            lineTo(end.x - nx * endRadius, end.y - ny * endRadius)
+            lineTo(start.x - nx * startRadius, start.y - ny * startRadius)
+            close()
+        }
+        drawPath(path = path, brush = brush)
+        drawCircle(brush = brush, radius = startRadius, center = start)
+        drawCircle(brush = brush, radius = endRadius, center = end)
+    }
+
+    // 1. Layered Ground-Contact Ambient Occlusion Shadows (broad cast + localized weight-bearing contact points)
     val shadowCx = origin.x + pose.shadowCenterX * scale
     val shadowHw = pose.shadowHalfWidth * scale
-    val shadowH = scale * 0.085f
+    val shadowH = scale * 0.088f
+    val shadowDarkness = if (isDark) 0.52f else 0.25f
     drawOval(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color.Black.copy(alpha = if (isDark) 0.50f else 0.24f),
+                Color.Black.copy(alpha = shadowDarkness * 0.72f),
                 Color.Transparent
             ),
-            center = Offset(shadowCx, origin.y + 1.dp.toPx()),
+            center = Offset(shadowCx, origin.y + 1.5.dp.toPx()),
             radius = shadowHw
         ),
-        topLeft = Offset(shadowCx - shadowHw, origin.y - shadowH * 0.45f),
+        topLeft = Offset(shadowCx - shadowHw, origin.y - shadowH * 0.42f),
         size = Size(shadowHw * 2f, shadowH)
     )
+    // Sharp contact occlusion right under grounded points (feet, knees, hands, forehead in Sajda)
+    val contactPoints = listOf(ankle to 0.08f, toe to 0.06f, knee to 0.09f, wrist to 0.06f, head to 0.09f)
+    for ((cp, radFrac) in contactPoints) {
+        val distAboveFloor = ((origin.y - cp.y) / scale).coerceAtLeast(0f)
+        if (distAboveFloor < 0.14f) {
+            val contactStrength = (1f - distAboveFloor / 0.14f).coerceIn(0f, 1f)
+            val cw = scale * radFrac
+            drawOval(
+                color = Color.Black.copy(alpha = shadowDarkness * 0.85f * contactStrength),
+                topLeft = Offset(cp.x - cw, origin.y - cw * 0.24f),
+                size = Size(cw * 2f, cw * 0.48f)
+            )
+        }
+    }
 
-    val garmentBrush = Brush.linearGradient(
-        colors = listOf(primaryGarment, secondaryGarment),
-        start = Offset(shoulder.x - scale * 0.10f, head.y),
-        end = Offset(hip.x + scale * 0.14f, origin.y)
+    val skinLight = Color(0xFFF0D2B4)
+    val skinMid = Color(0xFFD9B28E)
+    val skinShadow = Color(0xFFA67B5B)
+    val deepCloth = Color(
+        red = (secondaryGarment.red * 0.72f).coerceIn(0f, 1f),
+        green = (secondaryGarment.green * 0.72f).coerceIn(0f, 1f),
+        blue = (secondaryGarment.blue * 0.72f).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+    val farShift = Offset(-scale * 0.022f, -scale * 0.012f)
+
+    // 2. Far-Side Limbs (recessed darker layer for genuine 3D side-profile depth)
+    val farBrush = Brush.linearGradient(
+        colors = listOf(secondaryGarment, deepCloth),
+        start = hip + farShift,
+        end = ankle + farShift
+    )
+    drawTaperedSegment(
+        start = hip + farShift,
+        end = knee + farShift,
+        startRadius = scale * 0.056f,
+        endRadius = scale * 0.044f,
+        brush = farBrush
+    )
+    drawTaperedSegment(
+        start = knee + farShift,
+        end = ankle + farShift,
+        startRadius = scale * 0.042f,
+        endRadius = scale * 0.028f,
+        brush = farBrush
+    )
+    drawLine(
+        color = skinShadow.copy(alpha = 0.85f),
+        start = ankle + farShift,
+        end = toe + farShift,
+        strokeWidth = scale * 0.044f,
+        cap = StrokeCap.Round
+    )
+    // Far-side arm subtly visible behind torso
+    val farArmShift = Offset(-scale * 0.026f, -scale * 0.010f)
+    drawTaperedSegment(
+        start = shoulder + farArmShift,
+        end = elbow + farArmShift,
+        startRadius = scale * 0.036f,
+        endRadius = scale * 0.029f,
+        brush = farBrush
+    )
+    drawTaperedSegment(
+        start = elbow + farArmShift,
+        end = wrist + farArmShift,
+        startRadius = scale * 0.028f,
+        endRadius = scale * 0.022f,
+        brush = farBrush
     )
 
-    // 2. Back leg / lower garment drape (slightly darker for 3D depth)
-    val legThickness = scale * 0.115f
-    val shinThickness = scale * 0.085f
-    drawLine(
-        color = secondaryGarment,
+    // 3. Near-Side Leg, Lower Robe Trouser & Anatomically Contoured Foot
+    val legBrush = Brush.linearGradient(
+        colors = listOf(primaryGarment, secondaryGarment),
+        start = Offset(hip.x - scale * 0.05f, hip.y),
+        end = Offset(ankle.x + scale * 0.06f, ankle.y)
+    )
+    drawTaperedSegment(
         start = hip,
         end = knee,
-        strokeWidth = legThickness,
-        cap = StrokeCap.Round
+        startRadius = scale * 0.064f,
+        endRadius = scale * 0.048f,
+        brush = legBrush
     )
-    drawLine(
-        color = secondaryGarment,
+    drawTaperedSegment(
         start = knee,
         end = ankle,
-        strokeWidth = shinThickness,
-        cap = StrokeCap.Round
+        startRadius = scale * 0.046f,
+        endRadius = scale * 0.030f,
+        brush = legBrush
     )
-    // Foot
-    drawLine(
-        color = secondaryGarment.copy(alpha = 0.92f),
-        start = ankle,
-        end = toe,
-        strokeWidth = scale * 0.058f,
-        cap = StrokeCap.Round
+    // Contoured foot (heel, instep arch, toe) oriented cleanly for both standing and kneeling poses
+    val footDir = if (toe.x >= ankle.x) 1f else -1f
+    val footPath = Path().apply {
+        val heel = Offset(ankle.x - footDir * scale * 0.025f, ankle.y + scale * 0.016f)
+        val arch = Offset(lerpF(ankle.x, toe.x, 0.48f), lerpF(ankle.y, toe.y, 0.48f) - scale * 0.016f)
+        moveTo(heel.x, heel.y)
+        quadraticTo(arch.x, arch.y, toe.x, toe.y - scale * 0.010f)
+        quadraticTo(
+            toe.x + footDir * scale * 0.014f,
+            toe.y + scale * 0.012f,
+            toe.x - footDir * scale * 0.010f,
+            toe.y + scale * 0.015f
+        )
+        lineTo(heel.x, heel.y + scale * 0.012f)
+        close()
+    }
+    drawPath(
+        path = footPath,
+        brush = Brush.linearGradient(colors = listOf(skinMid, skinShadow), start = ankle, end = toe)
     )
 
-    // 3. Natural draped robe / thobe torso connecting shoulder -> chest -> hip -> knee
+    // 4. Sculpted Draped Thobe / Robe Torso with Directional Lantern Lighting & Dynamic Hem Sway
     val backNormal = run {
         val dx = shoulder.x - hip.x
         val dy = shoulder.y - hip.y
         val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
-        // Normal pointing outward toward the back/top
         Offset(-dy / len, dx / len)
     }
-    val backPad = scale * 0.088f
-    val frontPad = scale * 0.072f
+    val backPad = scale * 0.092f
+    val frontPad = scale * 0.076f
+    val swayPx = clothLagX * scale
+
+    val garmentBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(
+                red = (primaryGarment.red * 1.12f).coerceAtMost(1f),
+                green = (primaryGarment.green * 1.12f).coerceAtMost(1f),
+                blue = (primaryGarment.blue * 1.12f).coerceAtMost(1f),
+                alpha = 1f
+            ),
+            primaryGarment,
+            secondaryGarment
+        ),
+        start = Offset(shoulder.x - scale * 0.14f, head.y),
+        end = Offset(hip.x + scale * 0.16f, origin.y)
+    )
 
     val torsoPath = Path().apply {
         val shBack = Offset(shoulder.x + backNormal.x * backPad, shoulder.y + backNormal.y * backPad)
-        val hipBack = Offset(hip.x + backNormal.x * (backPad * 1.15f), hip.y + backNormal.y * (backPad * 1.15f))
+        val hipBack = Offset(hip.x + backNormal.x * (backPad * 1.18f), hip.y + backNormal.y * (backPad * 1.18f))
         val hipFront = Offset(hip.x - backNormal.x * frontPad, hip.y - backNormal.y * frontPad)
-        val shFront = Offset(shoulder.x - backNormal.x * (frontPad * 0.95f), shoulder.y - backNormal.y * (frontPad * 0.95f))
+        val shFront = Offset(shoulder.x - backNormal.x * (frontPad * 0.92f), shoulder.y - backNormal.y * (frontPad * 0.92f))
+        val hemBack = Offset(
+            lerpF(knee.x, ankle.x, 0.30f) + scale * 0.055f + swayPx,
+            lerpF(knee.y, ankle.y, 0.25f) + scale * 0.015f
+        )
+        val hemFront = Offset(
+            lerpF(knee.x, ankle.x, 0.22f) - scale * 0.052f + swayPx * 0.65f,
+            lerpF(knee.y, ankle.y, 0.22f) + scale * 0.010f
+        )
 
         moveTo(shBack.x, shBack.y)
         quadraticTo(
-            chest.x + backNormal.x * (backPad * 1.12f),
-            chest.y + backNormal.y * (backPad * 1.12f),
+            chest.x + backNormal.x * (backPad * 1.14f),
+            chest.y + backNormal.y * (backPad * 1.14f),
             hipBack.x,
             hipBack.y
         )
-        // Flowing robe hem toward knee/calf
         quadraticTo(
-            lerpF(hipBack.x, knee.x, 0.55f) + scale * 0.05f,
-            lerpF(hipBack.y, knee.y, 0.55f) + scale * 0.03f,
-            knee.x + scale * 0.04f,
-            knee.y + scale * 0.02f
+            lerpF(hipBack.x, hemBack.x, 0.52f) + scale * 0.042f + swayPx * 0.5f,
+            lerpF(hipBack.y, hemBack.y, 0.52f) + scale * 0.025f,
+            hemBack.x,
+            hemBack.y
         )
-        lineTo(knee.x - scale * 0.045f, knee.y)
         quadraticTo(
-            lerpF(knee.x, hipFront.x, 0.55f) - scale * 0.02f,
-            lerpF(knee.y, hipFront.y, 0.55f),
+            (hemBack.x + hemFront.x) * 0.5f,
+            maxOf(hemBack.y, hemFront.y) + scale * 0.014f,
+            hemFront.x,
+            hemFront.y
+        )
+        quadraticTo(
+            lerpF(hemFront.x, hipFront.x, 0.55f) - scale * 0.022f,
+            lerpF(hemFront.y, hipFront.y, 0.55f),
             hipFront.x,
             hipFront.y
         )
         quadraticTo(
-            chest.x - backNormal.x * (frontPad * 1.05f),
-            chest.y - backNormal.y * (frontPad * 1.05f),
+            chest.x - backNormal.x * (frontPad * 1.06f),
+            chest.y - backNormal.y * (frontPad * 1.06f),
             shFront.x,
             shFront.y
         )
@@ -463,83 +660,199 @@ private fun DrawScope.drawRealisticWorshipper(
     }
     drawPath(path = torsoPath, brush = garmentBrush)
 
-    // Subtle rim light tracing the spine/back contour for realistic volume
+    // Natural vertical drapery fold lines inside the thobe for realistic fabric texture
+    val foldPath = Path().apply {
+        moveTo(chest.x + backNormal.x * (backPad * 0.22f), chest.y + backNormal.y * (backPad * 0.22f))
+        quadraticTo(
+            hip.x + backNormal.x * (backPad * 0.35f),
+            hip.y + backNormal.y * (backPad * 0.35f),
+            lerpF(hip.x, knee.x, 0.72f) + scale * 0.02f + swayPx * 0.6f,
+            lerpF(hip.y, knee.y, 0.72f)
+        )
+    }
+    drawPath(
+        path = foldPath,
+        color = deepCloth.copy(alpha = 0.42f),
+        style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+    )
+
+    // Crisp rim light along upper back/shoulder from sanctuary lantern
     val spineRim = Path().apply {
-        val shBack = Offset(shoulder.x + backNormal.x * (backPad * 0.92f), shoulder.y + backNormal.y * (backPad * 0.92f))
-        val hipBack = Offset(hip.x + backNormal.x * (backPad * 1.06f), hip.y + backNormal.y * (backPad * 1.06f))
+        val shBack = Offset(shoulder.x + backNormal.x * (backPad * 0.90f), shoulder.y + backNormal.y * (backPad * 0.90f))
+        val hipBack = Offset(hip.x + backNormal.x * (backPad * 1.08f), hip.y + backNormal.y * (backPad * 1.08f))
         moveTo(shBack.x, shBack.y)
         quadraticTo(
-            chest.x + backNormal.x * (backPad * 1.05f),
-            chest.y + backNormal.y * (backPad * 1.05f),
+            chest.x + backNormal.x * (backPad * 1.06f),
+            chest.y + backNormal.y * (backPad * 1.06f),
             hipBack.x,
             hipBack.y
         )
     }
     drawPath(
         path = spineRim,
-        color = rimHighlight.copy(alpha = 0.55f),
+        color = rimHighlight.copy(alpha = 0.58f),
         style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
     )
 
-    // 4. Neck & sculpted Head with subtle Kufi prayer cap highlight
-    val headRadius = scale * 0.080f
+    // Collar trim at neck-shoulder junction
     drawLine(
-        color = primaryGarment,
-        start = neck,
-        end = shoulder,
-        strokeWidth = scale * 0.068f,
+        color = Color(0xFFF5E6C4).copy(alpha = 0.52f),
+        start = Offset(neck.x - scale * 0.032f, neck.y + scale * 0.015f),
+        end = Offset(neck.x + scale * 0.036f, neck.y + scale * 0.024f),
+        strokeWidth = 2.dp.toPx(),
         cap = StrokeCap.Round
     )
+
+    // 5. Realistic Neck, Sculpted Side-Profile Head (facing Qibla / left) & Woven Kufi Cap
+    val headRadius = scale * 0.078f
+    val headAngle = atan2((head.y - neck.y).toDouble(), (head.x - neck.x).toDouble())
+    // Forward-facing direction perpendicular to neck->head vector (pointing left when upright)
+    val faceFwd = Offset(sin(headAngle).toFloat(), -cos(headAngle).toFloat())
+    val headUp = Offset(cos(headAngle).toFloat(), sin(headAngle).toFloat())
+
+    drawLine(
+        color = skinShadow,
+        start = neck,
+        end = shoulder,
+        strokeWidth = scale * 0.056f,
+        cap = StrokeCap.Round
+    )
+
+    // Cranium + natural side-profile brow/nose/chin contour
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(rimHighlight.copy(alpha = 0.95f), primaryGarment, secondaryGarment),
-            center = Offset(head.x - headRadius * 0.30f, head.y - headRadius * 0.35f),
+            colors = listOf(skinLight, skinMid, skinShadow),
+            center = Offset(head.x + faceFwd.x * headRadius * 0.28f + headUp.x * headRadius * 0.25f, head.y + faceFwd.y * headRadius * 0.28f + headUp.y * headRadius * 0.25f),
             radius = headRadius * 1.35f
         ),
         radius = headRadius,
         center = head
     )
-    // Subtle kufi cap arc atop head
-    drawArc(
-        color = Color(0xFFF5E6C4).copy(alpha = 0.72f),
-        startAngle = -155f,
-        sweepAngle = 110f,
-        useCenter = false,
-        topLeft = Offset(head.x - headRadius * 0.92f, head.y - headRadius * 0.92f),
-        size = Size(headRadius * 1.84f, headRadius * 1.84f),
-        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+    // Subtle nose bridge & chin contour facing forward (Qibla)
+    val profilePath = Path().apply {
+        val brow = Offset(head.x + faceFwd.x * headRadius * 0.92f + headUp.x * headRadius * 0.16f, head.y + faceFwd.y * headRadius * 0.92f + headUp.y * headRadius * 0.16f)
+        val noseTip = Offset(head.x + faceFwd.x * headRadius * 1.15f - headUp.x * headRadius * 0.08f, head.y + faceFwd.y * headRadius * 1.15f - headUp.y * headRadius * 0.08f)
+        val chin = Offset(head.x + faceFwd.x * headRadius * 0.85f - headUp.x * headRadius * 0.72f, head.y + faceFwd.y * headRadius * 0.85f - headUp.y * headRadius * 0.72f)
+        val jaw = Offset(head.x + faceFwd.x * headRadius * 0.15f - headUp.x * headRadius * 0.82f, head.y + faceFwd.y * headRadius * 0.15f - headUp.y * headRadius * 0.82f)
+        moveTo(brow.x, brow.y)
+        lineTo(noseTip.x, noseTip.y)
+        quadraticTo(head.x + faceFwd.x * headRadius * 0.96f - headUp.x * headRadius * 0.36f, head.y + faceFwd.y * headRadius * 0.96f - headUp.y * headRadius * 0.36f, chin.x, chin.y)
+        quadraticTo(jaw.x, jaw.y, head.x - headUp.x * headRadius * 0.65f, head.y - headUp.y * headRadius * 0.65f)
+        close()
+    }
+    drawPath(path = profilePath, color = skinMid)
+
+    // Subtle beard / jawline shadow contour for natural side-profile definition
+    val jawShadow = Path().apply {
+        val chin = Offset(head.x + faceFwd.x * headRadius * 0.84f - headUp.x * headRadius * 0.68f, head.y + faceFwd.y * headRadius * 0.84f - headUp.y * headRadius * 0.68f)
+        val earBase = Offset(head.x - faceFwd.x * headRadius * 0.12f - headUp.x * headRadius * 0.28f, head.y - faceFwd.y * headRadius * 0.12f - headUp.y * headRadius * 0.28f)
+        moveTo(chin.x, chin.y)
+        quadraticTo(
+            head.x + faceFwd.x * headRadius * 0.35f - headUp.x * headRadius * 0.86f,
+            head.y + faceFwd.y * headRadius * 0.35f - headUp.y * headRadius * 0.86f,
+            earBase.x,
+            earBase.y
+        )
+    }
+    drawPath(
+        path = jawShadow,
+        color = Color(0xFF2C231D).copy(alpha = 0.62f),
+        style = Stroke(width = scale * 0.022f, cap = StrokeCap.Round)
     )
 
-    // 5. Foreground arm & sleeve (layered cleanly over torso)
+    // Fitted woven cream-ivory Kufi prayer cap seated cleanly on the crown
+    val kufiPath = Path().apply {
+        val frontEdge = Offset(head.x + faceFwd.x * headRadius * 0.88f + headUp.x * headRadius * 0.34f, head.y + faceFwd.y * headRadius * 0.88f + headUp.y * headRadius * 0.34f)
+        val frontTop = Offset(head.x + faceFwd.x * headRadius * 0.72f + headUp.x * headRadius * 0.92f, head.y + faceFwd.y * headRadius * 0.72f + headUp.y * headRadius * 0.92f)
+        val crown = Offset(head.x + headUp.x * headRadius * 1.06f, head.y + headUp.y * headRadius * 1.06f)
+        val backTop = Offset(head.x - faceFwd.x * headRadius * 0.78f + headUp.x * headRadius * 0.88f, head.y - faceFwd.y * headRadius * 0.78f + headUp.y * headRadius * 0.88f)
+        val backEdge = Offset(head.x - faceFwd.x * headRadius * 0.96f + headUp.x * headRadius * 0.24f, head.y - faceFwd.y * headRadius * 0.96f + headUp.y * headRadius * 0.24f)
+        moveTo(frontEdge.x, frontEdge.y)
+        lineTo(frontTop.x, frontTop.y)
+        quadraticTo(crown.x, crown.y, backTop.x, backTop.y)
+        lineTo(backEdge.x, backEdge.y)
+        quadraticTo(
+            head.x + headUp.x * headRadius * 0.36f,
+            head.y + headUp.y * headRadius * 0.36f,
+            frontEdge.x,
+            frontEdge.y
+        )
+        close()
+    }
+    drawPath(
+        path = kufiPath,
+        brush = Brush.linearGradient(
+            colors = listOf(Color(0xFFFAF6EE), Color(0xFFE7DFCF)),
+            start = Offset(head.x + headUp.x * headRadius, head.y + headUp.y * headRadius),
+            end = head
+        )
+    )
+    // Delicate embroidered gold band around Kufi brim
     drawLine(
-        color = primaryGarment,
+        color = Color(0xFFD4AF37).copy(alpha = 0.72f),
+        start = Offset(head.x + faceFwd.x * headRadius * 0.84f + headUp.x * headRadius * 0.38f, head.y + faceFwd.y * headRadius * 0.84f + headUp.y * headRadius * 0.38f),
+        end = Offset(head.x - faceFwd.x * headRadius * 0.90f + headUp.x * headRadius * 0.28f, head.y - faceFwd.y * headRadius * 0.90f + headUp.y * headRadius * 0.28f),
+        strokeWidth = 1.4.dp.toPx(),
+        cap = StrokeCap.Round
+    )
+
+    // 6. Near-Side Draped Sleeve & Anatomically Oriented Palm/Hand
+    val sleeveBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(
+                red = (primaryGarment.red * 1.15f).coerceAtMost(1f),
+                green = (primaryGarment.green * 1.15f).coerceAtMost(1f),
+                blue = (primaryGarment.blue * 1.15f).coerceAtMost(1f),
+                alpha = 1f
+            ),
+            primaryGarment,
+            secondaryGarment
+        ),
+        start = shoulder,
+        end = wrist
+    )
+    drawTaperedSegment(
         start = shoulder,
         end = elbow,
-        strokeWidth = scale * 0.082f,
-        cap = StrokeCap.Round
+        startRadius = scale * 0.048f,
+        endRadius = scale * 0.039f,
+        brush = sleeveBrush
     )
-    drawLine(
-        color = primaryGarment,
+    drawTaperedSegment(
         start = elbow,
         end = wrist,
-        strokeWidth = scale * 0.068f,
-        cap = StrokeCap.Round
+        startRadius = scale * 0.039f,
+        endRadius = scale * 0.032f,
+        brush = sleeveBrush
     )
-    // Sleeve cuff highlight + hand
+    // Subtle sleeve rim highlight
     drawLine(
         color = rimHighlight.copy(alpha = 0.45f),
         start = shoulder,
         end = elbow,
-        strokeWidth = 1.2.dp.toPx(),
+        strokeWidth = 1.3.dp.toPx(),
+        cap = StrokeCap.Round
+    )
+    // Oriented palm & fingers extending gently along forearm vector
+    val armDx = wrist.x - elbow.x
+    val armDy = wrist.y - elbow.y
+    val armLen = kotlin.math.hypot(armDx, armDy).coerceAtLeast(1f)
+    val palmDir = Offset(armDx / armLen, armDy / armLen)
+    val fingerTip = Offset(wrist.x + palmDir.x * scale * 0.052f, wrist.y + palmDir.y * scale * 0.052f)
+    drawLine(
+        color = skinLight,
+        start = wrist,
+        end = fingerTip,
+        strokeWidth = scale * 0.036f,
         cap = StrokeCap.Round
     )
     drawCircle(
-        color = Color(0xFFEBD3BA).copy(alpha = 0.90f),
-        radius = scale * 0.032f,
+        color = skinMid,
+        radius = scale * 0.024f,
         center = wrist
     )
 
-    // 6. Optional clinical pose-tracking skeleton & hip-angle indicator (Slide 2)
+    // 7. Optional clinical pose-tracking skeleton & hip-angle indicator (Slide 2)
     if (showSkeletonOverlay) {
         val boneStroke = 1.8.dp.toPx()
         val bones = listOf(
@@ -614,11 +927,14 @@ private fun DrawScope.drawRealisticWorshipper(
 // =========================================================================
 
 @Composable
-fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
+fun AnimatedRakatExplainer(
+    modifier: Modifier = Modifier,
+    focusedStage: Int? = null,
+) {
     val strings = LocalAppStrings.current
     val isDark = AppTheme.isDark
     val transition = rememberInfiniteTransition()
-    val progress by transition.animateFloat(
+    val rawProgress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -626,26 +942,34 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
             repeatMode = RepeatMode.Restart
         )
     )
+    // Interactive chip preview: stage 0 focuses on active Qiyam->Ruku->Sajda tracking,
+    // stage 1 jumps straight to Doubt Resolution -> Rakat 2 Confirmed.
+    val progress = when (focusedStage) {
+        0 -> 0.14f + ((rawProgress * 2.2f) % 1f) * 0.42f
+        1 -> 0.64f + ((rawProgress * 2.0f) % 1f) * 0.28f
+        else -> rawProgress
+    }
 
     val isDoubt = progress in 0.60f..0.78f
     val isVerified = progress >= 0.78f
 
-    // Full realistic rakat cycle with smooth transitions & natural holds
+    // Full realistic rakat cycle with smooth transitions, natural holds, and realistic knee push-off rise
     val rakatTimeline = listOf(
         0.00f to PrayerPoses.QIYAM,
-        0.10f to PrayerPoses.QIYAM,
-        0.18f to PrayerPoses.RUKU,
-        0.26f to PrayerPoses.RUKU,
-        0.33f to PrayerPoses.QIYAM,
-        0.38f to PrayerPoses.QIYAM,
-        0.44f to PrayerPoses.KNEEL_DESCEND,
-        0.50f to PrayerPoses.SAJDA,
-        0.58f to PrayerPoses.SAJDA,
-        0.65f to PrayerPoses.JALSA,
-        0.72f to PrayerPoses.JALSA,
-        0.78f to PrayerPoses.SAJDA,
-        0.86f to PrayerPoses.SAJDA,
-        0.93f to PrayerPoses.JALSA,
+        0.09f to PrayerPoses.QIYAM,
+        0.17f to PrayerPoses.RUKU,
+        0.25f to PrayerPoses.RUKU,
+        0.32f to PrayerPoses.QIYAM,
+        0.37f to PrayerPoses.QIYAM,
+        0.43f to PrayerPoses.KNEEL_DESCEND,
+        0.49f to PrayerPoses.SAJDA,
+        0.57f to PrayerPoses.SAJDA,
+        0.64f to PrayerPoses.JALSA,
+        0.71f to PrayerPoses.JALSA,
+        0.77f to PrayerPoses.SAJDA,
+        0.84f to PrayerPoses.SAJDA,
+        0.90f to PrayerPoses.JALSA,
+        0.95f to PrayerPoses.KNEEL_RISE,
         1.00f to PrayerPoses.QIYAM,
     )
 
@@ -694,16 +1018,29 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = if (i == 1 || (i == 2 && isVerified)) "✓" else "$i",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (sphereActive) Color.White else AppTheme.TextSecondary
-                        )
+                        AnimatedContent(
+                            targetState = if (i == 1 || (i == 2 && isVerified)) "✓" else "$i",
+                            transitionSpec = {
+                                fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                                    .togetherWith(fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)))
+                            },
+                            label = "explainer_rakat_node_$i"
+                        ) { symbol ->
+                            Text(
+                                text = symbol,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sphereActive) Color.White else AppTheme.TextSecondary
+                            )
+                        }
                     }
                 }
             }
 
+            val pillColor by animateColorAsState(
+                targetValue = if (isVerified) AppTheme.AccentEmerald else if (isDoubt) AppTheme.AccentAmber else AppTheme.ElectricBlueTop,
+                animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+            )
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
@@ -711,12 +1048,25 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
                     .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(12.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Text(
-                    text = if (isVerified) strings.slide1RakatConfirmed else if (isDoubt) strings.slide1Resolving else strings.slide1RakatProgress,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isVerified) AppTheme.AccentEmerald else if (isDoubt) AppTheme.AccentAmber else AppTheme.ElectricBlueTop
-                )
+                AnimatedContent(
+                    targetState = if (isVerified) strings.slide1RakatConfirmed else if (isDoubt) strings.slide1Resolving else strings.slide1RakatProgress,
+                    transitionSpec = {
+                        (fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                            slideInVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) { it / 4 })
+                            .togetherWith(
+                                fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                    slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 4 }
+                            )
+                    },
+                    label = "explainer_rakat_pill"
+                ) { pillText ->
+                    Text(
+                        text = pillText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = pillColor
+                    )
+                }
             }
         }
 
@@ -778,9 +1128,11 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
                     accentGlow = haloColor
                 )
 
-                // Smoothly interpolated kinematic worshipper + subtle breathing motion
+                // Smoothly interpolated kinematic worshipper + subtle breathing & dynamic cloth sway
                 val basePose = sampleTimeline(rakatTimeline, progress)
-                val breath = sin(progress * 2f * PI.toFloat() * 4f) * 0.008f
+                val prevPose = sampleTimeline(rakatTimeline, (progress - 0.015f).coerceAtLeast(0f))
+                val clothLag = ((prevPose.shoulder.x - basePose.shoulder.x) * 1.4f).coerceIn(-0.045f, 0.045f)
+                val breath = sin(progress * 2f * PI.toFloat() * 4f) * 0.007f
                 val breathingPose = basePose.copy(
                     head = basePose.head.copy(y = basePose.head.y - breath),
                     shoulder = basePose.shoulder.copy(y = basePose.shoulder.y - breath),
@@ -811,6 +1163,7 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
                     secondaryGarment = secondaryGarment,
                     rimHighlight = rimLight,
                     isDark = isDark,
+                    clothLagX = clothLag,
                 )
 
                 // Gentle verification ripple when Rakat 2 completes
@@ -829,6 +1182,19 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
 
         Spacer(Modifier.height(10.dp))
 
+        val badgeColor by animateColorAsState(
+            targetValue = when {
+                isVerified -> AppTheme.AccentEmerald
+                isDoubt -> AppTheme.AccentAmber
+                else -> AppTheme.TextPrimary
+            },
+            animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+        )
+        val badgeText = when {
+            isVerified -> strings.slide1VerifiedBadge
+            isDoubt -> strings.slide1DoubtBadge
+            else -> strings.slide1TrackingBadge
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -842,20 +1208,25 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = when {
-                        isVerified -> strings.slide1VerifiedBadge
-                        isDoubt -> strings.slide1DoubtBadge
-                        else -> strings.slide1TrackingBadge
+                AnimatedContent(
+                    targetState = badgeText,
+                    transitionSpec = {
+                        (fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                            slideInVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) { it / 4 })
+                            .togetherWith(
+                                fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                    slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 4 }
+                            )
                     },
-                    fontSize = 12.sp,
-                    fontWeight = if (isVerified || isDoubt) FontWeight.Bold else FontWeight.SemiBold,
-                    color = when {
-                        isVerified -> AppTheme.AccentEmerald
-                        isDoubt -> AppTheme.AccentAmber
-                        else -> AppTheme.TextPrimary
-                    }
-                )
+                    label = "explainer_bottom_badge"
+                ) { text ->
+                    Text(
+                        text = text,
+                        fontSize = 12.sp,
+                        fontWeight = if (isVerified || isDoubt) FontWeight.Bold else FontWeight.SemiBold,
+                        color = badgeColor
+                    )
+                }
             }
         }
     }
@@ -866,11 +1237,14 @@ fun AnimatedRakatExplainer(modifier: Modifier = Modifier) {
 // =========================================================================
 
 @Composable
-fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
+fun AnimatedPostureExplainer(
+    modifier: Modifier = Modifier,
+    focusedStage: Int? = null,
+) {
     val strings = LocalAppStrings.current
     val isDark = AppTheme.isDark
     val transition = rememberInfiniteTransition()
-    val progress by transition.animateFloat(
+    val rawProgress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -878,6 +1252,13 @@ fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
             repeatMode = RepeatMode.Restart
         )
     )
+    // Interactive chip preview: stage 0 previews Qiyam->Ruku->Sajda biomechanical checks,
+    // stage 1 jumps straight to the Skipped Ruku / Sujud Sahw alert state.
+    val progress = when (focusedStage) {
+        0 -> 0.16f + ((rawProgress * 2.0f) % 1f) * 0.52f
+        1 -> 0.76f + ((rawProgress * 2.2f) % 1f) * 0.19f
+        else -> rawProgress
+    }
 
     // Smooth sequence: Qiyam -> Ruku (with hip-angle measurement) -> Qiyam -> Sajda -> Skipped Ruku alert
     val isAlert = progress >= 0.74f
@@ -890,17 +1271,19 @@ fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
 
     val postureTimeline = listOf(
         0.00f to PrayerPoses.QIYAM,
-        0.16f to PrayerPoses.QIYAM,
-        0.26f to PrayerPoses.RUKU,
-        0.44f to PrayerPoses.RUKU,
-        0.52f to PrayerPoses.KNEEL_DESCEND,
-        0.58f to PrayerPoses.SAJDA,
-        0.72f to PrayerPoses.SAJDA,
-        // Simulate skipped Ruku: quick return to Qiyam then straight down to Sajda
+        0.15f to PrayerPoses.QIYAM,
+        0.25f to PrayerPoses.RUKU,
+        0.43f to PrayerPoses.RUKU,
+        0.51f to PrayerPoses.KNEEL_DESCEND,
+        0.57f to PrayerPoses.SAJDA,
+        0.70f to PrayerPoses.SAJDA,
+        // Simulate skipped Ruku: rise via knee push-off to Qiyam then straight down to Sajda
+        0.74f to PrayerPoses.KNEEL_RISE,
         0.78f to PrayerPoses.QIYAM,
         0.84f to PrayerPoses.KNEEL_DESCEND,
         0.90f to PrayerPoses.SAJDA,
-        0.96f to PrayerPoses.SAJDA,
+        0.94f to PrayerPoses.SAJDA,
+        0.97f to PrayerPoses.KNEEL_RISE,
         1.00f to PrayerPoses.QIYAM,
     )
 
@@ -998,6 +1381,8 @@ fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
                 )
 
                 val pose = sampleTimeline(postureTimeline, progress)
+                val prevPose = sampleTimeline(postureTimeline, (progress - 0.015f).coerceAtLeast(0f))
+                val clothLag = ((prevPose.shoulder.x - pose.shoulder.x) * 1.4f).coerceIn(-0.045f, 0.045f)
                 val primaryGarment = if (isAlert) Color(0xFFBE123C) else if (isDark) Color(0xFF1E4E68) else Color(0xFF0E7490)
                 val secondaryGarment = if (isAlert) Color(0xFF881337) else if (isDark) Color(0xFF102A3B) else Color(0xFF164E63)
 
@@ -1012,24 +1397,42 @@ fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
                     showSkeletonOverlay = true,
                     skeletonColor = trackingColor,
                     showHipAngleArc = !isAlert && progress in 0.18f..0.52f,
+                    clothLagX = clothLag,
                 )
             }
         }
 
         Spacer(Modifier.height(10.dp))
 
+        val slide2Bg by animateColorAsState(
+            targetValue = if (isAlert) (if (isDark) Color(0xFF7F1D1D).copy(alpha = 0.55f) else Color(0xFFFEE2E2)) else AppTheme.PillBackground,
+            animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+        )
+        val slide2Border by animateColorAsState(
+            targetValue = if (isAlert) AppTheme.AccentRose else AppTheme.PillBorder,
+            animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+        )
+        val slide2TextColor by animateColorAsState(
+            targetValue = if (isAlert) AppTheme.AccentRose else AppTheme.TextPrimary,
+            animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+        )
+        val slide2BadgeText = if (isAlert) {
+            strings.slide2AlertBadge
+        } else {
+            when (currentPosture) {
+                Posture.QIYAM -> strings.slide2QiyamAlign
+                Posture.RUKU -> strings.slide2RukuDetected
+                Posture.SAJDA -> strings.slide2SajdaDetected
+                else -> strings.slide2QiyamAlign
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(
-                    if (isAlert) (if (isDark) Color(0xFF7F1D1D).copy(alpha = 0.55f) else Color(0xFFFEE2E2)) else AppTheme.PillBackground
-                )
-                .border(
-                    1.dp,
-                    if (isAlert) AppTheme.AccentRose else AppTheme.PillBorder,
-                    RoundedCornerShape(14.dp)
-                )
+                .background(slide2Bg)
+                .border(1.dp, slide2Border, RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp, vertical = 7.dp)
         ) {
             Row(
@@ -1037,21 +1440,25 @@ fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = if (isAlert) {
-                        strings.slide2AlertBadge
-                    } else {
-                        when (currentPosture) {
-                            Posture.QIYAM -> strings.slide2QiyamAlign
-                            Posture.RUKU -> strings.slide2RukuDetected
-                            Posture.SAJDA -> strings.slide2SajdaDetected
-                            else -> strings.slide2QiyamAlign
-                        }
+                AnimatedContent(
+                    targetState = slide2BadgeText,
+                    transitionSpec = {
+                        (fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                            slideInVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) { it / 4 })
+                            .togetherWith(
+                                fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                    slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 4 }
+                            )
                     },
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isAlert) AppTheme.AccentRose else AppTheme.TextPrimary
-                )
+                    label = "slide2_posture_badge"
+                ) { badge ->
+                    Text(
+                        text = badge,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = slide2TextColor
+                    )
+                }
             }
         }
     }
@@ -1062,11 +1469,14 @@ fun AnimatedPostureExplainer(modifier: Modifier = Modifier) {
 // =========================================================================
 
 @Composable
-fun AnimatedAutoZoomExplainer(modifier: Modifier = Modifier) {
+fun AnimatedAutoZoomExplainer(
+    modifier: Modifier = Modifier,
+    focusedStage: Int? = null,
+) {
     val strings = LocalAppStrings.current
     val isDark = AppTheme.isDark
     val transition = rememberInfiniteTransition()
-    val progress by transition.animateFloat(
+    val rawProgress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -1074,6 +1484,13 @@ fun AnimatedAutoZoomExplainer(modifier: Modifier = Modifier) {
             repeatMode = RepeatMode.Restart
         )
     )
+    // Interactive chip preview: stage 0 previews corner setup & walking back onto mussalla,
+    // stage 1 jumps straight to the locked ~1.5m emerald framing zone.
+    val progress = when (focusedStage) {
+        0 -> 0.04f + ((rawProgress * 1.8f) % 1f) * 0.58f
+        1 -> 0.68f + ((rawProgress * 2.0f) % 1f) * 0.30f
+        else -> rawProgress
+    }
 
     // Phase 1 (0.00..0.28): Leaning toward phone in corner & tapping Start
     // Phase 2 (0.28..0.64): Natural articulated walking gait onto the prayer mat
@@ -1329,16 +1746,39 @@ fun AnimatedAutoZoomExplainer(modifier: Modifier = Modifier) {
                     // Draped torso
                     drawLine(garmentMain, shoulder, hip, scale * 0.155f, StrokeCap.Round)
 
-                    // Head with kufi highlight
+                    // Head with realistic skin shading & matching cream Kufi cap
                     val headR = scale * 0.078f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFFDE68A).copy(alpha = 0.7f), garmentMain, garmentDark),
-                            center = Offset(head.x - headR * 0.3f, head.y - headR * 0.3f),
-                            radius = headR * 1.3f
+                            colors = listOf(Color(0xFFF0D2B4), Color(0xFFD9B28E), Color(0xFFA67B5B)),
+                            center = Offset(head.x + dir * headR * 0.25f, head.y - headR * 0.25f),
+                            radius = headR * 1.35f
                         ),
                         radius = headR,
                         center = head
+                    )
+                    val walkerKufi = Path().apply {
+                        moveTo(head.x + dir * headR * 0.88f, head.y - headR * 0.30f)
+                        lineTo(head.x + dir * headR * 0.72f, head.y - headR * 0.90f)
+                        quadraticTo(head.x, head.y - headR * 1.05f, head.x - dir * headR * 0.78f, head.y - headR * 0.86f)
+                        lineTo(head.x - dir * headR * 0.94f, head.y - headR * 0.22f)
+                        quadraticTo(head.x, head.y - headR * 0.34f, head.x + dir * headR * 0.88f, head.y - headR * 0.30f)
+                        close()
+                    }
+                    drawPath(
+                        path = walkerKufi,
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color(0xFFFAF6EE), Color(0xFFE7DFCF)),
+                            start = Offset(head.x, head.y - headR),
+                            end = head
+                        )
+                    )
+                    drawLine(
+                        color = Color(0xFFD4AF37).copy(alpha = 0.72f),
+                        start = Offset(head.x + dir * headR * 0.82f, head.y - headR * 0.34f),
+                        end = Offset(head.x - dir * headR * 0.88f, head.y - headR * 0.26f),
+                        strokeWidth = 1.2.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
 
                     // Foreground arm: reaching to phone in Phase 1, natural counter-swing in Phase 2
@@ -1361,26 +1801,34 @@ fun AnimatedAutoZoomExplainer(modifier: Modifier = Modifier) {
 
         Spacer(Modifier.height(10.dp))
 
+        val slide3Bg by animateColorAsState(
+            targetValue = when (phase) {
+                3 -> if (isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7)
+                2 -> if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.50f) else Color(0xFFE0F2FE)
+                else -> if (isDark) Color(0xFF78350F).copy(alpha = 0.45f) else Color(0xFFFEF3C7)
+            },
+            animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+        )
+        val slide3Accent by animateColorAsState(
+            targetValue = when (phase) {
+                3 -> AppTheme.AccentEmerald
+                2 -> AppTheme.ElectricBlueTop
+                else -> AppTheme.AccentAmber
+            },
+            animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+        )
+        val slide3Label = when (phase) {
+            1 -> strings.slide3Step1
+            2 -> strings.slide3Step2
+            else -> strings.slide3Step3
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(
-                    when (phase) {
-                        3 -> if (isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7)
-                        2 -> if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.50f) else Color(0xFFE0F2FE)
-                        else -> if (isDark) Color(0xFF78350F).copy(alpha = 0.45f) else Color(0xFFFEF3C7)
-                    }
-                )
-                .border(
-                    1.dp,
-                    when (phase) {
-                        3 -> AppTheme.AccentEmerald
-                        2 -> AppTheme.ElectricBlueTop
-                        else -> AppTheme.AccentAmber
-                    },
-                    RoundedCornerShape(14.dp)
-                )
+                .background(slide3Bg)
+                .border(1.dp, slide3Accent, RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp, vertical = 7.dp)
         ) {
             Row(
@@ -1388,20 +1836,25 @@ fun AnimatedAutoZoomExplainer(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = when (phase) {
-                        1 -> strings.slide3Step1
-                        2 -> strings.slide3Step2
-                        else -> strings.slide3Step3
+                AnimatedContent(
+                    targetState = slide3Label,
+                    transitionSpec = {
+                        (fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                            slideInVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) { it / 4 })
+                            .togetherWith(
+                                fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                    slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 4 }
+                            )
                     },
-                    color = when (phase) {
-                        3 -> AppTheme.AccentEmerald
-                        2 -> AppTheme.ElectricBlueTop
-                        else -> AppTheme.AccentAmber
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                    label = "slide3_step_badge"
+                ) { stepText ->
+                    Text(
+                        text = stepText,
+                        color = slide3Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -1412,7 +1865,10 @@ fun AnimatedAutoZoomExplainer(modifier: Modifier = Modifier) {
 // =========================================================================
 
 @Composable
-fun AnimatedPrivacyExplainer(modifier: Modifier = Modifier) {
+fun AnimatedPrivacyExplainer(
+    modifier: Modifier = Modifier,
+    focusedStage: Int? = null,
+) {
     val strings = LocalAppStrings.current
     val isDark = AppTheme.isDark
     val transition = rememberInfiniteTransition()
@@ -1424,6 +1880,8 @@ fun AnimatedPrivacyExplainer(modifier: Modifier = Modifier) {
             repeatMode = RepeatMode.Restart
         )
     )
+    val highlightOfflineFirewall = focusedStage == 0
+    val highlightVaultNoVideo = focusedStage == 1
 
     Column(
         modifier = modifier
@@ -1529,15 +1987,16 @@ fun AnimatedPrivacyExplainer(modifier: Modifier = Modifier) {
                     drawLine(pinColor, Offset(chipX + offset, chipTop + chipSize), Offset(chipX + offset, chipTop + chipSize + pinLen), 1.6.dp.toPx(), StrokeCap.Round)
                 }
 
-                // Soft breathing emerald glow behind chip
+                // Soft breathing emerald glow behind chip (amplified when "No Video Saved" preview chip is active)
                 val chipPulse = (sin(pulse * 2f * PI.toFloat()) + 1f) * 0.5f
+                val vaultBoost = if (highlightVaultNoVideo) 0.22f else 0f
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(Color(0xFF10B981).copy(alpha = 0.14f + chipPulse * 0.14f), Color.Transparent),
+                        listOf(Color(0xFF10B981).copy(alpha = (0.14f + chipPulse * 0.14f + vaultBoost).coerceAtMost(0.55f)), Color.Transparent),
                         center = Offset(chipX, cy),
-                        radius = chipSize * 0.92f
+                        radius = chipSize * (if (highlightVaultNoVideo) 1.15f else 0.92f)
                     ),
-                    radius = chipSize * 0.92f,
+                    radius = chipSize * (if (highlightVaultNoVideo) 1.15f else 0.92f),
                     center = Offset(chipX, cy)
                 )
 
@@ -1582,13 +2041,14 @@ fun AnimatedPrivacyExplainer(modifier: Modifier = Modifier) {
                     center = Offset(chipX, cy + 3.dp.toPx())
                 )
 
-                // 3. Vertical Hardware Firewall Barrier separating Device from Cloud
+                // 3. Vertical Hardware Firewall Barrier separating Device from Cloud (amplified when "100% Offline" preview chip is active)
+                val firewallAlpha = if (highlightOfflineFirewall) 0.95f else 0.65f
                 drawLine(
                     brush = Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
-                            AppTheme.AccentRose.copy(alpha = 0.65f),
-                            AppTheme.AccentRose.copy(alpha = 0.65f),
+                            AppTheme.AccentRose.copy(alpha = firewallAlpha),
+                            AppTheme.AccentRose.copy(alpha = firewallAlpha),
                             Color.Transparent
                         ),
                         startY = h * 0.14f,
@@ -1596,7 +2056,7 @@ fun AnimatedPrivacyExplainer(modifier: Modifier = Modifier) {
                     ),
                     start = Offset(shieldX, h * 0.14f),
                     end = Offset(shieldX, h * 0.86f),
-                    strokeWidth = 1.6.dp.toPx(),
+                    strokeWidth = (if (highlightOfflineFirewall) 2.6.dp else 1.6.dp).toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f))
                 )
 

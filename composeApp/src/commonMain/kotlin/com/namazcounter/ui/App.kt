@@ -1,5 +1,21 @@
 package com.namazcounter.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,13 +36,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,22 +55,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.namazcounter.domain.CameraContextGuard
+import com.namazcounter.domain.CameraGuardReason
+import com.namazcounter.domain.CameraGuardState
 import com.namazcounter.domain.MatchStatus
 import com.namazcounter.domain.Phase
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHistoryRepository
 import com.namazcounter.domain.PrayerSession
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SensorEngineStatus
+import com.namazcounter.domain.SensorFusionPostureClassifier
+import com.namazcounter.domain.TrackingMode
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.CameraPoseView
 import com.namazcounter.platform.PlatformFeedback
+import com.namazcounter.platform.SensorStreamEffect
 import com.namazcounter.platform.currentTimeMillis
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+private sealed interface AppRoute {
+    data object Onboarding : AppRoute
+    data object Picker : AppRoute
+    data class Session(val prayer: Prayer) : AppRoute
+}
 
 @Composable
 fun App() {
@@ -66,20 +101,63 @@ fun App() {
             var onboarded by remember {
                 mutableStateOf(AppPreferences.getBoolean("has_completed_onboarding", false))
             }
+            var selectedTrackingMode by remember {
+                mutableStateOf(
+                    TrackingMode.fromStorageKey(
+                        AppPreferences.getString("tracking_mode", TrackingMode.CAMERA.storageKey)
+                    )
+                )
+            }
             var selected by remember { mutableStateOf<Prayer?>(null) }
 
-            when {
-                !onboarded -> OnboardingScreen {
-                    AppPreferences.setBoolean("has_completed_onboarding", true)
-                    onboarded = true
-                }
-                selected == null -> PrayerPickerScreen(
-                    onPick = { selected = it },
-                    onOpenTutorial = { onboarded = false }
-                )
-                else -> {
-                    BackHandler { selected = null }
-                    SessionScreen(selected!!, onBack = { selected = null })
+            val updateTrackingMode: (TrackingMode) -> Unit = { mode ->
+                selectedTrackingMode = mode
+                AppPreferences.setString("tracking_mode", mode.storageKey)
+            }
+
+            val route = when {
+                !onboarded -> AppRoute.Onboarding
+                selected == null -> AppRoute.Picker
+                else -> AppRoute.Session(selected!!)
+            }
+
+            if (route is AppRoute.Session) {
+                BackHandler { selected = null }
+            }
+
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = {
+                    val enterSpec = tween<Float>(
+                        durationMillis = AppTheme.MotionStandardMs,
+                        easing = AppTheme.SubtleEaseInOut
+                    )
+                    val exitSpec = tween<Float>(
+                        durationMillis = AppTheme.MotionFastMs,
+                        easing = AppTheme.SubtleEaseInOut
+                    )
+                    (fadeIn(animationSpec = enterSpec) + scaleIn(initialScale = 0.97f, animationSpec = enterSpec))
+                        .togetherWith(fadeOut(animationSpec = exitSpec))
+                },
+                label = "root_screen_transition"
+            ) { currentRoute ->
+                when (currentRoute) {
+                    AppRoute.Onboarding -> OnboardingScreen {
+                        AppPreferences.setBoolean("has_completed_onboarding", true)
+                        onboarded = true
+                    }
+                    AppRoute.Picker -> PrayerPickerScreen(
+                        selectedTrackingMode = selectedTrackingMode,
+                        onSelectTrackingMode = updateTrackingMode,
+                        onPick = { selected = it },
+                        onOpenTutorial = { onboarded = false }
+                    )
+                    is AppRoute.Session -> SessionScreen(
+                        prayer = currentRoute.prayer,
+                        trackingMode = selectedTrackingMode,
+                        onTrackingModeChange = updateTrackingMode,
+                        onBack = { selected = null }
+                    )
                 }
             }
         }
@@ -88,6 +166,8 @@ fun App() {
 
 @Composable
 private fun PrayerPickerScreen(
+    selectedTrackingMode: TrackingMode,
+    onSelectTrackingMode: (TrackingMode) -> Unit,
     onPick: (Prayer) -> Unit,
     onOpenTutorial: () -> Unit = {}
 ) {
@@ -109,7 +189,9 @@ private fun PrayerPickerScreen(
     val otherPrayers = remember {
         Prayers.all.filterNot { it.detail.contains("Fard", ignoreCase = true) }
     }
-    val currentList = if (selectedTab == 0) fardPrayers else otherPrayers
+    val historyRecords by PrayerHistoryRepository.history.collectAsState()
+    val historySummary = remember(historyRecords) { PrayerHistoryRepository.summary(historyRecords) }
+    var confirmClearHistory by remember(selectedTab) { mutableStateOf(false) }
 
     NeoTactileBackground {
         Column(
@@ -120,6 +202,11 @@ private fun PrayerPickerScreen(
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         ) {
             // Top App Bar / Brand Header
+            SmoothEntrance(
+                delayMillis = 0,
+                durationMillis = AppTheme.MotionStandardMs,
+                initialOffsetY = 10.dp
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -212,10 +299,16 @@ private fun PrayerPickerScreen(
                     }
                 }
             }
+            }
 
             Spacer(Modifier.height(10.dp))
 
             // Tactile Segmented Tabs: Fard, Sunnah, History
+            SmoothEntrance(
+                delayMillis = 45,
+                durationMillis = AppTheme.MotionStandardMs,
+                initialOffsetY = 10.dp
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -247,71 +340,204 @@ private fun PrayerPickerScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
+            }
 
             Spacer(Modifier.height(14.dp))
 
-            if (selectedTab == 2) {
-                // PRAYER HISTORY TRACKER VIEW
-                val historyRecords = remember { PrayerHistoryRepository.getAll() }
-                val totalRakats = remember { PrayerHistoryRepository.totalRakatsPrayed() }
-
-                // Hero Summary Frosted Glass Slab
+            val rtlSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val slideDir = (if (forward) 1 else -1) * rtlSign
+                    val fadeEnter = fadeIn(
+                        animationSpec = tween(
+                            durationMillis = AppTheme.MotionStandardMs,
+                            easing = AppTheme.SubtleEaseInOut
+                        )
+                    )
+                    val slideEnter = slideInHorizontally(
+                        animationSpec = tween(
+                            durationMillis = AppTheme.MotionStandardMs,
+                            easing = AppTheme.SubtleEaseInOut
+                        )
+                    ) { fullWidth -> slideDir * (fullWidth / 14) }
+                    val fadeExit = fadeOut(
+                        animationSpec = tween(
+                            durationMillis = AppTheme.MotionFastMs,
+                            easing = AppTheme.SubtleEaseInOut
+                        )
+                    )
+                    val slideExit = slideOutHorizontally(
+                        animationSpec = tween(
+                            durationMillis = AppTheme.MotionFastMs,
+                            easing = AppTheme.SubtleEaseInOut
+                        )
+                    ) { fullWidth -> -slideDir * (fullWidth / 14) }
+                    (fadeEnter + slideEnter).togetherWith(fadeExit + slideExit)
+                },
+                label = "picker_tab_transition"
+            ) { tab ->
+            Column(modifier = Modifier.fillMaxSize()) {
+            if (tab == 2) {
+                // PRAYER HISTORY & SESSION SUMMARY VIEW
+                SmoothEntrance(
+                    delayMillis = 40,
+                    durationMillis = AppTheme.MotionStandardMs,
+                    initialOffsetY = 10.dp
+                ) {
                 NeoGlassSlab(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(26.dp),
                     backgroundColor = AppTheme.NeoGlassBackground,
                     hasNeonGlow = true
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(AppTheme.ElectricBlueTop)
-                                )
-                                Spacer(Modifier.width(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(AppTheme.ElectricBlueTop)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.savedPrayerHistory,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppTheme.ElectricBlueTop,
+                                        letterSpacing = 1.sp
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                ) {
+                                    AnimatedRakatCount(count = historySummary.totalRakats) { total ->
+                                        Text(
+                                            text = "$total",
+                                            fontSize = 24.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = AppTheme.TextPrimary
+                                        )
+                                    }
+                                    Text(
+                                        text = " ${strings.rakatsPrayedSuffix}",
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AppTheme.TextPrimary
+                                    )
+                                }
                                 Text(
-                                    text = strings.savedPrayerHistory,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AppTheme.ElectricBlueTop,
-                                    letterSpacing = 1.sp
+                                    text = strings.historySubtitle,
+                                    fontSize = 12.sp,
+                                    color = AppTheme.TextSecondary
                                 )
                             }
-                            Text(
-                                text = "$totalRakats ${strings.rakatsPrayedSuffix}",
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = AppTheme.TextPrimary,
-                                modifier = Modifier.padding(top = 2.dp)
+
+                            NeoConcentricRing(
+                                modifier = Modifier.size(50.dp),
+                                progress = if (historySummary.totalSessions > 0) 1.0f else 0.35f
+                            ) {
+                                Text(
+                                    text = if (historySummary.totalSessions > 0) "✓" else "0",
+                                    color = AppTheme.ElectricBlueTop,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        // 3-Column Session History Summary Breakdown
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SummaryStatTile(
+                                label = "Sessions",
+                                value = historySummary.totalSessions,
+                                accentColor = AppTheme.ElectricBlueTop,
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = strings.historySubtitle,
-                                fontSize = 12.sp,
-                                color = AppTheme.TextSecondary
+                            SummaryStatTile(
+                                label = "Today",
+                                value = historySummary.todayRakats,
+                                accentColor = AppTheme.SanctuaryGold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SummaryStatTile(
+                                label = "Completed",
+                                value = historySummary.completedTargetSessions,
+                                accentColor = AppTheme.AccentEmerald,
+                                modifier = Modifier.weight(1f)
                             )
                         }
 
-                        NeoConcentricRing(
-                            modifier = Modifier.size(50.dp),
-                            progress = 1.0f
-                        ) {
-                            Text(
-                                text = "✓",
-                                color = AppTheme.ElectricBlueTop,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                        if (historyRecords.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val avgTenths = (historySummary.averageRakatsPerSession * 10f).roundToInt()
+                                val avgText = if (avgTenths % 10 == 0) {
+                                    "${avgTenths / 10}"
+                                } else {
+                                    "${avgTenths / 10}.${avgTenths % 10}"
+                                }
+                                Text(
+                                    text = "Avg $avgText ${strings.rakatsLabel}/session",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppTheme.TextSecondary
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (confirmClearHistory) AppTheme.AccentRose.copy(alpha = 0.22f) else AppTheme.PillBackground
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (confirmClearHistory) AppTheme.AccentRose else AppTheme.PillBorder,
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            if (confirmClearHistory) {
+                                                PrayerHistoryRepository.clearAll()
+                                                confirmClearHistory = false
+                                            } else {
+                                                confirmClearHistory = true
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (confirmClearHistory) "Confirm Clear" else "Clear All",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (confirmClearHistory) AppTheme.AccentRose else AppTheme.TextSecondary
+                                    )
+                                }
+                            }
                         }
                     }
+                }
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -362,7 +588,12 @@ private fun PrayerPickerScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 6.dp)
                     ) {
-                        items(historyRecords) { rec ->
+                        itemsIndexed(historyRecords, key = { _, rec -> rec.id }) { index, rec ->
+                            SmoothEntrance(
+                                delayMillis = (index.coerceAtMost(5)) * 35,
+                                durationMillis = AppTheme.MotionStandardMs,
+                                initialOffsetY = 10.dp
+                            ) {
                             NeoGlassSlab(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
@@ -375,7 +606,10 @@ private fun PrayerPickerScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
                                         Box(
                                             modifier = Modifier
                                                 .size(42.dp)
@@ -399,58 +633,110 @@ private fun PrayerPickerScreen(
                                             )
                                         }
 
-                                        Spacer(Modifier.width(14.dp))
+                                        Spacer(Modifier.width(12.dp))
 
                                         Column {
                                             Text(
                                                 text = strings.getPrayerName(rec.prayerName, rec.prayerName),
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 16.sp,
+                                                fontSize = 15.5.sp,
                                                 color = AppTheme.TextPrimary
                                             )
                                             Text(
                                                 text = "${strings.getDateLabel(rec.dateLabel)} • ${rec.timeLabel}",
-                                                fontSize = 12.sp,
+                                                fontSize = 11.5.sp,
                                                 color = AppTheme.TextSecondary
                                             )
                                         }
                                     }
 
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(AppTheme.PillBackground)
-                                                .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(12.dp))
-                                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                                        ) {
-                                            Text(
-                                                text = "${rec.completedRakats}/${rec.targetRakats} ${strings.rakatsLabel.uppercase()} ✓",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.5.sp,
-                                                color = Color(0xFF38BDF8),
-                                                letterSpacing = 0.5.sp
-                                            )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            val badgeColor = if (rec.reachedTarget) AppTheme.AccentEmerald else Color(0xFF38BDF8)
+                                            val suffix = if (rec.reachedTarget) " ✓" else ""
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(AppTheme.PillBackground)
+                                                    .border(1.2.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${rec.completedRakats}/${rec.targetRakats} ${strings.rakatsLabel.uppercase()}$suffix",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    color = badgeColor,
+                                                    letterSpacing = 0.4.sp
+                                                )
+                                            }
+
+                                            if (rec.missedRukuCount > 0) {
+                                                Text(
+                                                    text = strings.sujudSahwNoted,
+                                                    fontSize = 10.sp,
+                                                    color = AppTheme.AccentRose,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(top = 2.dp)
+                                                )
+                                            }
                                         }
 
-                                        if (rec.missedRukuCount > 0) {
-                                            Text(
-                                                text = strings.sujudSahwNoted,
-                                                fontSize = 10.5.sp,
-                                                color = AppTheme.AccentRose,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(top = 2.dp)
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .clickable { PrayerHistoryRepository.deleteSession(rec.id) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(AppTheme.PillBackground)
+                                                    .border(1.dp, AppTheme.PillBorder, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "✕",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = AppTheme.TextSecondary
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                     }
                 }
             } else {
+                // Multi-Sensor Tracking Mode Selector (Camera / Shirt Pocket / Trouser Pocket / Prayer Mat)
+                SmoothEntrance(
+                    delayMillis = 25,
+                    durationMillis = AppTheme.MotionStandardMs,
+                    initialOffsetY = 8.dp
+                ) {
+                    TrackingModeSelectorBar(
+                        selectedMode = selectedTrackingMode,
+                        onSelect = onSelectTrackingMode
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
                 // Hero "Quick Start Upcoming Prayer" Frosted Glass Slab
-                val heroPrayer = if (selectedTab == 0) fardPrayers.firstOrNull() ?: Prayers.all.first() else otherPrayers.firstOrNull() ?: Prayers.all.first()
+                val tabList = if (tab == 0) fardPrayers else otherPrayers
+                val heroPrayer = tabList.firstOrNull() ?: Prayers.all.first()
+                SmoothEntrance(
+                    delayMillis = 45,
+                    durationMillis = AppTheme.MotionStandardMs,
+                    initialOffsetY = 10.dp
+                ) {
                 NeoGlassSlab(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(26.dp),
@@ -506,8 +792,54 @@ private fun PrayerPickerScreen(
                         )
                     }
                 }
+                }
 
-                Spacer(Modifier.height(14.dp))
+                // Compact Session History Summary Bar (tap to view full saved history)
+                AnimatedVisibility(
+                    visible = historySummary.totalSessions > 0,
+                    enter = fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                        expandVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)),
+                    exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                        shrinkVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(AppTheme.PillBackground)
+                            .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
+                            .clickable { selectedTab = 2 }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(AppTheme.AccentEmerald)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            val sessionWord = if (historySummary.totalSessions == 1) "session" else "sessions"
+                            Text(
+                                text = "${historySummary.totalRakats} ${strings.rakatsPrayedSuffix} • ${historySummary.totalSessions} $sessionWord",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppTheme.TextPrimary
+                            )
+                        }
+                        Text(
+                            text = "${strings.historyTab} ›",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppTheme.ElectricBlueTop
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
 
                 // Prayer List Items (Frosted Ice Glass Slabs)
                 LazyColumn(
@@ -515,7 +847,12 @@ private fun PrayerPickerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 6.dp)
                 ) {
-                    items(currentList) { p ->
+                    itemsIndexed(tabList) { index, p ->
+                        SmoothEntrance(
+                            delayMillis = 60 + (index.coerceAtMost(5)) * 35,
+                            durationMillis = AppTheme.MotionStandardMs,
+                            initialOffsetY = 12.dp
+                        ) {
                         NeoGlassSlab(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
@@ -588,12 +925,18 @@ private fun PrayerPickerScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
 
                 // Custom Session Dock
+                SmoothEntrance(
+                    delayMillis = 110,
+                    durationMillis = AppTheme.MotionStandardMs,
+                    initialOffsetY = 12.dp
+                ) {
                 NeoDock(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -607,12 +950,22 @@ private fun PrayerPickerScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = AppTheme.TextSecondary
                         )
-                        Text(
-                            text = "$customRakats ${strings.rakatsLabel}",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = AppTheme.ElectricBlueTop
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AnimatedRakatCount(count = customRakats) { animatedCount ->
+                                Text(
+                                    text = "$animatedCount",
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = AppTheme.ElectricBlueTop
+                                )
+                            }
+                            Text(
+                                text = " ${strings.rakatsLabel}",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.ElectricBlueTop
+                            )
+                        }
                     }
 
                     Row(
@@ -657,20 +1010,95 @@ private fun PrayerPickerScreen(
                         )
                     }
                 }
+                }
+            }
+            }
             }
         }
     }
 }
 
 @Composable
-private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
+private fun SessionScreen(
+    prayer: Prayer,
+    trackingMode: TrackingMode,
+    onTrackingModeChange: (TrackingMode) -> Unit,
+    onBack: () -> Unit,
+) {
     val strings = LocalAppStrings.current
     val session = remember(prayer) { PrayerSession(prayer) }
     val state by session.state.collectAsState()
     val c = state.counter
     var front by remember { mutableStateOf(false) }
 
+    val cameraGuard = remember(session) { CameraContextGuard() }
+    var guardState by remember(session) { mutableStateOf(CameraGuardState()) }
+
+    val sensorClassifier = remember(session, trackingMode) {
+        SensorFusionPostureClassifier(trackingMode)
+    }
+    var sensorStatus by remember(session, trackingMode) {
+        mutableStateOf(SensorEngineStatus(mode = trackingMode))
+    }
+    var pocketShieldActive by remember(session, trackingMode) { mutableStateOf(false) }
+    var manuallyUnlockedAt by remember(session, trackingMode) { mutableStateOf(0L) }
+    var wasCalibrated by remember(session, trackingMode) { mutableStateOf(false) }
+
+    // Block hardware back while touch-locked inside a pocket so stray inputs never exit
+    BackHandler(enabled = pocketShieldActive && trackingMode.isPocket) {
+        // Intentionally consumed; require deliberate 1.5s hold-to-unlock
+    }
+
+    // Subtle haptic confirmation once Pocket / Mat Mode finishes calibrating
+    LaunchedEffect(sensorStatus.isCalibrated, trackingMode) {
+        if (!trackingMode.usesCamera && sensorStatus.isCalibrated && !wasCalibrated) {
+            wasCalibrated = true
+            PlatformFeedback.rakatCounted()
+        } else if (!sensorStatus.isCalibrated) {
+            wasCalibrated = false
+        }
+    }
+
+    var resetSequence by remember(session) { mutableStateOf(0) }
+    var activeSessionTimestamp by remember(session) {
+        mutableStateOf(currentTimeMillis())
+    }
+    var activeSessionId by remember(session) {
+        mutableStateOf("${activeSessionTimestamp}_${prayer.id}_0")
+    }
+
+    // Automatically persist rakats performed in this session to local storage on every change
+    LaunchedEffect(activeSessionId, c.completed, c.rakatsWithoutRuku) {
+        val latest = session.state.value.counter
+        PrayerHistoryRepository.upsertSession(
+            sessionId = activeSessionId,
+            prayerName = prayer.name,
+            completedRakats = latest.completed,
+            targetRakats = latest.target,
+            missedRukuCount = latest.rakatsWithoutRuku,
+            timestampMillis = activeSessionTimestamp
+        )
+    }
+
+    // Ensure the latest performed rakats are flushed even if the user navigates back instantaneously
+    DisposableEffect(session) {
+        onDispose {
+            val latest = session.state.value.counter
+            if (latest.completed > 0) {
+                PrayerHistoryRepository.upsertSession(
+                    sessionId = activeSessionId,
+                    prayerName = prayer.name,
+                    completedRakats = latest.completed,
+                    targetRakats = latest.target,
+                    missedRukuCount = latest.rakatsWithoutRuku,
+                    timestampMillis = activeSessionTimestamp
+                )
+            }
+        }
+    }
+
     var lastCompletedCount by remember { mutableStateOf(c.completed) }
+    val counterPulseScale = remember { Animatable(1f) }
     LaunchedEffect(c.completed) {
         if (c.completed > lastCompletedCount) {
             if (c.completed >= c.target) {
@@ -679,6 +1107,17 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                 PlatformFeedback.rakatCounted()
             }
         }
+        if (c.completed != lastCompletedCount) {
+            counterPulseScale.snapTo(1f)
+            counterPulseScale.animateTo(
+                targetValue = 1.08f,
+                animationSpec = tween(durationMillis = 170, easing = AppTheme.SubtleEaseInOut)
+            )
+            counterPulseScale.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 240, easing = AppTheme.SubtleEaseInOut)
+            )
+        }
         lastCompletedCount = c.completed
     }
 
@@ -686,10 +1125,23 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
     var pausedByCamera by remember(session) { mutableStateOf(false) }
 
     fun syncPauseState() {
-        if (pausedByBackground || pausedByCamera) {
+        val blockedByCam = trackingMode.usesCamera && pausedByCamera
+        if (pausedByBackground || blockedByCam) {
             session.pause()
         } else {
             session.resume()
+        }
+    }
+
+    LaunchedEffect(trackingMode) {
+        if (!trackingMode.usesCamera) {
+            pausedByCamera = false
+            guardState = CameraGuardState()
+            syncPauseState()
+        } else {
+            pocketShieldActive = false
+            cameraGuard.reset()
+            guardState = CameraGuardState()
         }
     }
 
@@ -704,34 +1156,92 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
         }
     )
 
+    // Real-time hardware multi-sensor stream (Gravity, Linear Accel, Gyro, Rotation, Proximity, Light, Barometer)
+    SensorStreamEffect(
+        enabled = !state.paused,
+        onSample = { snapshot ->
+            if (trackingMode.usesCamera) {
+                val updatedGuard = cameraGuard.onSensorSample(snapshot)
+                guardState = updatedGuard
+                if (updatedGuard.isBlockingCounting) {
+                    session.holdForContextGuard()
+                }
+            } else {
+                val rawPosture = sensorClassifier.process(snapshot)
+                val updatedStatus = sensorClassifier.status
+                sensorStatus = updatedStatus
+                session.onSensorPosture(
+                    raw = rawPosture,
+                    nowMs = snapshot.timestampMs,
+                    isSensorReady = updatedStatus.isCalibrated && !updatedStatus.isWalkingRejected,
+                )
+                // Auto-engage dim OLED touch-lock once phone is safely calibrated inside the pocket
+                if (
+                    trackingMode.isPocket &&
+                    !pocketShieldActive &&
+                    updatedStatus.isCalibrated &&
+                    updatedStatus.isPhoneEnclosed &&
+                    (snapshot.timestampMs - manuallyUnlockedAt > 4000L)
+                ) {
+                    pocketShieldActive = true
+                }
+            }
+        }
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Live Camera Viewfinder with MediaPipe Pose Estimation
-        CompositionLocalProvider(
-            LocalOnCameraInterrupted provides { interrupted ->
-                pausedByCamera = interrupted
-                syncPauseState()
-            }
-        ) {
-            CameraPoseView(
-                modifier = Modifier.fillMaxSize(),
-                useFrontCamera = front,
-                onPose = { frame ->
-                    if (!session.state.value.paused) {
-                        session.onFrame(frame, currentTimeMillis())
-                    }
+        if (trackingMode.usesCamera) {
+            // Live Camera Viewfinder with MediaPipe Pose Estimation + Context Guard
+            CompositionLocalProvider(
+                LocalOnCameraInterrupted provides { interrupted ->
+                    pausedByCamera = interrupted
+                    syncPauseState()
                 }
+            ) {
+                CameraPoseView(
+                    modifier = Modifier.fillMaxSize(),
+                    useFrontCamera = front,
+                    onPose = { frame ->
+                        if (!session.state.value.paused) {
+                            val now = currentTimeMillis()
+                            val updatedGuard = cameraGuard.onPoseFrame(frame, now)
+                            guardState = updatedGuard
+                            if (updatedGuard.isBlockingCounting) {
+                                session.holdForContextGuard()
+                            } else {
+                                session.onFrame(frame, now)
+                            }
+                        }
+                    }
+                )
+            }
+
+            // Viewfinder reticle overlay
+            WaitingViewfinderOverlay(
+                personVisible = state.personVisible && !guardState.isBlockingCounting,
+                isWaiting = !state.paused && c.phase == Phase.WAITING && !guardState.isBlockingCounting
+            )
+        } else {
+            // Serene All-Sensor Fusion Backdrop (Pocket Mode & Prayer Mat Mode)
+            SensorSessionBackdrop(
+                mode = trackingMode,
+                status = sensorStatus,
+                posture = state.posture,
+                onRecalibrate = {
+                    sensorClassifier.reset()
+                    sensorStatus = SensorEngineStatus(mode = trackingMode)
+                    session.holdForContextGuard()
+                },
+                onEnablePocketShield = {
+                    pocketShieldActive = true
+                },
+                modifier = Modifier.fillMaxSize()
             )
         }
-
-        // Viewfinder reticle overlay
-        WaitingViewfinderOverlay(
-            personVisible = state.personVisible,
-            isWaiting = !state.paused && c.phase == Phase.WAITING
-        )
 
         // Floating Semi-Transparent HUD Controls
         Column(
@@ -742,7 +1252,12 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // TOP SECTION: Top Dock + Standing Instruction Banner
+            // TOP SECTION: Top Dock + Contextual Guard / Standing Instruction Banner
+            SmoothEntrance(
+                delayMillis = 40,
+                durationMillis = AppTheme.MotionStandardMs,
+                initialOffsetY = (-14).dp
+            ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -753,17 +1268,19 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                 ) {
                     Box(
                         modifier = Modifier
+                            .testTag("session_back_button")
                             .clip(RoundedCornerShape(14.dp))
                             .background(AppTheme.PillBackground)
                             .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
                             .clickable {
                                 if (c.completed > 0) {
-                                    PrayerHistoryRepository.recordSession(
+                                    PrayerHistoryRepository.upsertSession(
+                                        sessionId = activeSessionId,
                                         prayerName = prayer.name,
                                         completedRakats = c.completed,
                                         targetRakats = c.target,
                                         missedRukuCount = c.rakatsWithoutRuku,
-                                        timestampMillis = currentTimeMillis()
+                                        timestampMillis = activeSessionTimestamp
                                     )
                                 }
                                 onBack()
@@ -778,6 +1295,37 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                         )
                     }
 
+                    val targetStatusColor = when {
+                        state.paused -> AppTheme.AccentAmber
+                        trackingMode.usesCamera && guardState.isBlockingCounting -> AppTheme.AccentAmber
+                        trackingMode.usesCamera && state.personVisible -> Color(0xFF059669)
+                        !trackingMode.usesCamera && sensorStatus.isWalkingRejected -> AppTheme.AccentAmber
+                        !trackingMode.usesCamera && sensorStatus.isCalibrated -> Color(0xFF059669)
+                        else -> AppTheme.AccentAmber
+                    }
+                    val statusColor by animateColorAsState(
+                        targetValue = targetStatusColor,
+                        animationSpec = tween(
+                            durationMillis = AppTheme.MotionStandardMs,
+                            easing = AppTheme.SubtleEaseInOut
+                        )
+                    )
+                    val statusLabel = when {
+                        state.paused -> strings.sessionPaused
+                        trackingMode.usesCamera && guardState.isBlockingCounting -> when (guardState.reason) {
+                            CameraGuardReason.CHECKING_SCREEN -> "Screen Check"
+                            CameraGuardReason.PHONE_MOVING -> "Phone Moving"
+                            CameraGuardReason.PHONE_FLAT -> "Prop Upright"
+                            CameraGuardReason.SENSOR_COVERED -> "Covered"
+                            CameraGuardReason.CLEAR -> strings.inFrame
+                        }
+                        trackingMode.usesCamera && state.personVisible -> strings.inFrame
+                        trackingMode.usesCamera -> strings.stepBack
+                        sensorStatus.isWalkingRejected -> "Moving…"
+                        sensorStatus.isCalibrated -> "Sensors Live"
+                        else -> "Calibrating…"
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = if (state.paused) Modifier.clickable {
@@ -790,7 +1338,10 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                             modifier = Modifier.size(32.dp),
                             progress = when {
                                 state.paused -> 0.25f
-                                state.personVisible -> 1.0f
+                                trackingMode.usesCamera && guardState.isBlockingCounting -> 0.35f
+                                trackingMode.usesCamera && state.personVisible -> 1.0f
+                                !trackingMode.usesCamera && sensorStatus.isCalibrated -> 1.0f
+                                !trackingMode.usesCamera -> sensorStatus.calibrationProgress.coerceIn(0.2f, 0.95f)
                                 else -> 0.4f
                             }
                         ) {
@@ -798,53 +1349,98 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            state.paused -> AppTheme.AccentAmber
-                                            state.personVisible -> Color(0xFF059669)
-                                            else -> AppTheme.AccentAmber
-                                        }
-                                    )
+                                    .background(statusColor)
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                state.paused -> strings.sessionPaused
-                                state.personVisible -> strings.inFrame
-                                else -> strings.stepBack
+                        AnimatedContent(
+                            targetState = statusLabel,
+                            transitionSpec = {
+                                fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                                    .togetherWith(fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)))
                             },
-                            color = when {
-                                state.paused -> AppTheme.AccentAmber
-                                state.personVisible -> Color(0xFF059669)
-                                else -> AppTheme.AccentAmber
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                            label = "session_status_label"
+                        ) { label ->
+                            Text(
+                                text = label,
+                                color = statusColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
-                            .clickable { front = !front }
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (front) strings.cameraRear else strings.cameraFlip,
-                            color = AppTheme.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    if (trackingMode.usesCamera) {
+                        Box(
+                            modifier = Modifier
+                                .testTag("camera_flip_button")
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AppTheme.PillBackground)
+                                .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                                    session.holdForContextGuard()
+                                    front = !front
+                                }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (front) strings.cameraRear else strings.cameraFlip,
+                                color = AppTheme.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        val nextMode = when (trackingMode) {
+                            TrackingMode.POCKET_CHEST -> TrackingMode.POCKET_TROUSER
+                            TrackingMode.POCKET_TROUSER -> TrackingMode.PRAYER_MAT
+                            TrackingMode.PRAYER_MAT -> TrackingMode.CAMERA
+                            TrackingMode.CAMERA -> TrackingMode.POCKET_CHEST
+                        }
+                        Box(
+                            modifier = Modifier
+                                .testTag("session_mode_cycle_button")
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AppTheme.PillBackground)
+                                .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onTrackingModeChange(nextMode)
+                                    session.holdForContextGuard()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${trackingMode.shortLabel} ⇄",
+                                color = AppTheme.TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
-                StandingInstructionBanner(state = state)
+                if (trackingMode.usesCamera) {
+                    CameraGuardBanner(
+                        guard = guardState,
+                        onSwitchToPocket = {
+                            onTrackingModeChange(TrackingMode.POCKET_CHEST)
+                            session.holdForContextGuard()
+                        }
+                    )
+                    if (!guardState.isBlockingCounting) {
+                        StandingInstructionBanner(state = state)
+                    }
+                }
+            }
             }
 
             // BOTTOM SECTION: Floating Semi-Transparent HUD with Sequential Action Carousel + Controls
+            SmoothEntrance(
+                delayMillis = 90,
+                durationMillis = AppTheme.MotionStandardMs,
+                initialOffsetY = 18.dp
+            ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -873,6 +1469,13 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                                 color = AppTheme.TextSecondary
                             )
 
+                            val postureAvatarColor by animateColorAsState(
+                                targetValue = if (state.personVisible) AppTheme.ElectricBlueTop else AppTheme.AccentAmber,
+                                animationSpec = tween(
+                                    durationMillis = AppTheme.MotionStandardMs,
+                                    easing = AppTheme.SubtleEaseInOut
+                                )
+                            )
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
@@ -884,29 +1487,74 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                                     PostureMiniAvatar(
                                         posture = state.posture,
                                         modifier = Modifier.size(18.dp),
-                                        color = if (state.personVisible) AppTheme.ElectricBlueTop else AppTheme.AccentAmber
+                                        color = postureAvatarColor
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = strings.getPostureName(state.posture),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AppTheme.TextPrimary
-                                    )
+                                    AnimatedContent(
+                                        targetState = strings.getPostureName(state.posture),
+                                        transitionSpec = {
+                                            (fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                                slideInVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { it / 3 })
+                                                .togetherWith(
+                                                    fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                                        slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 3 }
+                                                )
+                                        },
+                                        label = "posture_pill_label"
+                                    ) { postureName ->
+                                        Text(
+                                            text = postureName,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AppTheme.TextPrimary
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         Spacer(Modifier.height(4.dp))
 
-                        Text(
-                            text = "${c.completed} / ${c.target}",
-                            fontSize = 46.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = AppTheme.TextPrimary,
-                            letterSpacing = (-1.5).sp,
-                            lineHeight = 48.sp
+                        val counterNumberColor by animateColorAsState(
+                            targetValue = when (c.match) {
+                                MatchStatus.MATCHED -> AppTheme.AccentEmerald
+                                MatchStatus.EXTRA -> AppTheme.AccentRose
+                                else -> AppTheme.TextPrimary
+                            },
+                            animationSpec = tween(
+                                durationMillis = AppTheme.MotionStandardMs,
+                                easing = AppTheme.SubtleEaseInOut
+                            )
                         )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.graphicsLayer {
+                                val s = counterPulseScale.value
+                                scaleX = s
+                                scaleY = s
+                            }
+                        ) {
+                            AnimatedRakatCount(count = c.completed) { animatedCompleted ->
+                                Text(
+                                    text = "$animatedCompleted",
+                                    fontSize = 46.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = counterNumberColor,
+                                    letterSpacing = (-1.5).sp,
+                                    lineHeight = 48.sp
+                                )
+                            }
+                            Text(
+                                text = " / ${c.target}",
+                                fontSize = 46.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.TextPrimary,
+                                letterSpacing = (-1.5).sp,
+                                lineHeight = 48.sp
+                            )
+                        }
 
                         Text(
                             text = strings.rakatsCompleted,
@@ -922,27 +1570,58 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                             counter = c,
                             currentPosture = state.posture,
                             modifier = Modifier.fillMaxWidth(),
-                            onActionClick = { session.simulatePosture(it.posture) }
+                            onActionClick = {
+                                if (trackingMode.usesCamera) {
+                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                                }
+                                session.simulatePosture(it.posture)
+                            }
                         )
 
                         Spacer(Modifier.height(8.dp))
 
-                        val (msg, msgColor) = when (c.match) {
+                        val (msg, targetMsgColor) = when (c.match) {
                             MatchStatus.NOT_STARTED -> strings.matchWaiting to AppTheme.TextSecondary
                             MatchStatus.FEWER -> (if (strings.matchFewer.contains("%d")) strings.matchFewer.replace("%d", (c.target - c.completed).toString()) else "${c.target - c.completed} ${strings.rakatsLabel}") to AppTheme.TextPrimary
                             MatchStatus.MATCHED -> (if (strings.matchComplete.contains("%d")) strings.matchComplete.replace("%d", c.target.toString()) else strings.matchComplete) to AppTheme.AccentEmerald
                             MatchStatus.EXTRA -> (if (strings.matchExtra.contains("%d")) strings.matchExtra.replace("%d", (c.completed - c.target).toString()) else strings.matchExtra) to AppTheme.AccentRose
                         }
-
-                        Text(
-                            text = msg,
-                            color = msgColor,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp,
-                            textAlign = TextAlign.Center
+                        val msgColor by animateColorAsState(
+                            targetValue = targetMsgColor,
+                            animationSpec = tween(
+                                durationMillis = AppTheme.MotionStandardMs,
+                                easing = AppTheme.SubtleEaseInOut
+                            )
                         )
 
-                        if (c.rakatsWithoutRuku > 0) {
+                        AnimatedContent(
+                            targetState = msg,
+                            transitionSpec = {
+                                (fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                                    slideInVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) { it / 4 })
+                                    .togetherWith(
+                                        fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                            slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 4 }
+                                    )
+                            },
+                            label = "match_status_message"
+                        ) { animatedMsg ->
+                            Text(
+                                text = animatedMsg,
+                                color = msgColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = trackingMode.supportsRukuCheck && c.rakatsWithoutRuku > 0,
+                            enter = fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                                expandVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)),
+                            exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                shrinkVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                        ) {
                             val rukuWarn = if (strings.missedRukuWarning.contains("%d")) {
                                 strings.missedRukuWarning.replace("%d", c.rakatsWithoutRuku.toString())
                             } else {
@@ -971,10 +1650,17 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
+                            .testTag("session_minus_button")
                             .clip(RoundedCornerShape(22.dp))
                             .background(AppTheme.PillBackground)
                             .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(22.dp))
-                            .clickable { session.adjust(-1) },
+                            .clickable {
+                                if (trackingMode.usesCamera) {
+                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                                    session.holdForContextGuard()
+                                }
+                                session.adjust(-1)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -990,6 +1676,7 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                         modifier = Modifier
                             .weight(1.3f)
                             .height(44.dp)
+                            .testTag("session_plus_button")
                             .coloredShadow(
                                 color = AppTheme.ElectricBlueShadow,
                                 alpha = 0.35f,
@@ -1007,7 +1694,13 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                                 )
                             )
                             .border(1.2.dp, Color.White.copy(alpha = 0.60f), RoundedCornerShape(22.dp))
-                            .clickable { session.adjust(+1) },
+                            .clickable {
+                                if (trackingMode.usesCamera) {
+                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                                    session.holdForContextGuard()
+                                }
+                                session.adjust(+1)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1023,10 +1716,33 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
+                            .testTag("session_reset_button")
                             .clip(RoundedCornerShape(22.dp))
                             .background(if (AppTheme.isDark) Color(0xFF7F1D1D).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.85f))
                             .border(1.2.dp, AppTheme.AccentRose.copy(alpha = 0.50f), RoundedCornerShape(22.dp))
-                            .clickable { session.reset() },
+                            .clickable {
+                                // Flush & preserve any performed rakats as a saved session before starting fresh
+                                val latest = session.state.value.counter
+                                if (latest.completed > 0) {
+                                    PrayerHistoryRepository.upsertSession(
+                                        sessionId = activeSessionId,
+                                        prayerName = prayer.name,
+                                        completedRakats = latest.completed,
+                                        targetRakats = latest.target,
+                                        missedRukuCount = latest.rakatsWithoutRuku,
+                                        timestampMillis = activeSessionTimestamp
+                                    )
+                                    val now = currentTimeMillis()
+                                    resetSequence += 1
+                                    activeSessionTimestamp = now
+                                    activeSessionId = "${now}_${prayer.id}_$resetSequence"
+                                }
+                                cameraGuard.reset()
+                                guardState = CameraGuardState()
+                                sensorClassifier.reset()
+                                sensorStatus = SensorEngineStatus(mode = trackingMode)
+                                session.reset()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1038,6 +1754,145 @@ private fun SessionScreen(prayer: Prayer, onBack: () -> Unit) {
                     }
                 }
             }
+            }
         }
+
+        // Dim OLED Pocket Touch-Lock Shield (topmost overlay when inside pocket)
+        AnimatedVisibility(
+            visible = pocketShieldActive && trackingMode.isPocket,
+            enter = fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)),
+            exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+        ) {
+            PocketTouchLockShield(
+                prayerName = strings.getPrayerName(prayer.id, prayer.name),
+                completed = c.completed,
+                target = c.target,
+                postureLabel = strings.getPostureName(state.posture),
+                onUnlock = {
+                    manuallyUnlockedAt = currentTimeMillis()
+                    pocketShieldActive = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryStatTile(
+    label: String,
+    value: Int,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(AppTheme.PillBackground)
+            .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimatedRakatCount(count = value) { animatedValue ->
+            Text(
+                text = "$animatedValue",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = accentColor
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = AppTheme.TextSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Subtle ease-in-out entrance wrapper (alpha + gentle vertical glide via graphicsLayer).
+ */
+@Composable
+internal fun SmoothEntrance(
+    modifier: Modifier = Modifier,
+    delayMillis: Int = 0,
+    durationMillis: Int = AppTheme.MotionStandardMs,
+    initialOffsetY: Dp = 14.dp,
+    content: @Composable () -> Unit
+) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        if (delayMillis > 0) delay(delayMillis.toLong())
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = durationMillis,
+                easing = AppTheme.SubtleEaseInOut
+            )
+        )
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p
+            translationY = (1f - p) * initialOffsetY.toPx()
+        }
+    ) {
+        content()
+    }
+}
+
+/**
+ * Fluid directional number transition for rakat counts using a subtle cubic-bezier ease-in-out curve.
+ */
+@Composable
+internal fun AnimatedRakatCount(
+    count: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable (Int) -> Unit
+) {
+    AnimatedContent(
+        targetState = count,
+        modifier = modifier,
+        transitionSpec = {
+            val increasing = targetState >= initialState
+            val enterOffset: (Int) -> Int = { fullHeight ->
+                if (increasing) fullHeight / 3 else -fullHeight / 3
+            }
+            val exitOffset: (Int) -> Int = { fullHeight ->
+                if (increasing) -fullHeight / 3 else fullHeight / 3
+            }
+            val enterSpec = tween<Float>(
+                durationMillis = AppTheme.MotionStandardMs,
+                easing = AppTheme.SubtleEaseInOut
+            )
+            val exitSpec = tween<Float>(
+                durationMillis = AppTheme.MotionFastMs,
+                easing = AppTheme.SubtleEaseInOut
+            )
+            (fadeIn(animationSpec = enterSpec) +
+                slideInVertically(
+                    animationSpec = tween(
+                        durationMillis = AppTheme.MotionStandardMs,
+                        easing = AppTheme.SubtleEaseInOut
+                    ),
+                    initialOffsetY = enterOffset
+                ) +
+                scaleIn(initialScale = 0.94f, animationSpec = enterSpec))
+                .togetherWith(
+                    fadeOut(animationSpec = exitSpec) +
+                        slideOutVertically(
+                            animationSpec = tween(
+                                durationMillis = AppTheme.MotionFastMs,
+                                easing = AppTheme.SubtleEaseInOut
+                            ),
+                            targetOffsetY = exitOffset
+                        )
+                ) using SizeTransform(clip = false)
+        },
+        label = "rakat_count_transition"
+    ) { value ->
+        content(value)
     }
 }

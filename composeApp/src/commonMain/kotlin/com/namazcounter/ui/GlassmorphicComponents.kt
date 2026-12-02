@@ -1,6 +1,5 @@
 package com.namazcounter.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -181,7 +180,7 @@ fun AnimatedPageIndicator(
             val targetWidth = if (isSelected) 28.dp else 8.dp
             val animatedWidth by animateDpAsState(
                 targetValue = targetWidth,
-                animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
             )
 
             Box(
@@ -226,7 +225,7 @@ fun LivePulsingIndicator(
         initialValue = 0.9f,
         targetValue = 1.35f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
+            animation = tween(1300, easing = AppTheme.SubtleEaseInOut),
             repeatMode = RepeatMode.Reverse
         )
     )

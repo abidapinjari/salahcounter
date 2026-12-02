@@ -73,6 +73,43 @@ class PrayerSession(
         )
     }
 
+    /**
+     * Feeds a raw posture inferred by [SensorFusionPostureClassifier] (Pocket Mode or Prayer Mat Mode)
+     * through the exact same [PostureStabilizer] and [RakatCounter] pipeline used by Camera Mode.
+     */
+    fun onSensorPosture(raw: Posture, nowMs: Long, isSensorReady: Boolean) {
+        val cur = _state.value
+        if (!cur.running || cur.paused) return
+        if (!isSensorReady) {
+            stabilizer.reset()
+            _state.value = cur.copy(posture = Posture.UNKNOWN, personVisible = false)
+            return
+        }
+        if (raw != Posture.UNKNOWN) {
+            lastSeenAt = nowMs
+        }
+        val stable = stabilizer.update(raw, nowMs)
+        val c = counter.onPosture(stable)
+        _state.value = cur.copy(
+            counter = c,
+            posture = stable,
+            personVisible = true,
+        )
+    }
+
+    /**
+     * Temporarily freezes posture transitions and resets stabilizer hold timers during a transient
+     * [CameraContextGuard] hold (e.g. user walking up to check the screen or bumping the phone),
+     * preserving the current rakat count without requiring manual resume.
+     */
+    fun holdForContextGuard() {
+        val cur = _state.value
+        if (cur.paused) return
+        stabilizer.reset()
+        counter.clearLastPosture()
+        _state.value = cur.copy(posture = Posture.UNKNOWN)
+    }
+
     fun setPrayer(prayer: Prayer) {
         counter = RakatCounter(prayer.rakats)
         stabilizer.reset()

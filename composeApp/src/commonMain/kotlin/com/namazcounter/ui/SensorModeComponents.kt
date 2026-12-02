@@ -1,0 +1,609 @@
+package com.namazcounter.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.namazcounter.domain.CameraGuardReason
+import com.namazcounter.domain.CameraGuardState
+import com.namazcounter.domain.Posture
+import com.namazcounter.domain.SensorEngineStatus
+import com.namazcounter.domain.TrackingMode
+import kotlinx.coroutines.delay
+
+/**
+ * Compact 4-mode tracking selector shown on the Prayer Picker screen.
+ * Allows switching seamlessly between Camera Vision, Shirt Pocket, Trouser Pocket, and Prayer Mat.
+ */
+@Composable
+fun TrackingModeSelectorBar(
+    selectedMode: TrackingMode,
+    onSelect: (TrackingMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(AppTheme.NeoGlassBackground)
+            .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(18.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TrackingMode.entries.forEach { mode ->
+                val isSelected = mode == selectedMode
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        if (AppTheme.isDark) Color(0xFF0C4A6E).copy(alpha = 0.72f) else Color(0xFFE0F2FE)
+                    } else {
+                        AppTheme.PillBackground
+                    },
+                    animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+                val borderColor by animateColorAsState(
+                    targetValue = if (isSelected) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
+                    animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) AppTheme.ElectricBlueTop else AppTheme.TextSecondary,
+                    animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+                val icon = when (mode) {
+                    TrackingMode.CAMERA -> "📷"
+                    TrackingMode.POCKET_CHEST -> "👔"
+                    TrackingMode.POCKET_TROUSER -> "👖"
+                    TrackingMode.PRAYER_MAT -> "🕌"
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tracking_mode_${mode.storageKey}")
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(bgColor)
+                        .border(if (isSelected) 1.4.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+                        .clickable { onSelect(mode) }
+                        .padding(horizontal = 4.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$icon ${mode.shortLabel}",
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = textColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        val hintText = when (selectedMode) {
+            TrackingMode.CAMERA -> "Camera Vision + Motion & Screen-Check Guard"
+            TrackingMode.POCKET_CHEST -> "All-Sensor Fusion • Shirt/Jacket Pocket (Best non-camera)"
+            TrackingMode.POCKET_TROUSER -> "All-Sensor Fusion • Front Trouser Pocket"
+            TrackingMode.PRAYER_MAT -> "Proximity + Gravity + Light • Phone flat on mussalla"
+        }
+        Text(
+            text = hintText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = AppTheme.TextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+/**
+ * Contextual false-positive shield banner shown in Camera Mode when the phone moves, lies flat,
+ * gets covered, or when the worshipper walks close to check the screen.
+ */
+@Composable
+fun CameraGuardBanner(
+    guard: CameraGuardState,
+    onSwitchToPocket: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = guard.isBlockingCounting,
+        modifier = modifier,
+        enter = fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+            expandVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
+        exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+            shrinkVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
+    ) {
+        val icon = when (guard.reason) {
+            CameraGuardReason.CHECKING_SCREEN -> "👀"
+            CameraGuardReason.PHONE_MOVING -> "✋"
+            CameraGuardReason.PHONE_FLAT -> "📐"
+            CameraGuardReason.SENSOR_COVERED -> "🛡️"
+            CameraGuardReason.CLEAR -> "✓"
+        }
+        val accentColor = when (guard.reason) {
+            CameraGuardReason.SENSOR_COVERED -> AppTheme.ElectricBlueTop
+            else -> AppTheme.AccentAmber
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("camera_guard_banner")
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (AppTheme.isDark) Color(0xFF1E1B10).copy(alpha = 0.88f) else Color(0xFFFFFBEB).copy(alpha = 0.94f))
+                .border(1.2.dp, accentColor.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(text = icon, fontSize = 15.sp)
+                    Text(
+                        text = guard.detailHint,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary
+                    )
+                }
+
+                if (guard.suggestPocketMode) {
+                    Box(
+                        modifier = Modifier
+                            .testTag("switch_to_pocket_button")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AppTheme.AccentEmerald.copy(alpha = 0.22f))
+                            .border(1.dp, AppTheme.AccentEmerald, RoundedCornerShape(12.dp))
+                            .clickable(onClick = onSwitchToPocket)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "Pocket Mode",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = AppTheme.AccentEmerald
+                        )
+                    }
+                }
+            }
+
+            if (guard.settleProgress in 0.01f..0.99f) {
+                val animatedProgress by animateFloatAsState(
+                    targetValue = guard.settleProgress,
+                    animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(accentColor.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedProgress)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(accentColor)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Serene multi-sensor backdrop rendered in Pocket Mode and Prayer Mat Mode (no camera stream required).
+ * Displays calibration progress, fused sensor telemetry pills, and quick Recalibrate / Pocket Lock controls.
+ */
+@Composable
+fun SensorSessionBackdrop(
+    mode: TrackingMode,
+    status: SensorEngineStatus,
+    posture: Posture,
+    onRecalibrate: () -> Unit,
+    onEnablePocketShield: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ringProgress by animateFloatAsState(
+        targetValue = if (status.isCalibrated) 1f else status.calibrationProgress.coerceIn(0.08f, 1f),
+        animationSpec = tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+    )
+
+    NeoTactileBackground(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(bottom = 110.dp)
+            ) {
+                // Live concentric sensor calibration / posture halo
+                Box(
+                    modifier = Modifier.size(136.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val accent = when {
+                        status.isWalkingRejected -> AppTheme.AccentAmber
+                        status.isCalibrated -> AppTheme.AccentEmerald
+                        else -> AppTheme.ElectricBlueTop
+                    }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokeW = 6.dp.toPx()
+                        val pad = strokeW
+                        val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+                        drawArc(
+                            color = accent.copy(alpha = 0.16f),
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(pad, pad),
+                            size = arcSize,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            brush = Brush.sweepGradient(listOf(AppTheme.ElectricBlueTop, accent, AppTheme.SanctuaryGold)),
+                            startAngle = -90f,
+                            sweepAngle = 360f * ringProgress,
+                            useCenter = false,
+                            topLeft = Offset(pad, pad),
+                            size = arcSize,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (status.isCalibrated) {
+                            PostureMiniAvatar(
+                                posture = posture,
+                                modifier = Modifier.size(44.dp),
+                                color = if (status.isWalkingRejected) AppTheme.AccentAmber else AppTheme.ElectricBlueTop
+                            )
+                            Text(
+                                text = if (mode == TrackingMode.PRAYER_MAT) "MAT READY" else "${status.tiltFromBaselineDeg.toInt()}°",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.TextPrimary
+                            )
+                        } else {
+                            Text(
+                                text = "${(status.calibrationProgress * 100).toInt()}%",
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.ElectricBlueTop
+                            )
+                            Text(
+                                text = if (mode == TrackingMode.PRAYER_MAT) "PLACE FLAT" else "CALIBRATING",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppTheme.TextSecondary,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                    }
+                }
+
+                // Mode Title + Live Sensor Status Hint
+                Text(
+                    text = mode.label,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AppTheme.TextPrimary
+                )
+                Text(
+                    text = status.statusHint.ifEmpty {
+                        if (mode == TrackingMode.PRAYER_MAT) {
+                            "Place phone flat face-up near the top of your prayer mat"
+                        } else {
+                            "Place phone in pocket and stand still for 2 seconds"
+                        }
+                    },
+                    fontSize = 12.5.sp,
+                    color = AppTheme.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+
+                // Live Multi-Sensor Telemetry Pills
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TelemetryPill(
+                        label = "${status.activeSensorCount} Sensors",
+                        accent = AppTheme.ElectricBlueTop
+                    )
+                    if (mode.isPocket) {
+                        TelemetryPill(
+                            label = "Tilt ${status.tiltFromBaselineDeg.toInt()}°",
+                            accent = AppTheme.SanctuaryGold
+                        )
+                        if (status.baroDropMeters > 0.15f) {
+                            val dm = (status.baroDropMeters * 10f).toInt()
+                            TelemetryPill(
+                                label = "Drop ${dm / 10}.${dm % 10}m",
+                                accent = AppTheme.AccentEmerald
+                            )
+                        }
+                    } else {
+                        TelemetryPill(
+                            label = if (status.isMatFlatAndStill) "Flat ✓" else "Tilt Flat",
+                            accent = if (status.isMatFlatAndStill) AppTheme.AccentEmerald else AppTheme.AccentAmber
+                        )
+                    }
+                }
+
+                // Action Row: Recalibrate + Manual Pocket Lock Shield
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .testTag("recalibrate_sensors_button")
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(AppTheme.PillBackground)
+                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                            .clickable(onClick = onRecalibrate)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "↺ Recalibrate",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppTheme.TextPrimary
+                        )
+                    }
+
+                    if (mode.isPocket) {
+                        Box(
+                            modifier = Modifier
+                                .testTag("pocket_lock_button")
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
+                                .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
+                                .clickable(onClick = onEnablePocketShield)
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "🔒 Pocket Shield",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppTheme.ElectricBlueTop
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryPill(label: String, accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(AppTheme.PillBackground)
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent
+        )
+    }
+}
+
+/**
+ * Dim OLED touch-lock shield for Pocket Mode.
+ * Prevents fabric inside a pocket from accidentally tapping Reset, Back, or +1/-1
+ * while keeping foreground sensor streaming active with minimal battery draw.
+ * Requires a deliberate 1.5-second press-and-hold to unlock.
+ */
+@Composable
+fun PocketTouchLockShield(
+    prayerName: String,
+    completed: Int,
+    target: Int,
+    postureLabel: String,
+    onUnlock: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var holding by remember { mutableStateOf(false) }
+    var holdProgress by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(holding) {
+        if (!holding) {
+            holdProgress = 0f
+            return@LaunchedEffect
+        }
+        val stepMs = 30L
+        val totalMs = 1500L
+        var elapsed = 0L
+        while (holding && elapsed < totalMs) {
+            delay(stepMs)
+            elapsed += stepMs
+            holdProgress = (elapsed.toFloat() / totalMs).coerceIn(0f, 1f)
+        }
+        if (holding && holdProgress >= 1f) {
+            holding = false
+            holdProgress = 0f
+            onUnlock()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("pocket_touch_lock_shield")
+            .background(Color(0xFF020609))
+            // Consume all stray pocket touches so underlying controls can never be tapped
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    waitForUpOrCancellation()
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Text(
+                text = "🔒 POCKET MODE ACTIVE",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF38BDF8).copy(alpha = 0.75f),
+                letterSpacing = 1.4.sp
+            )
+
+            Text(
+                text = prayerName,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.55f)
+            )
+
+            Text(
+                text = "$completed / $target",
+                fontSize = 54.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White.copy(alpha = 0.78f),
+                letterSpacing = (-1.5).sp
+            )
+
+            Text(
+                text = postureLabel,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF10B981).copy(alpha = 0.75f)
+            )
+
+            Spacer(Modifier.height(24.dp))
+
+            // Deliberate 1.5s press-and-hold unlock target
+            Box(
+                modifier = Modifier
+                    .size(144.dp)
+                    .testTag("pocket_unlock_hold_button")
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            holding = true
+                            waitForUpOrCancellation()
+                            holding = false
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokeW = 4.dp.toPx()
+                    val pad = strokeW
+                    val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.16f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(pad, pad),
+                        size = arcSize,
+                        style = Stroke(width = strokeW)
+                    )
+                    if (holdProgress > 0f) {
+                        drawArc(
+                            color = Color(0xFF38BDF8),
+                            startAngle = -90f,
+                            sweepAngle = 360f * holdProgress,
+                            useCenter = false,
+                            topLeft = Offset(pad, pad),
+                            size = arcSize,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (holding) "Unlocking…" else "Hold 1.5s",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.80f)
+                    )
+                    Text(
+                        text = "to unlock",
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.45f)
+                    )
+                }
+            }
+        }
+    }
+}

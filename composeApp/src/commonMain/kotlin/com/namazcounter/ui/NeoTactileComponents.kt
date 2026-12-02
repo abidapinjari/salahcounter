@@ -2,15 +2,22 @@ package com.namazcounter.ui
 
 import kotlin.math.*
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +62,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -84,7 +92,7 @@ fun NeoTactileBackground(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5600, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 5600, easing = AppTheme.SubtleEaseInOut),
             repeatMode = RepeatMode.Reverse
         )
     )
@@ -632,6 +640,14 @@ fun NeoConcentricRing(
         )
     )
 
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(
+            durationMillis = AppTheme.MotionStandardMs,
+            easing = AppTheme.SubtleEaseInOut
+        )
+    )
+
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize().rotate(rotation)) {
             val w = size.width
@@ -656,7 +672,7 @@ fun NeoConcentricRing(
                     center = center
                 ),
                 startAngle = -90f,
-                sweepAngle = 260f * progress,
+                sweepAngle = 260f * animatedProgress,
                 useCenter = false,
                 style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
             )
@@ -664,7 +680,7 @@ fun NeoConcentricRing(
             drawArc(
                 color = Color(0xFF0284C7),
                 startAngle = 45f,
-                sweepAngle = 180f * progress,
+                sweepAngle = 180f * animatedProgress,
                 useCenter = false,
                 style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
             )
@@ -688,7 +704,7 @@ fun NeoSegmentedDial(
         initialValue = 0.6f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
+            animation = tween(1100, easing = AppTheme.SubtleEaseInOut),
             repeatMode = RepeatMode.Reverse
         )
     )
@@ -739,7 +755,7 @@ fun NeoTactileSwitch(
 ) {
     val knobOffset by animateDpAsState(
         targetValue = if (checked) 24.dp else 4.dp,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+        animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
     )
 
     Box(
@@ -843,8 +859,17 @@ fun NeoTactileIconButton(
     }
 }
 
+private data class MiniPose(
+    val headX: Float, val headY: Float,
+    val shX: Float, val shY: Float,
+    val hipX: Float, val hipY: Float,
+    val kneeX: Float, val kneeY: Float,
+    val footX: Float, val footY: Float,
+    val handX: Float, val handY: Float
+)
+
 /**
- * Minimalist dynamic vector skeleton avatar reflecting the worshipper's prayer posture.
+ * Smoothly animated anatomical mini-avatar reflecting the worshipper's live prayer posture.
  */
 @Composable
 fun PostureMiniAvatar(
@@ -852,50 +877,65 @@ fun PostureMiniAvatar(
     modifier: Modifier = Modifier.size(36.dp),
     color: Color = AppTheme.NeonCyan
 ) {
+    val animSpec = tween<Float>(
+        durationMillis = AppTheme.MotionStandardMs,
+        easing = AppTheme.SubtleEaseInOut
+    )
+    // Normalized joint coordinates (0..1 space, facing left toward Qibla, ground at y = 0.88)
+    val target = when (posture) {
+        Posture.QIYAM -> MiniPose(0.48f, 0.17f, 0.50f, 0.31f, 0.52f, 0.56f, 0.50f, 0.73f, 0.48f, 0.88f, 0.38f, 0.45f)
+        Posture.RUKU -> MiniPose(0.20f, 0.45f, 0.34f, 0.46f, 0.66f, 0.49f, 0.64f, 0.70f, 0.64f, 0.88f, 0.56f, 0.69f)
+        Posture.SAJDA -> MiniPose(0.20f, 0.81f, 0.35f, 0.72f, 0.66f, 0.58f, 0.54f, 0.85f, 0.80f, 0.87f, 0.27f, 0.87f)
+        Posture.JALSA, Posture.UNKNOWN -> MiniPose(0.54f, 0.34f, 0.56f, 0.47f, 0.60f, 0.72f, 0.36f, 0.85f, 0.74f, 0.87f, 0.40f, 0.72f)
+    }
+
+    val headX by animateFloatAsState(target.headX, animationSpec = animSpec)
+    val headY by animateFloatAsState(target.headY, animationSpec = animSpec)
+    val shX by animateFloatAsState(target.shX, animationSpec = animSpec)
+    val shY by animateFloatAsState(target.shY, animationSpec = animSpec)
+    val hipX by animateFloatAsState(target.hipX, animationSpec = animSpec)
+    val hipY by animateFloatAsState(target.hipY, animationSpec = animSpec)
+    val kneeX by animateFloatAsState(target.kneeX, animationSpec = animSpec)
+    val kneeY by animateFloatAsState(target.kneeY, animationSpec = animSpec)
+    val footX by animateFloatAsState(target.footX, animationSpec = animSpec)
+    val footY by animateFloatAsState(target.footY, animationSpec = animSpec)
+    val handX by animateFloatAsState(target.handX, animationSpec = animSpec)
+    val handY by animateFloatAsState(target.handY, animationSpec = animSpec)
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val cx = w / 2f
-        val groundY = h * 0.88f
-        val strokeW = 2.2.dp.toPx()
+        val torsoStroke = (w * 0.145f).coerceIn(1.8.dp.toPx(), 4.dp.toPx())
+        val limbStroke = (w * 0.105f).coerceIn(1.5.dp.toPx(), 3.dp.toPx())
 
-        when (posture) {
-            Posture.QIYAM -> {
-                drawCircle(color = color, radius = w * 0.12f, center = Offset(cx, h * 0.20f))
-                drawLine(color = color, start = Offset(cx, h * 0.32f), end = Offset(cx, h * 0.60f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color.copy(alpha = 0.8f), start = Offset(cx - w * 0.16f, h * 0.44f), end = Offset(cx + w * 0.16f, h * 0.44f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color, start = Offset(cx, h * 0.60f), end = Offset(cx - w * 0.10f, groundY), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color, start = Offset(cx, h * 0.60f), end = Offset(cx + w * 0.10f, groundY), strokeWidth = strokeW, cap = StrokeCap.Round)
-            }
-            Posture.RUKU -> {
-                val hipX = cx + w * 0.15f
-                val hipY = h * 0.55f
-                val shoulderX = cx - w * 0.20f
-                val shoulderY = h * 0.52f
+        val head = Offset(w * headX, h * headY)
+        val shoulder = Offset(w * shX, h * shY)
+        val hip = Offset(w * hipX, h * hipY)
+        val knee = Offset(w * kneeX, h * kneeY)
+        val foot = Offset(w * footX, h * footY)
+        val hand = Offset(w * handX, h * handY)
 
-                drawCircle(color = color, radius = w * 0.11f, center = Offset(shoulderX - w * 0.14f, shoulderY))
-                drawLine(color = color, start = Offset(hipX, hipY), end = Offset(shoulderX, shoulderY), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color.copy(alpha = 0.8f), start = Offset(shoulderX, shoulderY), end = Offset(hipX - w * 0.10f, groundY * 0.85f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color, start = Offset(hipX, hipY), end = Offset(hipX, groundY), strokeWidth = strokeW, cap = StrokeCap.Round)
-            }
-            Posture.SAJDA -> {
-                val headX = cx - w * 0.28f
-                drawCircle(color = color, radius = w * 0.10f, center = Offset(headX, groundY - w * 0.10f))
-                val hipX = cx + w * 0.18f
-                val hipY = groundY - h * 0.35f
-                drawLine(color = color, start = Offset(hipX, hipY), end = Offset(headX + w * 0.12f, groundY - w * 0.08f), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color.copy(alpha = 0.8f), start = Offset(cx - w * 0.06f, groundY - h * 0.20f), end = Offset(cx - w * 0.14f, groundY), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color, start = Offset(hipX, hipY), end = Offset(hipX + w * 0.12f, groundY), strokeWidth = strokeW, cap = StrokeCap.Round)
-            }
-            Posture.JALSA, Posture.UNKNOWN -> {
-                val hipX = cx
-                val hipY = groundY - h * 0.30f
-                drawCircle(color = color, radius = w * 0.11f, center = Offset(cx, hipY - h * 0.30f))
-                drawLine(color = color, start = Offset(cx, hipY - h * 0.18f), end = Offset(hipX, hipY), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color.copy(alpha = 0.8f), start = Offset(cx, hipY - h * 0.10f), end = Offset(cx - w * 0.18f, groundY), strokeWidth = strokeW, cap = StrokeCap.Round)
-                drawLine(color = color, start = Offset(hipX, hipY), end = Offset(cx - w * 0.20f, groundY), strokeWidth = strokeW, cap = StrokeCap.Round)
-            }
-        }
+        // Subtle prayer mat ground reference
+        drawLine(
+            color = color.copy(alpha = 0.25f),
+            start = Offset(w * 0.12f, h * 0.90f),
+            end = Offset(w * 0.88f, h * 0.90f),
+            strokeWidth = 1.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+
+        // Legs (hip -> knee -> foot)
+        drawLine(color = color.copy(alpha = 0.82f), start = hip, end = knee, strokeWidth = limbStroke, cap = StrokeCap.Round)
+        drawLine(color = color.copy(alpha = 0.82f), start = knee, end = foot, strokeWidth = limbStroke * 0.88f, cap = StrokeCap.Round)
+
+        // Torso (shoulder -> hip)
+        drawLine(color = color, start = shoulder, end = hip, strokeWidth = torsoStroke, cap = StrokeCap.Round)
+
+        // Arm (shoulder -> hand)
+        drawLine(color = color.copy(alpha = 0.92f), start = shoulder, end = hand, strokeWidth = limbStroke * 0.85f, cap = StrokeCap.Round)
+
+        // Head
+        drawCircle(color = color, radius = w * 0.105f, center = head)
     }
 }
 
@@ -965,17 +1005,30 @@ fun PrayerActionCard(
     onClick: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
-    val cardBackground = when {
+    val targetCardBackground = when {
         isCompleted -> if (AppTheme.isDark) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFFDCFCE7).copy(alpha = 0.88f)
         isActive -> if (AppTheme.isDark) Color(0xFF0369A1).copy(alpha = 0.50f) else Color(0xFFE0F2FE).copy(alpha = 0.92f)
         else -> if (AppTheme.isDark) Color(0xFF131D2A).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f)
     }
+    val cardBackground by animateColorAsState(
+        targetValue = targetCardBackground,
+        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+    )
 
-    val borderColor = when {
+    val targetBorderColor = when {
         isActive -> Color(0xFF38BDF8)
         isCompleted -> Color(0xFF10B981)
         else -> if (AppTheme.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.85f)
     }
+    val borderColor by animateColorAsState(
+        targetValue = targetBorderColor,
+        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+    )
+
+    val cardScale by animateFloatAsState(
+        targetValue = if (isActive) 1.04f else 1.0f,
+        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+    )
 
     val actionTitle = when (action) {
         PrayerAction.QIYAM -> strings.qiyam
@@ -995,6 +1048,10 @@ fun PrayerActionCard(
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
             .clip(RoundedCornerShape(16.dp))
             .background(cardBackground)
             .border(
@@ -1010,11 +1067,19 @@ fun PrayerActionCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            val avatarColor = when {
+            val targetAvatarColor = when {
                 isCompleted -> Color(0xFF059669)
                 isActive -> Color(0xFF0284C7)
                 else -> AppTheme.TextSlate.copy(alpha = 0.45f)
             }
+            val avatarColor by animateColorAsState(
+                targetValue = targetAvatarColor,
+                animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+            )
+            val titleColor by animateColorAsState(
+                targetValue = if (isCompleted || isActive) AppTheme.TextDark else AppTheme.TextSlate.copy(alpha = 0.70f),
+                animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+            )
             PostureMiniAvatar(
                 posture = action.posture,
                 modifier = Modifier.size(24.dp),
@@ -1027,7 +1092,7 @@ fun PrayerActionCard(
                 text = actionTitle,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (isCompleted || isActive) AppTheme.TextDark else AppTheme.TextSlate.copy(alpha = 0.70f),
+                color = titleColor,
                 maxLines = 1
             )
         }
@@ -1093,12 +1158,26 @@ fun PrayerActionCarousel(
                 )
             }
 
-            Text(
-                text = "$completedCount / 5",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (completedCount == 5) AppTheme.AccentEmerald else AppTheme.TextSlate
+            val progressCountColor by animateColorAsState(
+                targetValue = if (completedCount == 5) AppTheme.AccentEmerald else AppTheme.TextSlate,
+                animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedRakatCount(count = completedCount) { animatedStep ->
+                    Text(
+                        text = "$animatedStep",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = progressCountColor
+                    )
+                }
+                Text(
+                    text = " / 5",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = progressCountColor
+                )
+            }
         }
 
         Spacer(Modifier.height(6.dp))
@@ -1144,7 +1223,7 @@ fun StandingInstructionBanner(
     val c = state.counter
     val p = state.posture
 
-    val (iconColor, mainText, subText) = when {
+    val (targetIconColor, mainText, subText) = when {
         state.paused -> Triple(
             AppTheme.AccentAmber,
             strings.sessionPausedHint,
@@ -1207,6 +1286,11 @@ fun StandingInstructionBanner(
         )
     }
 
+    val iconColor by animateColorAsState(
+        targetValue = targetIconColor,
+        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1241,13 +1325,26 @@ fun StandingInstructionBanner(
             Spacer(Modifier.width(10.dp))
 
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = mainText,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppTheme.TextDark,
-                    maxLines = 1
-                )
+                AnimatedContent(
+                    targetState = mainText,
+                    transitionSpec = {
+                        (fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                            slideInVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) { it / 4 })
+                            .togetherWith(
+                                fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                    slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 4 }
+                            )
+                    },
+                    label = "standing_instruction_text"
+                ) { animatedText ->
+                    Text(
+                        text = animatedText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextDark,
+                        maxLines = 1
+                    )
+                }
                 if (subText.isNotBlank()) {
                     Text(
                         text = subText,
@@ -1276,7 +1373,7 @@ fun WaitingViewfinderOverlay(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = LinearEasing),
+            animation = tween(2600, easing = AppTheme.SubtleEaseInOut),
             repeatMode = RepeatMode.Reverse
         )
     )
@@ -1285,7 +1382,7 @@ fun WaitingViewfinderOverlay(
         initialValue = 0.30f,
         targetValue = 0.60f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
+            animation = tween(1800, easing = AppTheme.SubtleEaseInOut),
             repeatMode = RepeatMode.Reverse
         )
     )
@@ -1294,7 +1391,7 @@ fun WaitingViewfinderOverlay(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = LinearEasing),
+            animation = tween(2400, easing = AppTheme.SubtleEaseInOut),
             repeatMode = RepeatMode.Restart
         )
     )
@@ -1429,12 +1526,17 @@ fun WaitingViewfinderOverlay(
             }
         }
 
-        if (!personVisible) {
+        AnimatedVisibility(
+            visible = !personVisible,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(top = 130.dp),
+            enter = fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)),
+            exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+        ) {
             val strings = LocalAppStrings.current
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(top = 130.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (AppTheme.isDark) Color(0xFF131D28).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.85f))
                     .border(1.dp, if (AppTheme.isDark) Color.White.copy(alpha = 0.18f) else Color.White, RoundedCornerShape(16.dp))

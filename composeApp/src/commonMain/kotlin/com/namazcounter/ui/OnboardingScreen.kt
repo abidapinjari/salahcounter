@@ -1,5 +1,13 @@
 package com.namazcounter.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -57,6 +66,11 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                 .padding(horizontal = 20.dp)
         ) {
             // Top Navigation Bar
+            SmoothEntrance(
+                delayMillis = 0,
+                durationMillis = AppTheme.MotionStandardMs,
+                initialOffsetY = (-10).dp
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -72,13 +86,31 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                         .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    Text(
-                        text = "0${pagerState.currentPage + 1} / 04",
-                        color = AppTheme.ElectricBlueTop,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "0",
+                            color = AppTheme.ElectricBlueTop,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        AnimatedRakatCount(count = pagerState.currentPage + 1) { step ->
+                            Text(
+                                text = "$step",
+                                color = AppTheme.ElectricBlueTop,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                        Text(
+                            text = " / 04",
+                            color = AppTheme.ElectricBlueTop,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
                 }
 
                 // Controls Row: Language Switcher, Theme Switcher, Skip Capsule
@@ -119,7 +151,11 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                     }
 
                     // Skip Capsule (Visible on slides 0..2)
-                    if (pagerState.currentPage < 3) {
+                    AnimatedVisibility(
+                        visible = pagerState.currentPage < 3,
+                        enter = fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
+                        exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                    ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
@@ -138,6 +174,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                     }
                 }
             }
+            }
 
             Spacer(Modifier.height(8.dp))
 
@@ -148,15 +185,26 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                     .fillMaxWidth()
                     .weight(1f)
             ) { page ->
-                when (page) {
-                    0 -> OnboardingSlideDoubt()
-                    1 -> OnboardingSlideMissed()
-                    2 -> OnboardingSlideSetup()
-                    3 -> OnboardingSlidePermission(cameraPermission)
+                SmoothEntrance(
+                    delayMillis = 40,
+                    durationMillis = AppTheme.MotionStandardMs,
+                    initialOffsetY = 12.dp
+                ) {
+                    when (page) {
+                        0 -> OnboardingSlideDoubt()
+                        1 -> OnboardingSlideMissed()
+                        2 -> OnboardingSlideSetup()
+                        3 -> OnboardingSlidePermission(cameraPermission)
+                    }
                 }
             }
 
             // Bottom Navigation Controls
+            SmoothEntrance(
+                delayMillis = 90,
+                durationMillis = AppTheme.MotionStandardMs,
+                initialOffsetY = 14.dp
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -183,12 +231,19 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                             onFinish()
                         } else {
                             scope.launch {
-                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                pagerState.animateScrollToPage(
+                                    page = pagerState.currentPage + 1,
+                                    animationSpec = tween(
+                                        durationMillis = AppTheme.MotionSlowMs,
+                                        easing = AppTheme.SubtleEaseInOut
+                                    )
+                                )
                             }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
             }
         }
     }
@@ -200,6 +255,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 @Composable
 private fun OnboardingSlideDoubt() {
     val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
     NeoGlassSlab(
         modifier = Modifier
             .fillMaxWidth()
@@ -214,7 +270,10 @@ private fun OnboardingSlideDoubt() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            AnimatedRakatExplainer(modifier = Modifier.fillMaxWidth())
+            AnimatedRakatExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
 
             Spacer(Modifier.height(14.dp))
 
@@ -241,8 +300,18 @@ private fun OnboardingSlideDoubt() {
             Spacer(Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NeoTag(text = strings.slide1Tag1, isCyan = true)
-                NeoTag(text = strings.slide1Tag2)
+                NeoPreviewChip(
+                    text = strings.slide1Tag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide1_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 }
+                )
+                NeoPreviewChip(
+                    text = strings.slide1Tag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide1_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 }
+                )
             }
         }
     }
@@ -254,6 +323,7 @@ private fun OnboardingSlideDoubt() {
 @Composable
 private fun OnboardingSlideMissed() {
     val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
     NeoGlassSlab(
         modifier = Modifier
             .fillMaxWidth()
@@ -268,7 +338,10 @@ private fun OnboardingSlideMissed() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            AnimatedPostureExplainer(modifier = Modifier.fillMaxWidth())
+            AnimatedPostureExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
 
             Spacer(Modifier.height(14.dp))
 
@@ -295,8 +368,18 @@ private fun OnboardingSlideMissed() {
             Spacer(Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NeoTag(text = strings.slide2Tag1, isCyan = true)
-                NeoTag(text = strings.slide2Tag2)
+                NeoPreviewChip(
+                    text = strings.slide2Tag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide2_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 }
+                )
+                NeoPreviewChip(
+                    text = strings.slide2Tag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide2_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 }
+                )
             }
         }
     }
@@ -308,6 +391,7 @@ private fun OnboardingSlideMissed() {
 @Composable
 private fun OnboardingSlideSetup() {
     val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
     NeoGlassSlab(
         modifier = Modifier
             .fillMaxWidth()
@@ -322,7 +406,10 @@ private fun OnboardingSlideSetup() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            AnimatedAutoZoomExplainer(modifier = Modifier.fillMaxWidth())
+            AnimatedAutoZoomExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
 
             Spacer(Modifier.height(14.dp))
 
@@ -349,8 +436,18 @@ private fun OnboardingSlideSetup() {
             Spacer(Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NeoTag(text = strings.slide3Tag1, isCyan = true)
-                NeoTag(text = strings.slide3Tag2)
+                NeoPreviewChip(
+                    text = strings.slide3Tag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide3_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 }
+                )
+                NeoPreviewChip(
+                    text = strings.slide3Tag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide3_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 }
+                )
             }
         }
     }
@@ -362,6 +459,7 @@ private fun OnboardingSlideSetup() {
 @Composable
 private fun OnboardingSlidePermission(permissionState: CameraPermissionState) {
     val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
     NeoGlassSlab(
         modifier = Modifier
             .fillMaxWidth()
@@ -376,34 +474,48 @@ private fun OnboardingSlidePermission(permissionState: CameraPermissionState) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            AnimatedPrivacyExplainer(modifier = Modifier.fillMaxWidth())
+            AnimatedPrivacyExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
 
             Spacer(Modifier.height(10.dp))
 
-            if (!permissionState.isGranted) {
-                NeoTactileButton(
-                    text = strings.allowCamera,
-                    isActive = true,
-                    onClick = { permissionState.launchPermissionRequest() },
-                    height = 42.dp,
-                    modifier = Modifier
-                        .fillMaxWidth(0.90f)
-                        .padding(bottom = 4.dp)
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (AppTheme.isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7))
-                        .border(1.dp, AppTheme.AccentEmerald, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = strings.cameraAccessReady,
-                        color = AppTheme.AccentEmerald,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+            AnimatedContent(
+                targetState = permissionState.isGranted,
+                transitionSpec = {
+                    val enterSpec = tween<Float>(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+                    val exitSpec = tween<Float>(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                    (fadeIn(enterSpec) + scaleIn(initialScale = 0.95f, animationSpec = enterSpec))
+                        .togetherWith(fadeOut(exitSpec))
+                },
+                label = "permission_state_transition"
+            ) { granted ->
+                if (!granted) {
+                    NeoTactileButton(
+                        text = strings.allowCamera,
+                        isActive = true,
+                        onClick = { permissionState.launchPermissionRequest() },
+                        height = 42.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.90f)
+                            .padding(bottom = 4.dp)
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (AppTheme.isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7))
+                            .border(1.dp, AppTheme.AccentEmerald, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = strings.cameraAccessReady,
+                            color = AppTheme.AccentEmerald,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
 
@@ -432,8 +544,18 @@ private fun OnboardingSlidePermission(permissionState: CameraPermissionState) {
             Spacer(Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NeoTag(text = strings.slide4Tag1, isCyan = true)
-                NeoTag(text = strings.slide4Tag2)
+                NeoPreviewChip(
+                    text = strings.slide4Tag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide4_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 }
+                )
+                NeoPreviewChip(
+                    text = strings.slide4Tag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide4_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 }
+                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -455,23 +577,54 @@ private fun OnboardingSlidePermission(permissionState: CameraPermissionState) {
 // -------------------------------------------------------------
 
 @Composable
-private fun NeoTag(text: String, isCyan: Boolean = false) {
+private fun NeoPreviewChip(
+    text: String,
+    isSelected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            if (AppTheme.isDark) Color(0xFF0C4A6E).copy(alpha = 0.65f) else Color(0xFFE0F2FE)
+        } else {
+            AppTheme.PillBackground
+        },
+        animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
+        animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (isSelected) AppTheme.ElectricBlueTop else AppTheme.TextPrimary,
+        animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+    )
+
     Box(
         modifier = Modifier
+            .testTag(testTag)
             .clip(RoundedCornerShape(16.dp))
-            .background(AppTheme.PillBackground)
-            .border(
-                1.2.dp,
-                if (isCyan) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
-                RoundedCornerShape(16.dp)
-            )
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .background(bgColor)
+            .border(if (isSelected) 1.5.dp else 1.2.dp, borderColor, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Text(
-            text = text,
-            color = if (isCyan) AppTheme.ElectricBlueTop else AppTheme.TextPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = if (isSelected) "●" else "▸",
+                color = if (isSelected) AppTheme.AccentEmerald else AppTheme.ElectricBlueTop,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = text,
+                color = labelColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
