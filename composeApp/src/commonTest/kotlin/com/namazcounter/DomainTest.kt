@@ -7,6 +7,7 @@ import com.namazcounter.domain.MatchStatus
 import com.namazcounter.domain.Phase
 import com.namazcounter.domain.Landmark
 import com.namazcounter.domain.PersonFittingDetector
+import com.namazcounter.domain.PocketEnclosureDetector
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.PostureClassifier
 import com.namazcounter.domain.PostureStabilizer
@@ -16,9 +17,13 @@ import com.namazcounter.domain.PrayerHistoryRepository
 import com.namazcounter.domain.PrayerSession
 import com.namazcounter.domain.Prayers
 import com.namazcounter.domain.RakatCounter
+import com.namazcounter.domain.SensorAvailabilityState
 import com.namazcounter.domain.SensorCapabilities
+import com.namazcounter.domain.SensorDebugLogBuffer
 import com.namazcounter.domain.SensorFusionPostureClassifier
+import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
+import com.namazcounter.domain.SessionEvent
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.Vec3
 import kotlin.math.PI
@@ -932,5 +937,219 @@ class SensorFusionPostureClassifierTest {
         assertEquals(1, session.state.value.counter.completed)
     }
 }
+
+class PocketEnclosureDetectorTest {
+    private val caps = SensorCapabilities(
+        hasGravity = true,
+        hasLinearAcceleration = true,
+        hasGyroscope = true,
+        hasRotationVector = true,
+        hasProximity = true,
+        hasLight = true,
+        hasBarometer = false,
+    )
+
+    @Test fun singleSignalNeverTriggersPocketDetection() {
+        val detector = PocketEnclosureDetector()
+
+        // 1. Only proximity near, but bright ambient light (>= 35 lux) -> vetoed
+        val proxOnlyBright = detector.evaluate(
+            SensorSnapshot(
+                gravity = Vec3(0f, 9.7f, 1.2f),
+                proximityNear = true,
+                lightLux = 85f,
+                capabilities = caps,
+                timestampMs = 1_000L,
+            )
+        )
+        assertFalse(proxOnlyBright.isInPocket, "Proximity alone in bright room must not claim in-pocket")
+
+        // 2. Dark room, phone lying flat face-up on prayer mat/table -> vetoed even with proximity near
+        val flatOnMatDark = detector.evaluate(
+            SensorSnapshot(
+                gravity = Vec3(0f, 0.2f, 9.8f),
+                proximityNear = true,
+                lightLux = 1f,
+                capabilities = caps,
+                timestampMs = 2_000L,
+            )
+        )
+        assertFalse(flatOnMatDark.isInPocket, "Flat face-up phone on prayer mat must never claim in-pocket")
+
+        // 3. Upright pocket angle only in bright room, proximity far -> false
+        val uprightOpen = detector.evaluate(
+            SensorSnapshot(
+                gravity = Vec3(0f, 9.7f, 1.0f),
+                proximityNear = false,
+                lightLux = 140f,
+                capabilities = caps,
+                timestampMs = 3_000L,
+            )
+        )
+        assertFalse(uprightOpen.isInPocket)
+    }
+
+    @Test fun multiSignalPocketInsertionConfirmsHighConfidence() {
+        val detector = PocketEnclosureDetector()
+
+        // Establish room ambient light baseline (~160 lux) while holding phone in hand
+        detector.evaluate(
+            SensorSnapshot(
+                gravity = Vec3(0f, 8.8f, 4.3f),
+                proximityNear = false,
+                lightLux = 160f,
+                capabilities = caps,
+                timestampMs = 1_000L,
+            )
+        )
+
+        // User slides phone into trouser pocket: handling motion spike -> dark drop + proximity near + pocket angle + body motion
+        val inserted = detector.evaluate(
+            SensorSnapshot(
+                gravity = Vec3(0.4f, 9.5f, 2.0f),
+                linearAccel = Vec3(0.2f, 1.5f, 0.3f),
+                gyroscope = Vec3(0.8f, 0.1f, 0.1f),
+                proximityNear = true,
+                lightLux = 2f,
+                capabilities = caps,
+                timestampMs = 1_600L,
+            )
+        )
+        assertTrue(inserted.isInPocket, "Multi-signal pocket insertion must confirm in-pocket")
+        assertTrue(inserted.confidence >= 0.85f, "Confidence expected >= 0.85, was ${inserted.confidence}")
+        assertTrue(inserted.matchedSignals.size >= 4)
+
+        // Taking phone back out into bright room clears in-pocket immediately
+        val removed = detector.evaluate(
+            SensorSnapshot(
+                gravity = Vec3(0f, 8.5f, 4.9f),
+                proximityNear = false,
+                lightLux = 150f,
+                capabilities = caps,
+                timestampMs = 4_000L,
+            )
+        )
+        assertFalse(removed.isInPocket)
+    }
+}
+
+class SensorHealthReportTest {
+    @Test fun missingGravityBlocksPocketAndMatButNotCamera() {
+        val noMotion = SensorHealthReport(
+            gravity = SensorAvailabilityState.MISSING,
+            linearAcceleration = SensorAvailabilityState.MISSING,
+            gyroscope = SensorAvailabilityState.MISSING,
+            rotationVector = SensorAvailabilityState.MISSING,
+            proximity = SensorAvailabilityState.WORKING,
+            light = SensorAvailabilityState.WORKING,
+            barometer = SensorAvailabilityState.MISSING,
+        )
+        assertFalse(noMotion.isModeBlocked(TrackingMode.CAMERA))
+        assertTrue(noMotion.warningForMode(TrackingMode.CAMERA) != null)
+        assertTrue(noMotion.isModeBlocked(TrackingMode.POCKET_CHEST))
+        assertTrue(noMotion.isModeBlocked(TrackingMode.POCKET_TROUSER))
+        assertTrue(noMotion.isModeBlocked(TrackingMode.PRAYER_MAT))
+        assertTrue(noMotion.warningForMode(TrackingMode.POCKET_TROUSER)!!.contains("missing", ignoreCase = true))
+    }
+
+    @Test fun prayerMatFallsBackToLightWhenProximityMissingAndBlocksWhenBothMissing() {
+        val lightOnlyMat = SensorHealthReport(
+            gravity = SensorAvailabilityState.FALLBACK,
+            linearAcceleration = SensorAvailabilityState.FALLBACK,
+            gyroscope = SensorAvailabilityState.MISSING,
+            rotationVector = SensorAvailabilityState.MISSING,
+            proximity = SensorAvailabilityState.MISSING,
+            light = SensorAvailabilityState.WORKING,
+            barometer = SensorAvailabilityState.MISSING,
+        )
+        assertFalse(lightOnlyMat.isModeBlocked(TrackingMode.PRAYER_MAT))
+        assertTrue(lightOnlyMat.warningForMode(TrackingMode.PRAYER_MAT)!!.contains("Ambient Light", ignoreCase = true))
+
+        val neitherProxNorLight = lightOnlyMat.copy(light = SensorAvailabilityState.MISSING)
+        assertTrue(neitherProxNorLight.isModeBlocked(TrackingMode.PRAYER_MAT))
+    }
+
+    @Test fun stalledMotionSensorReportsNotReportingWarning() {
+        val stalled = SensorHealthReport(
+            gravity = SensorAvailabilityState.NOT_REPORTING,
+            linearAcceleration = SensorAvailabilityState.NOT_REPORTING,
+            gyroscope = SensorAvailabilityState.WORKING,
+            rotationVector = SensorAvailabilityState.WORKING,
+            proximity = SensorAvailabilityState.WORKING,
+            light = SensorAvailabilityState.WORKING,
+            barometer = SensorAvailabilityState.MISSING,
+        )
+        assertTrue(stalled.isModeBlocked(TrackingMode.POCKET_CHEST))
+        assertTrue(stalled.warningForMode(TrackingMode.POCKET_CHEST)!!.contains("not reporting", ignoreCase = true))
+    }
+}
+
+class SessionEventAndDebugLogTest {
+    @Test fun sessionEmitsPostureChangedAndRakatCompletedInSensorAndSimulationModes() {
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+        val events = mutableListOf<SessionEvent>()
+        session.onEvent = { events += it }
+
+        // Drive a complete rakat via onSensorPosture (same pipeline as locked-screen Pocket Mode)
+        var t = 1_000L
+        fun holdSensor(p: Posture, holdMs: Long = 900L) {
+            session.onSensorPosture(p, t, isSensorReady = true)
+            session.onSensorPosture(p, t + holdMs, isSensorReady = true)
+            t += holdMs + 100L
+        }
+
+        holdSensor(Posture.QIYAM)
+        holdSensor(Posture.RUKU)
+        holdSensor(Posture.QIYAM)
+        holdSensor(Posture.SAJDA)
+        holdSensor(Posture.JALSA)
+        holdSensor(Posture.SAJDA)
+        holdSensor(Posture.JALSA) // Completes Rakat 1
+
+        val postureEvents = events.filterIsInstance<SessionEvent.PostureChanged>()
+        val rakatEvents = events.filterIsInstance<SessionEvent.RakatCompleted>()
+        assertTrue(postureEvents.any { it.current == Posture.QIYAM })
+        assertTrue(postureEvents.any { it.current == Posture.RUKU })
+        assertTrue(postureEvents.any { it.current == Posture.SAJDA })
+        assertTrue(postureEvents.any { it.current == Posture.JALSA })
+        assertEquals(1, rakatEvents.size)
+        assertEquals(1, rakatEvents.first().completed)
+        assertFalse(rakatEvents.first().reachedTarget)
+
+        // Drive Rakat 2 via simulatePosture -> emits RakatCompleted(reachedTarget = true)
+        session.simulatePosture(Posture.QIYAM, t)
+        session.simulatePosture(Posture.SAJDA, t + 100L)
+        session.simulatePosture(Posture.JALSA, t + 200L)
+        session.simulatePosture(Posture.SAJDA, t + 300L)
+        session.simulatePosture(Posture.JALSA, t + 400L)
+
+        val allRakats = events.filterIsInstance<SessionEvent.RakatCompleted>()
+        assertEquals(2, allRakats.size)
+        assertEquals(2, allRakats.last().completed)
+        assertTrue(allRakats.last().reachedTarget)
+    }
+
+    @Test fun debugLogBufferDeduplicatesCapsAndClears() {
+        val buf = SensorDebugLogBuffer(maxEntries = 3)
+        buf.add("POSTURE", "QIYAM -> RUKU", 1_000L)
+        // Duplicate within 400ms must be deduplicated
+        buf.add("POSTURE", "QIYAM -> RUKU", 1_250L)
+        assertEquals(1, buf.snapshot().size)
+
+        // Same message after >= 400ms is allowed
+        buf.add("POSTURE", "QIYAM -> RUKU", 1_500L)
+        buf.add("RAKAT", "Rakat 1/2", 2_000L)
+        buf.add("POCKET", "In Pocket 88%", 2_500L)
+
+        val snap = buf.snapshot()
+        assertEquals(3, snap.size, "Buffer must enforce maxEntries cap")
+        assertEquals("POCKET", snap.first().category, "Newest entry must be first")
+        assertEquals("POSTURE", snap.last().category)
+
+        assertTrue(buf.clear().isEmpty())
+        assertTrue(buf.snapshot().isEmpty())
+    }
+}
+
 
 

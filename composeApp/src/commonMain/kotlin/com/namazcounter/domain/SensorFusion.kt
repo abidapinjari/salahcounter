@@ -81,9 +81,333 @@ data class SensorCapabilities(
         ).count { it }
 }
 
+/** Live hardware availability & runtime responsiveness state for each individual sensor. */
+enum class SensorAvailabilityState(val shortLabel: String) {
+    WORKING("OK"),
+    FALLBACK("Fallback"),
+    NOT_REPORTING("No Data"),
+    MISSING("Missing");
+
+    val isUsable: Boolean
+        get() = this == WORKING || this == FALLBACK
+}
+
+data class SensorHealthItem(
+    val id: String,
+    val name: String,
+    val state: SensorAvailabilityState,
+    val detail: String,
+)
+
+/**
+ * Per-sensor diagnostics report so the UI can clearly warn when any sensor is missing or not responding.
+ */
+data class SensorHealthReport(
+    val gravity: SensorAvailabilityState = SensorAvailabilityState.MISSING,
+    val linearAcceleration: SensorAvailabilityState = SensorAvailabilityState.MISSING,
+    val gyroscope: SensorAvailabilityState = SensorAvailabilityState.MISSING,
+    val rotationVector: SensorAvailabilityState = SensorAvailabilityState.MISSING,
+    val proximity: SensorAvailabilityState = SensorAvailabilityState.MISSING,
+    val light: SensorAvailabilityState = SensorAvailabilityState.MISSING,
+    val barometer: SensorAvailabilityState = SensorAvailabilityState.MISSING,
+) {
+    val usableCount: Int
+        get() = listOf(
+            gravity,
+            linearAcceleration,
+            gyroscope,
+            rotationVector,
+            proximity,
+            light,
+            barometer,
+        ).count { it.isUsable }
+
+    fun items(): List<SensorHealthItem> = listOf(
+        SensorHealthItem("gravity", "Gravity / Tilt", gravity, describe(gravity, "3-axis torso & mat tilt")),
+        SensorHealthItem("lin_accel", "Linear Accel", linearAcceleration, describe(linearAcceleration, "Movement speed & drop impulse")),
+        SensorHealthItem("gyro", "Gyroscope", gyroscope, describe(gyroscope, "Rotation rate & walking filter")),
+        SensorHealthItem("rotation", "Rotation Vector", rotationVector, describe(rotationVector, "3D pitch & roll orientation")),
+        SensorHealthItem("proximity", "Proximity", proximity, describe(proximity, "Pocket & Prayer Mat prostration")),
+        SensorHealthItem("light", "Ambient Light", light, describe(light, "Pocket darkness & shadow dip")),
+        SensorHealthItem("barometer", "Barometer", barometer, describe(barometer, "Optional vertical drop assist")),
+    )
+
+    fun isModeBlocked(mode: TrackingMode): Boolean = when (mode) {
+        TrackingMode.CAMERA -> false
+        TrackingMode.POCKET_CHEST, TrackingMode.POCKET_TROUSER -> !gravity.isUsable
+        TrackingMode.PRAYER_MAT -> !gravity.isUsable || (!proximity.isUsable && !light.isUsable)
+    }
+
+    /** Actionable warning banner message when a required or helpful sensor is missing or not responding. */
+    fun warningForMode(mode: TrackingMode): String? = when (mode) {
+        TrackingMode.CAMERA -> when {
+            !gravity.isUsable && !gyroscope.isUsable ->
+                "Motion sensors unavailable — phone bump & flat-angle guard disabled"
+            !proximity.isUsable ->
+                "Proximity sensor unavailable — cover detection disabled (vision guard active)"
+            else -> null
+        }
+        TrackingMode.POCKET_CHEST, TrackingMode.POCKET_TROUSER -> when {
+            gravity == SensorAvailabilityState.MISSING ->
+                "Gravity / Accelerometer missing on this device — Pocket Mode unavailable"
+            gravity == SensorAvailabilityState.NOT_REPORTING ->
+                "Motion sensor not reporting data — check battery optimization or restart"
+            !proximity.isUsable && !light.isUsable ->
+                "Proximity & Light sensors unavailable — tap Pocket Shield manually before locking"
+            !gyroscope.isUsable ->
+                "Gyroscope unavailable — using Gravity + Accelerometer fusion"
+            else -> null
+        }
+        TrackingMode.PRAYER_MAT -> when {
+            gravity == SensorAvailabilityState.MISSING ->
+                "Gravity / Accelerometer missing — cannot verify flat placement on mat"
+            gravity == SensorAvailabilityState.NOT_REPORTING ->
+                "Motion sensor not reporting data — Prayer Mat Mode paused"
+            !proximity.isUsable && !light.isUsable ->
+                "Proximity & Light sensors unavailable — Prayer Mat Mode requires at least one"
+            !proximity.isUsable ->
+                "Proximity sensor unavailable — using Ambient Light shadow-dip fallback"
+            else -> null
+        }
+    }
+
+    private fun describe(state: SensorAvailabilityState, purpose: String): String = when (state) {
+        SensorAvailabilityState.WORKING -> purpose
+        SensorAvailabilityState.FALLBACK -> "Synthesized via Accelerometer ($purpose)"
+        SensorAvailabilityState.NOT_REPORTING -> "Sensor present but not emitting events"
+        SensorAvailabilityState.MISSING -> "Hardware sensor not present on device"
+    }
+
+    companion object {
+        fun fromCapabilities(caps: SensorCapabilities): SensorHealthReport = SensorHealthReport(
+            gravity = if (caps.hasGravity) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            linearAcceleration = if (caps.hasLinearAcceleration) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            gyroscope = if (caps.hasGyroscope) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            rotationVector = if (caps.hasRotationVector) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            proximity = if (caps.hasProximity) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            light = if (caps.hasLight) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            barometer = if (caps.hasBarometer) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+        )
+    }
+}
+
+/**
+ * Multi-signal pocket enclosure assessment fusing Proximity, Ambient Light darkness/drop,
+ * Gravity orientation geometry, Living body micro-motion, and Pocket-insertion temporal pattern.
+ * Never decides "in pocket" from a single isolated signal.
+ */
+data class PocketDetectionResult(
+    val isInPocket: Boolean = false,
+    val confidence: Float = 0f,
+    val matchedSignals: List<String> = emptyList(),
+    val summary: String = "Open / Handheld",
+)
+
+/**
+ * Multi-signal detector determining whether the phone is genuinely inside a trouser or shirt pocket.
+ * Combines 5 independent physical patterns so a hand wave, dark room, or flat desk placement never
+ * falsely claims the phone is in a pocket.
+ */
+class PocketEnclosureDetector {
+    private var baselineRoomLux: Float? = null
+    private var luxSamples = 0
+    private var luxSum = 0f
+    private var lastMotionSpikeMs = -1L
+    private var lastLivingMotionMs = -1L
+    private var enclosedSinceMs = -1L
+
+    var latest: PocketDetectionResult = PocketDetectionResult()
+        private set
+
+    fun reset() {
+        baselineRoomLux = null
+        luxSamples = 0
+        luxSum = 0f
+        lastMotionSpikeMs = -1L
+        lastLivingMotionMs = -1L
+        enclosedSinceMs = -1L
+        latest = PocketDetectionResult()
+    }
+
+    fun evaluate(snapshot: SensorSnapshot, cameraOccluded: Boolean = false): PocketDetectionResult {
+        val now = snapshot.timestampMs
+        val gyroMag = snapshot.gyroscope.magnitude()
+        val linMag = snapshot.linearAccel.magnitude()
+
+        // Track room ambient brightness while phone is clearly exposed
+        val lux = snapshot.lightLux
+        if (snapshot.proximityNear != true && lux != null && lux >= 15f && luxSamples < 30) {
+            luxSum += lux
+            luxSamples++
+            baselineRoomLux = luxSum / luxSamples
+        }
+
+        // Track handling/insertion motion spikes and subtle living body micro-motion
+        if (gyroMag > 0.65f || linMag > 1.25f) {
+            lastMotionSpikeMs = now
+        }
+        if (gyroMag > 0.015f || linMag > 0.045f) {
+            lastLivingMotionMs = now
+        }
+
+        var weightedScore = 0f
+        var availableWeight = 0f
+        val signals = mutableListOf<String>()
+
+        // Signal 1: Proximity sensor (skin / cloth directly against device) — weight 0.36
+        if (snapshot.proximityNear != null) {
+            availableWeight += 0.36f
+            if (snapshot.proximityNear) {
+                weightedScore += 0.36f
+                signals += "Proximity Near"
+            }
+        }
+
+        // Signal 2: Ambient light darkness & relative room-drop pattern — weight 0.26
+        if (lux != null) {
+            availableWeight += 0.26f
+            val baseLux = baselineRoomLux
+            val sharpDrop = baseLux != null && baseLux >= 25f && lux < baseLux * 0.22f
+            when {
+                lux < 12f || sharpDrop -> {
+                    weightedScore += 0.26f
+                    signals += if (sharpDrop) "Darkness Drop (${lux.toInt()} lx)" else "Dark (${lux.toInt()} lx)"
+                }
+                lux < 30f -> {
+                    weightedScore += 0.14f
+                    signals += "Dim (${lux.toInt()} lx)"
+                }
+            }
+        }
+
+        // Signal 3: Gravity orientation geometry (vertical/angled in trouser or chest pocket, NOT flat face-up) — weight 0.20
+        val hasValidGravity = snapshot.gravity.magnitude() > 5f
+        if (hasValidGravity) {
+            availableWeight += 0.20f
+            when {
+                !snapshot.isFlatFaceUp && !snapshot.isFaceDown -> {
+                    weightedScore += 0.20f
+                    signals += "Pocket Angle"
+                }
+                snapshot.isFaceDown -> {
+                    // Phone can face downward inside loose pocket during Sajda or sitting
+                    weightedScore += 0.08f
+                }
+            }
+        }
+
+        // Signal 4: Living body micro-motion / cloth rustle (distinguishes pocket from stationary table) — weight 0.10
+        val hasMotionHardware = snapshot.capabilities.hasGyroscope || snapshot.capabilities.hasLinearAcceleration
+        if (hasMotionHardware) {
+            availableWeight += 0.10f
+            val recentBodyMotion = lastLivingMotionMs >= 0L && (now - lastLivingMotionMs) <= 8_000L
+            if (recentBodyMotion) {
+                weightedScore += 0.10f
+                signals += "Body Motion"
+            } else if (enclosedSinceMs >= 0L) {
+                // Already confirmed in pocket and standing very still in Qiyam
+                weightedScore += 0.05f
+            }
+        }
+
+        // Signal 5: Pocket-insertion temporal pattern (motion spike followed closely by enclosure) — weight 0.08
+        if (hasMotionHardware) {
+            availableWeight += 0.08f
+            val recentlyInserted = lastMotionSpikeMs >= 0L && (now - lastMotionSpikeMs) <= 5_000L
+            if (recentlyInserted && (snapshot.proximityNear == true || (lux != null && lux < 15f))) {
+                weightedScore += 0.08f
+                signals += "Insertion Gesture"
+            }
+        }
+
+        // Optional bonus signal when Camera Mode observes an occluded / dark camera frame simultaneously
+        var normalized = if (availableWeight > 0.01f) (weightedScore / availableWeight) else 0f
+        if (cameraOccluded && signals.isNotEmpty()) {
+            normalized = (normalized + 0.14f).coerceAtMost(1f)
+            signals += "Lens Occluded"
+        }
+
+        // Hard anti-single-signal & physical veto guards:
+        // - Cannot be in pocket while flat face-up on a mat/table
+        // - Cannot be in pocket in bright light (>= 35 lux)
+        // - Must have >= 2 independent corroborating signals (never trust a single sensor alone!)
+        val brightAmbientVeto = lux != null && lux >= 35f
+        val flatFaceUpVeto = hasValidGravity && snapshot.isFlatFaceUp
+        val hasEnclosureCore = snapshot.proximityNear == true || (lux != null && lux < 15f) || cameraOccluded
+        val isInPocket = !brightAmbientVeto &&
+            !flatFaceUpVeto &&
+            hasEnclosureCore &&
+            signals.size >= 2 &&
+            normalized >= 0.68f
+
+        if (isInPocket) {
+            if (enclosedSinceMs < 0L) enclosedSinceMs = now
+        } else {
+            enclosedSinceMs = -1L
+        }
+
+        val pct = (normalized * 100f).toInt().coerceIn(0, 100)
+        val summary = when {
+            isInPocket -> "In Pocket ($pct% • ${signals.take(3).joinToString(" + ")})"
+            signals.isNotEmpty() -> "Not in pocket ($pct% • ${signals.take(2).joinToString(", ")})"
+            else -> "Open / Handheld"
+        }
+
+        latest = PocketDetectionResult(
+            isInPocket = isInPocket,
+            confidence = normalized.coerceIn(0f, 1f),
+            matchedSignals = signals,
+            summary = summary,
+        )
+        return latest
+    }
+}
+
+/** Timestamped entry in the real-time Sensor Debug & Verification Log. */
+data class SensorDebugLogEntry(
+    val id: Long,
+    val timestampMs: Long,
+    val category: String,
+    val message: String,
+)
+
+/** Fixed-capacity rolling log buffer for real-time verification of multi-sensor posture detection. */
+class SensorDebugLogBuffer(private val maxEntries: Int = 50) {
+    private val entries = ArrayDeque<SensorDebugLogEntry>()
+    private var nextId = 1L
+
+    fun add(category: String, message: String, timestampMs: Long): List<SensorDebugLogEntry> {
+        // Deduplicate identical consecutive messages within 400ms to keep log readable
+        val head = entries.firstOrNull()
+        if (head != null && head.category == category && head.message == message && (timestampMs - head.timestampMs) < 400L) {
+            return entries.toList()
+        }
+        entries.addFirst(
+            SensorDebugLogEntry(
+                id = nextId++,
+                timestampMs = timestampMs,
+                category = category,
+                message = message,
+            )
+        )
+        while (entries.size > maxEntries) {
+            entries.removeLast()
+        }
+        return entries.toList()
+    }
+
+    fun snapshot(): List<SensorDebugLogEntry> = entries.toList()
+
+    fun clear(): List<SensorDebugLogEntry> {
+        entries.clear()
+        return emptyList()
+    }
+}
+
 /**
  * Unified cross-platform hardware sensor frame combining gravity, linear acceleration (movement speed),
- * gyroscope angular rate, 3D rotation vector tilt, optional barometric pressure, proximity, and ambient light.
+ * gyroscope angular rate, 3D rotation vector tilt, optional barometric pressure, proximity, ambient light,
+ * and per-sensor hardware health diagnostics.
  */
 data class SensorSnapshot(
     val gravity: Vec3 = Vec3(0f, 9.81f, 0f),
@@ -96,6 +420,7 @@ data class SensorSnapshot(
     val lightLux: Float? = null,
     val capabilities: SensorCapabilities = SensorCapabilities(),
     val timestampMs: Long = 0L,
+    val health: SensorHealthReport = SensorHealthReport.fromCapabilities(capabilities),
 ) {
     /** Phone lying flat, screen facing up (e.g. resting on the prayer mat). */
     val isFlatFaceUp: Boolean
@@ -109,9 +434,9 @@ data class SensorSnapshot(
     val isUprightForCamera: Boolean
         get() = abs(gravity.y) >= 6.4f && abs(gravity.z) <= 7.4f
 
-    /** Phone appears enclosed inside a pocket (proximity triggered and dark/unavailable light). */
+    /** Quick single-frame enclosure check (use [PocketEnclosureDetector] for full multi-signal confidence). */
     val isEnclosedInPocket: Boolean
-        get() = proximityNear == true && (lightLux == null || lightLux < 20f)
+        get() = proximityNear == true && (lightLux == null || lightLux < 20f) && !isFlatFaceUp
 }
 
 /** Context guard states protecting Camera Mode against false positives. */
@@ -158,9 +483,14 @@ class CameraContextGuard(
     private var lastBaselineTorso = 0f
     private var lastTorsoSampleAt = -1L
     private var latestSensor: SensorSnapshot? = null
+    private var lastPoseVisibleAt = -1L
+    private val pocketDetector = PocketEnclosureDetector()
 
     var state: CameraGuardState = CameraGuardState()
         private set
+
+    val pocketDetection: PocketDetectionResult
+        get() = pocketDetector.latest
 
     fun onSensorSample(snapshot: SensorSnapshot): CameraGuardState {
         latestSensor = snapshot
@@ -181,7 +511,10 @@ class CameraContextGuard(
             restingGravity = snapshot.gravity
         }
 
-        if (snapshot.proximityNear == true) {
+        val cameraOccluded = lastPoseVisibleAt >= 0L && (now - lastPoseVisibleAt) > 1200L
+        val pocket = pocketDetector.evaluate(snapshot, cameraOccluded = cameraOccluded)
+
+        if (snapshot.proximityNear == true || pocket.isInPocket) {
             if (coveredSinceAt < 0L) coveredSinceAt = now
         } else {
             coveredSinceAt = -1L
@@ -205,6 +538,7 @@ class CameraContextGuard(
         if (frame != null && frame.landmarks.size >= PoseIndex.COUNT) {
             val visible = frame.landmarks.filter { it.visibility >= PersonFittingDetector.MIN_VISIBILITY }
             if (visible.size >= 4) {
+                lastPoseVisibleAt = nowMs
                 val minX = visible.minOf { it.x }
                 val maxX = visible.maxOf { it.x }
                 val minY = visible.minOf { it.y }
@@ -253,22 +587,25 @@ class CameraContextGuard(
         coveredSinceAt = -1L
         lastBaselineTorso = 0f
         lastTorsoSampleAt = -1L
+        lastPoseVisibleAt = -1L
         latestSensor = null
+        pocketDetector.reset()
         state = CameraGuardState()
     }
 
     private fun recompute(nowMs: Long, approachActive: Boolean): CameraGuardState {
         val sensor = latestSensor
+        val pocket = pocketDetector.latest
 
-        // Priority 1: Sensor covered / hand over proximity / placed into pocket
-        if (sensor?.proximityNear == true) {
+        // Priority 1: Sensor covered / hand over proximity / multi-signal pocket placement
+        if (sensor?.proximityNear == true || pocket.isInPocket) {
             val coveredDuration = if (coveredSinceAt >= 0L) (nowMs - coveredSinceAt).coerceAtLeast(0L) else 0L
-            val suggestPocket = coveredDuration >= pocketSuggestMs && sensor.isEnclosedInPocket
+            val suggestPocket = coveredDuration >= pocketSuggestMs && (pocket.isInPocket || sensor?.isEnclosedInPocket == true)
             state = CameraGuardState(
                 reason = CameraGuardReason.SENSOR_COVERED,
                 settleProgress = 0f,
                 suggestPocketMode = suggestPocket,
-                detailHint = if (suggestPocket) "Phone in pocket — switch to Pocket Mode?" else "Screen covered — count held",
+                detailHint = if (suggestPocket) "Phone in pocket (${(pocket.confidence * 100).toInt()}%) — switch to Pocket Mode?" else "Screen covered — count held",
             )
             return state
         }
@@ -328,7 +665,7 @@ class CameraContextGuard(
     }
 }
 
-/** Calibration and live telemetry state for Pocket Mode & Prayer Mat Mode. */
+/** Calibration, multi-signal pocket assessment, health diagnostics, and live telemetry state. */
 data class SensorEngineStatus(
     val mode: TrackingMode = TrackingMode.CAMERA,
     val isCalibrated: Boolean = false,
@@ -338,8 +675,12 @@ data class SensorEngineStatus(
     val baroDropMeters: Float = 0f,
     val isWalkingRejected: Boolean = false,
     val isPhoneEnclosed: Boolean = false,
+    val pocketDetection: PocketDetectionResult = PocketDetectionResult(),
     val isMatFlatAndStill: Boolean = false,
     val activeSensorCount: Int = 0,
+    val sensorHealth: SensorHealthReport = SensorHealthReport(),
+    val healthWarning: String? = null,
+    val isModeBlocked: Boolean = false,
     val statusHint: String = "",
 )
 
@@ -375,6 +716,8 @@ class SensorFusionPostureClassifier(
     private var smoothedGyroMag = 0f
     private var lastSampleMs = -1L
 
+    private val pocketDetector = PocketEnclosureDetector()
+
     // Cycle memory to cleanly separate upright Jalsa from standing Qiyam without requiring a barometer
     private var sajdasObservedInCycle = 0
     private var inSajdaNow = false
@@ -408,6 +751,7 @@ class SensorFusionPostureClassifier(
         smoothedLinMag = 0f
         smoothedGyroMag = 0f
         lastSampleMs = -1L
+        pocketDetector.reset()
         sajdasObservedInCycle = 0
         inSajdaNow = false
         sajdaSinceMs = -1L
@@ -456,7 +800,28 @@ class SensorFusionPostureClassifier(
         gyroMag: Float,
         nowMs: Long,
     ): Posture {
-        val activeSensors = snapshot.capabilities.activeSensorCount
+        val health = snapshot.health
+        val activeSensors = health.usableCount
+        val warning = health.warningForMode(mode)
+        val blocked = health.isModeBlocked(mode)
+        val pocket = pocketDetector.evaluate(snapshot)
+
+        if (blocked) {
+            status = SensorEngineStatus(
+                mode = mode,
+                isCalibrated = false,
+                calibrationProgress = 0f,
+                motionEnergy = smoothedLinMag,
+                isPhoneEnclosed = pocket.isInPocket,
+                pocketDetection = pocket,
+                activeSensorCount = activeSensors,
+                sensorHealth = health,
+                healthWarning = warning,
+                isModeBlocked = true,
+                statusHint = warning ?: "Required motion sensor unavailable",
+            )
+            return Posture.UNKNOWN
+        }
 
         // 1. Auto-calibration: capture 2s upright Qiyam baseline while standing still
         val baseG = baselineGravity
@@ -471,8 +836,11 @@ class SensorFusionPostureClassifier(
                     isCalibrated = false,
                     calibrationProgress = 0f,
                     motionEnergy = smoothedLinMag,
-                    isPhoneEnclosed = snapshot.isEnclosedInPocket,
+                    isPhoneEnclosed = pocket.isInPocket,
+                    pocketDetection = pocket,
                     activeSensorCount = activeSensors,
+                    sensorHealth = health,
+                    healthWarning = warning,
                     statusHint = "Place phone in pocket & stand still (Qiyam)",
                 )
                 return Posture.UNKNOWN
@@ -503,9 +871,12 @@ class SensorFusionPostureClassifier(
                     mode = mode,
                     isCalibrated = true,
                     calibrationProgress = 1f,
-                    isPhoneEnclosed = snapshot.isEnclosedInPocket,
+                    isPhoneEnclosed = pocket.isInPocket,
+                    pocketDetection = pocket,
                     activeSensorCount = activeSensors,
-                    statusHint = "Calibrated ✓ Ready to pray",
+                    sensorHealth = health,
+                    healthWarning = warning,
+                    statusHint = "Calibrated ✓ Safe to lock screen & pray",
                 )
                 return Posture.QIYAM
             }
@@ -515,8 +886,11 @@ class SensorFusionPostureClassifier(
                 isCalibrated = false,
                 calibrationProgress = progress,
                 motionEnergy = smoothedLinMag,
-                isPhoneEnclosed = snapshot.isEnclosedInPocket,
+                isPhoneEnclosed = pocket.isInPocket,
+                pocketDetection = pocket,
                 activeSensorCount = activeSensors,
+                sensorHealth = health,
+                healthWarning = warning,
                 statusHint = "Calibrating upright Qiyam…",
             )
             return Posture.UNKNOWN
@@ -553,8 +927,11 @@ class SensorFusionPostureClassifier(
                 motionEnergy = smoothedLinMag,
                 baroDropMeters = baroDropMeters,
                 isWalkingRejected = true,
-                isPhoneEnclosed = snapshot.isEnclosedInPocket,
+                isPhoneEnclosed = pocket.isInPocket,
+                pocketDetection = pocket,
                 activeSensorCount = activeSensors,
+                sensorHealth = health,
+                healthWarning = warning,
                 statusHint = "Movement detected — waiting to settle",
             )
             return Posture.UNKNOWN
@@ -574,9 +951,12 @@ class SensorFusionPostureClassifier(
             motionEnergy = smoothedLinMag,
             baroDropMeters = baroDropMeters,
             isWalkingRejected = false,
-            isPhoneEnclosed = snapshot.isEnclosedInPocket,
+            isPhoneEnclosed = pocket.isInPocket,
+            pocketDetection = pocket,
             activeSensorCount = activeSensors,
-            statusHint = "Sensors locked • ${tiltDeg.toInt()}° tilt",
+            sensorHealth = health,
+            healthWarning = warning,
+            statusHint = "${pocket.summary} • ${tiltDeg.toInt()}° tilt",
         )
         return posture
     }
@@ -698,7 +1078,28 @@ class SensorFusionPostureClassifier(
         smoothedG: Vec3,
         nowMs: Long,
     ): Posture {
-        val activeSensors = snapshot.capabilities.activeSensorCount
+        val health = snapshot.health
+        val activeSensors = health.usableCount
+        val warning = health.warningForMode(mode)
+        val blocked = health.isModeBlocked(mode)
+
+        if (blocked) {
+            matNearSinceMs = -1L
+            status = SensorEngineStatus(
+                mode = mode,
+                isCalibrated = false,
+                calibrationProgress = 0f,
+                motionEnergy = smoothedLinMag,
+                isMatFlatAndStill = false,
+                activeSensorCount = activeSensors,
+                sensorHealth = health,
+                healthWarning = warning,
+                isModeBlocked = true,
+                statusHint = warning ?: "Required Prayer Mat sensors unavailable",
+            )
+            return Posture.UNKNOWN
+        }
+
         val isFlat = smoothedG.z >= 8.2f && hypot(smoothedG.x, smoothedG.y) <= 4.6f
         val isStill = smoothedLinMag < 1.2f && smoothedGyroMag < 0.65f
 
@@ -711,6 +1112,8 @@ class SensorFusionPostureClassifier(
                 motionEnergy = smoothedLinMag,
                 isMatFlatAndStill = false,
                 activeSensorCount = activeSensors,
+                sensorHealth = health,
+                healthWarning = warning,
                 statusHint = if (!isFlat) "Place phone flat face-up at top of prayer mat" else "Keep phone still on prayer mat",
             )
             return Posture.UNKNOWN
@@ -739,6 +1142,8 @@ class SensorFusionPostureClassifier(
             isMatFlatAndStill = true,
             isPhoneEnclosed = isNear,
             activeSensorCount = activeSensors,
+            sensorHealth = health,
+            healthWarning = warning,
             statusHint = if (isNear) "Prostration detected over mat ✓" else "Mat ready — prostrate over top of phone",
         )
 

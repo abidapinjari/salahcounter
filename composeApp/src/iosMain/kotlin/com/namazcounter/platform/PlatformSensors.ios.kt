@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import com.namazcounter.domain.SensorAvailabilityState
 import com.namazcounter.domain.SensorCapabilities
+import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
 import com.namazcounter.domain.Vec3
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -18,11 +20,13 @@ import kotlin.math.PI
 @Composable
 actual fun SensorStreamEffect(
     enabled: Boolean,
+    keepAliveWhenLocked: Boolean,
+    sessionLabel: String,
     onSample: (SensorSnapshot) -> Unit,
 ) {
     val latestOnSample by rememberUpdatedState(onSample)
 
-    DisposableEffect(enabled) {
+    DisposableEffect(enabled, keepAliveWhenLocked) {
         if (!enabled) return@DisposableEffect onDispose { }
 
         val motionManager = CMMotionManager()
@@ -39,6 +43,7 @@ actual fun SensorStreamEffect(
             hasLight = false,
             hasBarometer = false,
         )
+        val health = SensorHealthReport.fromCapabilities(capabilities)
 
         var disposed = false
         if (hasMotion) {
@@ -71,9 +76,19 @@ actual fun SensorStreamEffect(
                         lightLux = null,
                         capabilities = capabilities,
                         timestampMs = currentTimeMillis(),
+                        health = health,
                     )
                 )
             }
+        } else {
+            latestOnSample(
+                SensorSnapshot(
+                    gravity = Vec3(),
+                    capabilities = capabilities,
+                    timestampMs = currentTimeMillis(),
+                    health = health,
+                )
+            )
         }
 
         onDispose {
@@ -82,4 +97,20 @@ actual fun SensorStreamEffect(
             device.proximityMonitoringEnabled = false
         }
     }
+}
+
+actual fun updateLockScreenSensorStatus(title: String, detail: String) = Unit
+
+actual fun probeDeviceSensorHealth(): SensorHealthReport {
+    val motionManager = CMMotionManager()
+    val hasMotion = motionManager.deviceMotionAvailable
+    return SensorHealthReport(
+        gravity = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+        linearAcceleration = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+        gyroscope = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+        rotationVector = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+        proximity = SensorAvailabilityState.WORKING,
+        light = SensorAvailabilityState.MISSING,
+        barometer = SensorAvailabilityState.MISSING,
+    )
 }

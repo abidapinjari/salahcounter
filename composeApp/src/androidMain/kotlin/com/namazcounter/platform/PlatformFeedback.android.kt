@@ -4,10 +4,18 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.namazcounter.domain.Posture
 
+/**
+ * Android haptic & gentle audio feedback implementation.
+ * Uses distinct, silent tactile signatures per posture so worshippers praying with
+ * the phone locked in their pocket feel immediate, unambiguous non-visual confirmation
+ * without breaking Khushu.
+ */
 actual object PlatformFeedback {
     private var vibrator: Vibrator? = null
     private var toneGenerator: ToneGenerator? = null
@@ -26,35 +34,88 @@ actual object PlatformFeedback {
         } catch (_: Throwable) {}
     }
 
-    actual fun rakatCounted() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createOneShot(130, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(130)
-            }
-        } catch (_: Throwable) {}
+    actual fun postureTransition(posture: Posture) {
+        when (posture) {
+            Posture.QIYAM -> vibrateOneShot(durationMs = 30L, amplitude = 85)
+            Posture.RUKU -> vibrateOneShot(durationMs = 45L, amplitude = 115)
+            Posture.SAJDA -> vibrateOneShot(durationMs = 65L, amplitude = 150)
+            Posture.JALSA -> vibrateOneShot(durationMs = 35L, amplitude = 100)
+            Posture.UNKNOWN -> Unit
+        }
+    }
 
+    actual fun calibrated() {
+        vibrateWaveform(
+            timings = longArrayOf(0L, 45L, 65L, 45L),
+            amplitudes = intArrayOf(0, 120, 0, 140),
+        )
+    }
+
+    actual fun rakatCounted() {
+        vibrateWaveform(
+            timings = longArrayOf(0L, 95L, 75L, 130L),
+            amplitudes = intArrayOf(0, 180, 0, 235),
+        )
         try {
             toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
         } catch (_: Throwable) {}
     }
 
     actual fun prayerCompleted() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val timings = longArrayOf(0, 160, 120, 260)
-                val amplitudes = intArrayOf(0, VibrationEffect.DEFAULT_AMPLITUDE, 0, VibrationEffect.DEFAULT_AMPLITUDE)
-                vibrator?.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(longArrayOf(0, 160, 120, 260), -1)
-            }
-        } catch (_: Throwable) {}
-
+        vibrateWaveform(
+            timings = longArrayOf(0L, 120L, 80L, 120L, 80L, 260L),
+            amplitudes = intArrayOf(0, 190, 0, 210, 0, 255),
+        )
         try {
             toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 320)
         } catch (_: Throwable) {}
+    }
+
+    private fun vibrateOneShot(durationMs: Long, amplitude: Int) {
+        val v = vibrator ?: return
+        try {
+            if (!v.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val safeAmp = if (v.hasAmplitudeControl()) {
+                    amplitude.coerceIn(1, 255)
+                } else {
+                    VibrationEffect.DEFAULT_AMPLITUDE
+                }
+                val effect = VibrationEffect.createOneShot(durationMs, safeAmp)
+                vibrateWithAttributes(v, effect)
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(durationMs)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun vibrateWaveform(timings: LongArray, amplitudes: IntArray) {
+        val v = vibrator ?: return
+        try {
+            if (!v.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effect = if (v.hasAmplitudeControl()) {
+                    VibrationEffect.createWaveform(timings, amplitudes, -1)
+                } else {
+                    VibrationEffect.createWaveform(timings, -1)
+                }
+                vibrateWithAttributes(v, effect)
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(timings, -1)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun vibrateWithAttributes(v: Vibrator, effect: VibrationEffect) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val attrs = VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_NOTIFICATION)
+                .build()
+            v.vibrate(effect, attrs)
+        } else {
+            v.vibrate(effect)
+        }
     }
 }

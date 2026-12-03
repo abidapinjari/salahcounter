@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -760,7 +761,7 @@ private fun DrawScope.drawRealisticWorshipper(
         style = Stroke(width = scale * 0.022f, cap = StrokeCap.Round)
     )
 
-    // Fitted woven cream-ivory Kufi prayer cap seated cleanly on the crown
+    // Fitted woven Kufi prayer cap seated cleanly on the crown with crisp Light & Dark mode contrast
     val kufiPath = Path().apply {
         val frontEdge = Offset(head.x + faceFwd.x * headRadius * 0.88f + headUp.x * headRadius * 0.34f, head.y + faceFwd.y * headRadius * 0.88f + headUp.y * headRadius * 0.34f)
         val frontTop = Offset(head.x + faceFwd.x * headRadius * 0.72f + headUp.x * headRadius * 0.92f, head.y + faceFwd.y * headRadius * 0.72f + headUp.y * headRadius * 0.92f)
@@ -779,20 +780,32 @@ private fun DrawScope.drawRealisticWorshipper(
         )
         close()
     }
+    val kufiFillColors = if (isDark) {
+        listOf(Color(0xFFFAF6EE), Color(0xFFE7DFCF))
+    } else {
+        // Warm woven parchment-sand gradient so the cap stays clearly distinct against light/white backgrounds
+        listOf(Color(0xFFF3E9D6), Color(0xFFD6C3A1))
+    }
     drawPath(
         path = kufiPath,
         brush = Brush.linearGradient(
-            colors = listOf(Color(0xFFFAF6EE), Color(0xFFE7DFCF)),
+            colors = kufiFillColors,
             start = Offset(head.x + headUp.x * headRadius, head.y + headUp.y * headRadius),
             end = head
         )
     )
+    // Crisp dark slate/bronze contour outline so the cap silhouette pops cleanly in Light Mode
+    drawPath(
+        path = kufiPath,
+        color = if (isDark) Color(0xFFCBD5E1).copy(alpha = 0.32f) else Color(0xFF334155).copy(alpha = 0.72f),
+        style = Stroke(width = if (isDark) 0.9.dp.toPx() else 1.35.dp.toPx(), join = StrokeJoin.Round)
+    )
     // Delicate embroidered gold band around Kufi brim
     drawLine(
-        color = Color(0xFFD4AF37).copy(alpha = 0.72f),
+        color = if (isDark) Color(0xFFD4AF37).copy(alpha = 0.85f) else Color(0xFFB48628).copy(alpha = 0.95f),
         start = Offset(head.x + faceFwd.x * headRadius * 0.84f + headUp.x * headRadius * 0.38f, head.y + faceFwd.y * headRadius * 0.84f + headUp.y * headRadius * 0.38f),
         end = Offset(head.x - faceFwd.x * headRadius * 0.90f + headUp.x * headRadius * 0.28f, head.y - faceFwd.y * headRadius * 0.90f + headUp.y * headRadius * 0.28f),
-        strokeWidth = 1.4.dp.toPx(),
+        strokeWidth = if (isDark) 1.4.dp.toPx() else 1.7.dp.toPx(),
         cap = StrokeCap.Round
     )
 
@@ -1768,16 +1781,21 @@ fun AnimatedAutoZoomExplainer(
                     drawPath(
                         path = walkerKufi,
                         brush = Brush.linearGradient(
-                            colors = listOf(Color(0xFFFAF6EE), Color(0xFFE7DFCF)),
+                            colors = if (isDark) listOf(Color(0xFFFAF6EE), Color(0xFFE7DFCF)) else listOf(Color(0xFFF3E9D6), Color(0xFFD6C3A1)),
                             start = Offset(head.x, head.y - headR),
                             end = head
                         )
                     )
+                    drawPath(
+                        path = walkerKufi,
+                        color = if (isDark) Color(0xFFCBD5E1).copy(alpha = 0.32f) else Color(0xFF334155).copy(alpha = 0.72f),
+                        style = Stroke(width = if (isDark) 0.9.dp.toPx() else 1.3.dp.toPx(), join = StrokeJoin.Round)
+                    )
                     drawLine(
-                        color = Color(0xFFD4AF37).copy(alpha = 0.72f),
+                        color = if (isDark) Color(0xFFD4AF37).copy(alpha = 0.85f) else Color(0xFFB48628).copy(alpha = 0.95f),
                         start = Offset(head.x + dir * headR * 0.82f, head.y - headR * 0.34f),
                         end = Offset(head.x - dir * headR * 0.88f, head.y - headR * 0.26f),
-                        strokeWidth = 1.2.dp.toPx(),
+                        strokeWidth = if (isDark) 1.2.dp.toPx() else 1.55.dp.toPx(),
                         cap = StrokeCap.Round
                     )
 
@@ -2113,3 +2131,520 @@ fun AnimatedPrivacyExplainer(
         }
     }
 }
+
+// =========================================================================
+// ONBOARDING SLIDE 4 (NEW): TROUSER POCKET LOCKED-SCREEN MULTI-SENSOR MODE
+// =========================================================================
+
+@Composable
+fun AnimatedPocketExplainer(
+    modifier: Modifier = Modifier,
+    focusedStage: Int? = null,
+) {
+    val isDark = AppTheme.isDark
+    val transition = rememberInfiniteTransition()
+    val rawProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        )
+    )
+    // Stage 0 focuses on standing -> Ruku -> Sajda trouser-thigh tilt geometry;
+    // Stage 1 focuses on locked-screen Sajda -> Jalsa -> Qiyam multi-signal pocket fusion.
+    val progress = when (focusedStage) {
+        0 -> 0.08f + ((rawProgress * 1.8f) % 1f) * 0.44f
+        1 -> 0.44f + ((rawProgress * 1.8f) % 1f) * 0.48f
+        else -> rawProgress
+    }
+
+    val pocketTimeline = listOf(
+        0.00f to PrayerPoses.QIYAM,
+        0.12f to PrayerPoses.QIYAM,
+        0.22f to PrayerPoses.RUKU,
+        0.34f to PrayerPoses.RUKU,
+        0.42f to PrayerPoses.KNEEL_DESCEND,
+        0.52f to PrayerPoses.SAJDA,
+        0.64f to PrayerPoses.SAJDA,
+        0.74f to PrayerPoses.JALSA,
+        0.84f to PrayerPoses.JALSA,
+        0.93f to PrayerPoses.KNEEL_RISE,
+        1.00f to PrayerPoses.QIYAM,
+    )
+
+    val phaseName = when {
+        progress < 0.17f || progress >= 0.94f -> "Qiyam • Thigh Upright"
+        progress < 0.39f -> "Ruku • Pocket Tilt ~22°"
+        progress < 0.69f -> "Sajda • Thigh Horizontal ~82°"
+        else -> "Jalsa • Sitting Fold ~78°"
+    }
+    val highlightFusion = focusedStage == 1
+    val highlightTilt = focusedStage == 0
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (isDark) Color(0xFF091620).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f))
+            .border(1.dp, if (isDark) Color(0xFFE5C07B).copy(alpha = 0.18f) else Color(0xFFCBD5E1).copy(alpha = 0.70f), RoundedCornerShape(22.dp))
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top live status chips: Screen Locked + Multi-Signal Pocket Fusion
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDark) Color(0xFF064E3B).copy(alpha = 0.52f) else Color(0xFFDCFCE7))
+                    .border(1.dp, AppTheme.AccentEmerald, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "🔒 Screen Locked • Active",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.AccentEmerald
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.52f) else Color(0xFFE0F2FE))
+                    .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = if (highlightFusion) "Dark + Prox + Gravity" else "👖 Front Pocket",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.ElectricBlueTop
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(142.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val floorY = h * 0.82f
+                val centerX = w * 0.52f
+                val scale = h * 0.84f
+
+                // Sanctuary halo
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF38BDF8).copy(alpha = if (isDark) 0.16f else 0.12f), Color.Transparent),
+                        center = Offset(centerX, h * 0.44f),
+                        radius = h * 0.62f
+                    ),
+                    radius = h * 0.62f,
+                    center = Offset(centerX, h * 0.44f)
+                )
+
+                // Woven prayer rug
+                drawPrayerRug(
+                    centerX = centerX - 4.dp.toPx(),
+                    floorY = floorY,
+                    rugHalfWidth = w * 0.34f,
+                    rugDepth = 24.dp.toPx(),
+                    isDark = isDark,
+                    accentGlow = Color(0xFF38BDF8)
+                )
+
+                val basePose = sampleTimeline(pocketTimeline, progress)
+                val prevPose = sampleTimeline(pocketTimeline, (progress - 0.015f).coerceAtLeast(0f))
+                val clothLag = ((prevPose.shoulder.x - basePose.shoulder.x) * 1.4f).coerceIn(-0.045f, 0.045f)
+                val origin = Offset(centerX, floorY)
+
+                drawRealisticWorshipper(
+                    pose = basePose,
+                    origin = origin,
+                    scale = scale,
+                    primaryGarment = if (isDark) Color(0xFF2B6CB0) else Color(0xFF0E7490),
+                    secondaryGarment = if (isDark) Color(0xFF1A365D) else Color(0xFF155E75),
+                    rimHighlight = Color(0xFF7DD3FC),
+                    isDark = isDark,
+                    showSkeletonOverlay = false,
+                    clothLagX = clothLag
+                )
+
+                // Compute live front-thigh pocket position & exact thigh orientation vector
+                val hipPt = Offset(origin.x + basePose.hip.x * scale, origin.y + basePose.hip.y * scale)
+                val kneePt = Offset(origin.x + basePose.knee.x * scale, origin.y + basePose.knee.y * scale)
+                val pocketCenter = Offset(
+                    lerpF(hipPt.x, kneePt.x, 0.36f),
+                    lerpF(hipPt.y, kneePt.y, 0.36f)
+                )
+                val thighAngleRad = atan2((kneePt.y - hipPt.y).toDouble(), (kneePt.x - hipPt.x).toDouble())
+                val thighAngleDeg = (thighAngleRad * 180.0 / PI).toFloat()
+
+                // Pulsing multi-sensor pocket wave rings (proximity + darkness + gravity fusion)
+                val wavePhase = (rawProgress * 3.0f) % 1f
+                val waveAlpha = (1f - wavePhase) * (if (highlightFusion) 0.85f else 0.55f)
+                val waveRadius = (10.dp.toPx() + wavePhase * (if (highlightFusion) 26.dp.toPx() else 18.dp.toPx()))
+                drawCircle(
+                    color = Color(0xFF38BDF8).copy(alpha = waveAlpha),
+                    radius = waveRadius,
+                    center = pocketCenter,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+                drawCircle(
+                    color = Color(0xFF10B981).copy(alpha = (waveAlpha * 0.7f)),
+                    radius = waveRadius * 0.65f,
+                    center = pocketCenter,
+                    style = Stroke(width = 1.3.dp.toPx())
+                )
+
+                // Optional vertical gravity reference + thigh tilt arc
+                val refLen = scale * 0.22f
+                drawLine(
+                    color = Color(0xFFF59E0B).copy(alpha = if (highlightTilt) 0.90f else 0.45f),
+                    start = pocketCenter,
+                    end = Offset(pocketCenter.x, pocketCenter.y + refLen),
+                    strokeWidth = (if (highlightTilt) 1.8.dp else 1.2.dp).toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
+                )
+                val sweepDeg = (thighAngleDeg - 90f).let { raw ->
+                    var s = raw
+                    while (s > 180f) s -= 360f
+                    while (s < -180f) s += 360f
+                    s
+                }
+                val arcR = scale * 0.15f
+                drawArc(
+                    color = Color(0xFFF59E0B).copy(alpha = if (highlightTilt) 0.32f else 0.16f),
+                    startAngle = 90f,
+                    sweepAngle = sweepDeg,
+                    useCenter = true,
+                    topLeft = Offset(pocketCenter.x - arcR, pocketCenter.y - arcR),
+                    size = Size(arcR * 2f, arcR * 2f)
+                )
+                drawArc(
+                    color = Color(0xFFF59E0B).copy(alpha = if (highlightTilt) 0.95f else 0.65f),
+                    startAngle = 90f,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = Offset(pocketCenter.x - arcR, pocketCenter.y - arcR),
+                    size = Size(arcR * 2f, arcR * 2f),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Smartphone tucked inside the front trouser pocket, rotating naturally with the thigh
+                val phoneLen = 18.dp.toPx()
+                val phoneThick = 9.5.dp.toPx()
+                rotate(degrees = thighAngleDeg, pivot = pocketCenter) {
+                    // Phone chassis
+                    drawRoundRect(
+                        color = Color(0xFF0F172A),
+                        topLeft = Offset(pocketCenter.x - phoneLen / 2f, pocketCenter.y - phoneThick / 2f),
+                        size = Size(phoneLen, phoneThick),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+                    // Glowing cyan sensor rim
+                    drawRoundRect(
+                        color = Color(0xFF38BDF8),
+                        topLeft = Offset(pocketCenter.x - phoneLen / 2f, pocketCenter.y - phoneThick / 2f),
+                        size = Size(phoneLen, phoneThick),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                    // Dim locked-screen emerald indicator dot
+                    drawCircle(
+                        color = Color(0xFF10B981),
+                        radius = 2.dp.toPx(),
+                        center = pocketCenter
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.45f) else Color(0xFFE0F2FE))
+                .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = phaseName,
+                color = AppTheme.ElectricBlueTop,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+// =========================================================================
+// ONBOARDING SLIDE 5 (NEW): PRAYER MAT MODE (PHONE FLAT ON MUSSALLA)
+// =========================================================================
+
+@Composable
+fun AnimatedPrayerMatExplainer(
+    modifier: Modifier = Modifier,
+    focusedStage: Int? = null,
+) {
+    val isDark = AppTheme.isDark
+    val transition = rememberInfiniteTransition()
+    val rawProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        )
+    )
+    // Stage 0 focuses on Flat Mat Placement & Standing/Ruku stability;
+    // Stage 1 focuses directly on Sajda 1 -> Jalsa -> Sajda 2 upward proximity & shadow pulse!
+    val progress = when (focusedStage) {
+        0 -> 0.00f + ((rawProgress * 1.9f) % 1f) * 0.34f
+        1 -> 0.36f + ((rawProgress * 1.6f) % 1f) * 0.56f
+        else -> rawProgress
+    }
+
+    val matTimeline = listOf(
+        0.00f to PrayerPoses.QIYAM,
+        0.12f to PrayerPoses.QIYAM,
+        0.22f to PrayerPoses.RUKU,
+        0.31f to PrayerPoses.KNEEL_DESCEND,
+        0.41f to PrayerPoses.SAJDA,
+        0.54f to PrayerPoses.SAJDA,
+        0.64f to PrayerPoses.JALSA,
+        0.74f to PrayerPoses.JALSA,
+        0.82f to PrayerPoses.SAJDA,
+        0.93f to PrayerPoses.SAJDA,
+        1.00f to PrayerPoses.JALSA,
+    )
+
+    val inSajda1 = progress in 0.39f..0.57f
+    val inSajda2 = progress in 0.80f..0.95f
+    val isSajdaNow = inSajda1 || inSajda2
+    val sajdaCount = when {
+        progress >= 0.82f -> 2
+        progress >= 0.41f -> 1
+        else -> 0
+    }
+    val highlightFlat = focusedStage == 0
+    val highlightPulse = focusedStage == 1
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (isDark) Color(0xFF091620).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f))
+            .border(1.dp, if (isDark) Color(0xFFE5C07B).copy(alpha = 0.18f) else Color(0xFFCBD5E1).copy(alpha = 0.70f), RoundedCornerShape(22.dp))
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top Mat Status Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isSajdaNow) {
+                            if (isDark) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFFDCFCE7)
+                        } else {
+                            if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.50f) else Color(0xFFE0F2FE)
+                        }
+                    )
+                    .border(1.dp, if (isSajdaNow) AppTheme.AccentEmerald else AppTheme.ElectricBlueTop, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = if (isSajdaNow) "✓ Sajda Detected" else "🕌 Flat on Mat • 0°",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSajdaNow) AppTheme.AccentEmerald else AppTheme.ElectricBlueTop
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDark) Color(0xFF78350F).copy(alpha = 0.45f) else Color(0xFFFEF3C7))
+                    .border(1.dp, AppTheme.SanctuaryGold, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "Sajda $sajdaCount / 2",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDark) AppTheme.SanctuaryGold else Color(0xFFB45309)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(142.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val floorY = h * 0.82f
+                val centerX = w * 0.54f
+                val scale = h * 0.84f
+
+                val glowColor = if (isSajdaNow) Color(0xFF10B981) else Color(0xFFE5C07B)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glowColor.copy(alpha = if (isDark) 0.16f else 0.12f), Color.Transparent),
+                        center = Offset(centerX, h * 0.44f),
+                        radius = h * 0.62f
+                    ),
+                    radius = h * 0.62f,
+                    center = Offset(centerX, h * 0.44f)
+                )
+
+                // Woven prayer mat extending clearly toward the front/Qibla edge (left)
+                val rugCenterX = centerX - 10.dp.toPx()
+                val rugHalfW = w * 0.37f
+                drawPrayerRug(
+                    centerX = rugCenterX,
+                    floorY = floorY,
+                    rugHalfWidth = rugHalfW,
+                    rugDepth = 26.dp.toPx(),
+                    isDark = isDark,
+                    accentGlow = glowColor
+                )
+
+                // Phone lying FLAT face-up near the front (forehead) zone of the prayer mat
+                val phoneCenterX = centerX - scale * 0.36f
+                val phoneY = floorY - 2.dp.toPx()
+                val phoneW = 28.dp.toPx()
+                val phoneH = 5.5.dp.toPx()
+
+                // Highlight 0° horizontal level guide when Flat stage is focused
+                if (highlightFlat) {
+                    drawLine(
+                        color = Color(0xFF38BDF8).copy(alpha = 0.85f),
+                        start = Offset(phoneCenterX - phoneW * 1.15f, phoneY),
+                        end = Offset(phoneCenterX + phoneW * 1.15f, phoneY),
+                        strokeWidth = 1.4.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
+                    )
+                }
+
+                // Soft contact shadow under flat phone
+                drawOval(
+                    color = Color.Black.copy(alpha = if (isDark) 0.48f else 0.24f),
+                    topLeft = Offset(phoneCenterX - phoneW * 0.58f, phoneY + 0.5.dp.toPx()),
+                    size = Size(phoneW * 1.16f, 5.dp.toPx())
+                )
+                // Flat smartphone body resting on prayer mat
+                drawRoundRect(
+                    color = Color(0xFF0F172A),
+                    topLeft = Offset(phoneCenterX - phoneW / 2f, phoneY - phoneH / 2f),
+                    size = Size(phoneW, phoneH),
+                    cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                )
+                // Face-up screen glow strip
+                val screenStripColor = if (isSajdaNow) Color(0xFF10B981) else Color(0xFF38BDF8)
+                drawLine(
+                    color = screenStripColor,
+                    start = Offset(phoneCenterX - phoneW * 0.38f, phoneY - phoneH * 0.45f),
+                    end = Offset(phoneCenterX + phoneW * 0.38f, phoneY - phoneH * 0.45f),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                // Upward proximity + ambient shadow detection arcs rising from the flat phone
+                val sensorOrigin = Offset(phoneCenterX, phoneY - phoneH * 0.5f)
+                val arcCount = if (isSajdaNow || highlightPulse) 3 else 2
+                val pulseOffset = (rawProgress * 3.5f) % 1f
+                for (i in 0 until arcCount) {
+                    val frac = ((i.toFloat() / arcCount) + pulseOffset) % 1f
+                    val r = 7.dp.toPx() + frac * (if (isSajdaNow) 24.dp.toPx() else 18.dp.toPx())
+                    val alpha = (1f - frac) * (if (isSajdaNow) 0.92f else 0.45f)
+                    drawArc(
+                        color = screenStripColor.copy(alpha = alpha),
+                        startAngle = 210f,
+                        sweepAngle = 120f,
+                        useCenter = false,
+                        topLeft = Offset(sensorOrigin.x - r, sensorOrigin.y - r),
+                        size = Size(r * 2f, r * 2f),
+                        style = Stroke(width = (if (isSajdaNow) 2.2.dp else 1.4.dp).toPx(), cap = StrokeCap.Round)
+                    )
+                }
+
+                // Smooth realistic worshipper praying right over the mat phone
+                val basePose = sampleTimeline(matTimeline, progress)
+                val prevPose = sampleTimeline(matTimeline, (progress - 0.015f).coerceAtLeast(0f))
+                val clothLag = ((prevPose.shoulder.x - basePose.shoulder.x) * 1.4f).coerceIn(-0.045f, 0.045f)
+                val origin = Offset(centerX, floorY)
+
+                drawRealisticWorshipper(
+                    pose = basePose,
+                    origin = origin,
+                    scale = scale,
+                    primaryGarment = if (isSajdaNow) Color(0xFF0D9488) else if (isDark) Color(0xFF2B6CB0) else Color(0xFF0E7490),
+                    secondaryGarment = if (isSajdaNow) Color(0xFF065F46) else if (isDark) Color(0xFF1A365D) else Color(0xFF155E75),
+                    rimHighlight = if (isSajdaNow) Color(0xFF6EE7B7) else Color(0xFF7DD3FC),
+                    isDark = isDark,
+                    showSkeletonOverlay = false,
+                    clothLagX = clothLag
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (isSajdaNow) {
+                        if (isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7)
+                    } else {
+                        if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.45f) else Color(0xFFE0F2FE)
+                    }
+                )
+                .border(1.dp, if (isSajdaNow) AppTheme.AccentEmerald else AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = when {
+                    inSajda2 -> "Sajda 2/2 Confirmed • Rakat Counted ✓"
+                    inSajda1 -> "Sajda 1/2 Detected via Proximity & Shadow"
+                    else -> "Place Phone Flat Near Forehead Zone • Zero Camera"
+                },
+                color = if (isSajdaNow) AppTheme.AccentEmerald else AppTheme.ElectricBlueTop,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+

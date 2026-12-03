@@ -54,6 +54,7 @@ import com.namazcounter.domain.CameraGuardReason
 import com.namazcounter.domain.CameraGuardState
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.SensorEngineStatus
+import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.TrackingMode
 import kotlinx.coroutines.delay
 
@@ -65,6 +66,8 @@ import kotlinx.coroutines.delay
 fun TrackingModeSelectorBar(
     selectedMode: TrackingMode,
     onSelect: (TrackingMode) -> Unit,
+    sensorHealth: SensorHealthReport = SensorHealthReport(),
+    onInspectSensors: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -83,6 +86,7 @@ fun TrackingModeSelectorBar(
         ) {
             TrackingMode.entries.forEach { mode ->
                 val isSelected = mode == selectedMode
+                val isModeBlocked = sensorHealth.isModeBlocked(mode)
                 val bgColor by animateColorAsState(
                     targetValue = if (isSelected) {
                         if (AppTheme.isDark) Color(0xFF0C4A6E).copy(alpha = 0.72f) else Color(0xFFE0F2FE)
@@ -92,11 +96,20 @@ fun TrackingModeSelectorBar(
                     animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
                 )
                 val borderColor by animateColorAsState(
-                    targetValue = if (isSelected) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
+                    targetValue = when {
+                        isSelected && isModeBlocked -> AppTheme.AccentRose
+                        isSelected -> AppTheme.ElectricBlueTop
+                        isModeBlocked -> AppTheme.AccentAmber.copy(alpha = 0.45f)
+                        else -> AppTheme.PillBorder
+                    },
                     animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
                 )
                 val textColor by animateColorAsState(
-                    targetValue = if (isSelected) AppTheme.ElectricBlueTop else AppTheme.TextSecondary,
+                    targetValue = when {
+                        isSelected && isModeBlocked -> AppTheme.AccentRose
+                        isSelected -> AppTheme.ElectricBlueTop
+                        else -> AppTheme.TextSecondary
+                    },
                     animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
                 )
                 val icon = when (mode) {
@@ -130,18 +143,52 @@ fun TrackingModeSelectorBar(
 
         val hintText = when (selectedMode) {
             TrackingMode.CAMERA -> "Camera Vision + Motion & Screen-Check Guard"
-            TrackingMode.POCKET_CHEST -> "All-Sensor Fusion • Shirt/Jacket Pocket (Best non-camera)"
-            TrackingMode.POCKET_TROUSER -> "All-Sensor Fusion • Front Trouser Pocket"
-            TrackingMode.PRAYER_MAT -> "Proximity + Gravity + Light • Phone flat on mussalla"
+            TrackingMode.POCKET_CHEST -> "Shirt Pocket • Runs even with screen locked"
+            TrackingMode.POCKET_TROUSER -> "Trouser Pocket • Runs even with screen locked"
+            TrackingMode.PRAYER_MAT -> "Phone flat on mat • Proximity + Light + Gravity"
         }
-        Text(
-            text = hintText,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = AppTheme.TextSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = hintText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = AppTheme.TextSecondary,
+                modifier = Modifier.weight(1f)
+            )
+            if (onInspectSensors != null) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .testTag("picker_sensor_diagnostics_button")
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AppTheme.PillBackground)
+                        .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .clickable(onClick = onInspectSensors)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "📡 ${sensorHealth.usableCount}/7",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.ElectricBlueTop
+                    )
+                }
+            }
+        }
+
+        val modeWarning = sensorHealth.warningForMode(selectedMode)
+        if (modeWarning != null && onInspectSensors != null) {
+            SensorHealthBanner(
+                warning = modeWarning,
+                isBlocked = sensorHealth.isModeBlocked(selectedMode),
+                onInspectSensors = onInspectSensors
+            )
+        }
     }
 }
 
@@ -260,6 +307,7 @@ fun SensorSessionBackdrop(
     posture: Posture,
     onRecalibrate: () -> Unit,
     onEnablePocketShield: () -> Unit,
+    onOpenDebug: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ringProgress by animateFloatAsState(
@@ -373,31 +421,42 @@ fun SensorSessionBackdrop(
                 ) {
                     TelemetryPill(
                         label = "${status.activeSensorCount} Sensors",
-                        accent = AppTheme.ElectricBlueTop
+                        accent = if (status.isModeBlocked) AppTheme.AccentRose else AppTheme.ElectricBlueTop
                     )
                     if (mode.isPocket) {
+                        val pocketPct = (status.pocketDetection.confidence * 100f).toInt()
                         TelemetryPill(
-                            label = "Tilt ${status.tiltFromBaselineDeg.toInt()}°",
-                            accent = AppTheme.SanctuaryGold
+                            label = if (status.isPhoneEnclosed) "In Pocket $pocketPct%" else "Pocket $pocketPct%",
+                            accent = if (status.isPhoneEnclosed) AppTheme.AccentEmerald else AppTheme.SanctuaryGold
                         )
-                        if (status.baroDropMeters > 0.15f) {
-                            val dm = (status.baroDropMeters * 10f).toInt()
-                            TelemetryPill(
-                                label = "Drop ${dm / 10}.${dm % 10}m",
-                                accent = AppTheme.AccentEmerald
-                            )
-                        }
+                        TelemetryPill(
+                            label = "🔒 Lock Ready",
+                            accent = AppTheme.AccentEmerald
+                        )
                     } else {
                         TelemetryPill(
                             label = if (status.isMatFlatAndStill) "Flat ✓" else "Tilt Flat",
                             accent = if (status.isMatFlatAndStill) AppTheme.AccentEmerald else AppTheme.AccentAmber
                         )
+                        TelemetryPill(
+                            label = "🔒 Lock Ready",
+                            accent = AppTheme.AccentEmerald
+                        )
                     }
                 }
 
-                // Action Row: Recalibrate + Manual Pocket Lock Shield
+                // Prominent warning banner if any required or supporting sensor is missing or stalled
+                if (status.healthWarning != null) {
+                    SensorHealthBanner(
+                        warning = status.healthWarning,
+                        isBlocked = status.isModeBlocked,
+                        onInspectSensors = onOpenDebug
+                    )
+                }
+
+                // Action Row: Recalibrate + Live Debug + Pocket Shield
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -407,13 +466,30 @@ fun SensorSessionBackdrop(
                             .background(AppTheme.PillBackground)
                             .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
                             .clickable(onClick = onRecalibrate)
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = "↺ Recalibrate",
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppTheme.TextPrimary
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .testTag("sensor_backdrop_debug_button")
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(AppTheme.PillBackground)
+                            .border(1.2.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenDebug)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "📡 Debug",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppTheme.ElectricBlueTop
                         )
                     }
 
@@ -425,11 +501,11 @@ fun SensorSessionBackdrop(
                                 .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
                                 .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
                                 .clickable(onClick = onEnablePocketShield)
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = "🔒 Pocket Shield",
-                                fontSize = 12.sp,
+                                text = "🔒 Shield",
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.ElectricBlueTop
                             )

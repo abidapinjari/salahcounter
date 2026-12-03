@@ -4,6 +4,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Real-time transition events emitted immediately even when the screen is locked. */
+sealed interface SessionEvent {
+    data class PostureChanged(val previous: Posture, val current: Posture, val nowMs: Long) : SessionEvent
+    data class RakatCompleted(val completed: Int, val target: Int, val reachedTarget: Boolean, val nowMs: Long) : SessionEvent
+}
+
 data class SessionState(
     val prayer: Prayer,
     val counter: CounterState,
@@ -23,6 +29,9 @@ class PrayerSession(
     private var counter = RakatCounter(prayer.rakats)
     private var lastSeenAt = 0L
 
+    /** Optional listener notified immediately on confirmed posture transitions and completed rakats. */
+    var onEvent: ((SessionEvent) -> Unit)? = null
+
     private val _state = MutableStateFlow(
         SessionState(prayer = prayer, counter = counter.state)
     )
@@ -36,13 +45,17 @@ class PrayerSession(
             lastSeenAt = nowMs
         }
         val visible = (frame != null && raw != Posture.UNKNOWN) || (lastSeenAt > 0L && nowMs - lastSeenAt <= absentAfterMs)
+        val prevPosture = cur.posture
+        val prevCompleted = cur.counter.completed
         val stable = stabilizer.update(raw, nowMs)
         val c = counter.onPosture(stable)
+        val nextPosture = if (visible) stable else Posture.UNKNOWN
         _state.value = cur.copy(
             counter = c,
-            posture = if (visible) stable else Posture.UNKNOWN,
+            posture = nextPosture,
             personVisible = visible
         )
+        emitTransitions(prevPosture, nextPosture, prevCompleted, c, nowMs)
     }
 
     fun pause() {
@@ -88,6 +101,8 @@ class PrayerSession(
         if (raw != Posture.UNKNOWN) {
             lastSeenAt = nowMs
         }
+        val prevPosture = cur.posture
+        val prevCompleted = cur.counter.completed
         val stable = stabilizer.update(raw, nowMs)
         val c = counter.onPosture(stable)
         _state.value = cur.copy(
@@ -95,6 +110,7 @@ class PrayerSession(
             posture = stable,
             personVisible = true,
         )
+        emitTransitions(prevPosture, stable, prevCompleted, c, nowMs)
     }
 
     /**
@@ -108,6 +124,28 @@ class PrayerSession(
         stabilizer.reset()
         counter.clearLastPosture()
         _state.value = cur.copy(posture = Posture.UNKNOWN)
+    }
+
+    private fun emitTransitions(
+        prevPosture: Posture,
+        nextPosture: Posture,
+        prevCompleted: Int,
+        counterState: CounterState,
+        nowMs: Long,
+    ) {
+        val listener = onEvent ?: return
+        if (counterState.completed > prevCompleted) {
+            listener(
+                SessionEvent.RakatCompleted(
+                    completed = counterState.completed,
+                    target = counterState.target,
+                    reachedTarget = counterState.completed >= counterState.target,
+                    nowMs = nowMs,
+                )
+            )
+        } else if (nextPosture != Posture.UNKNOWN && nextPosture != prevPosture) {
+            listener(SessionEvent.PostureChanged(prevPosture, nextPosture, nowMs))
+        }
     }
 
     fun setPrayer(prayer: Prayer) {
@@ -125,11 +163,14 @@ class PrayerSession(
     fun adjust(delta: Int) = publish(counter.adjust(delta))
     fun startFrom(n: Int) = publish(counter.startFrom(n))
 
-    fun simulatePosture(p: Posture) {
+    fun simulatePosture(p: Posture, nowMs: Long = 0L) {
         val cur = _state.value
         if (cur.paused) return
+        val prevPosture = cur.posture
+        val prevCompleted = cur.counter.completed
         val c = counter.onPosture(p)
         _state.value = cur.copy(counter = c, posture = p, personVisible = true)
+        emitTransitions(prevPosture, p, prevCompleted, c, nowMs)
     }
 
     fun reset() {

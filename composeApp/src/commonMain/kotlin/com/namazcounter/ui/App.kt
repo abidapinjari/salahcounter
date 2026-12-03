@@ -69,18 +69,27 @@ import com.namazcounter.domain.CameraGuardReason
 import com.namazcounter.domain.CameraGuardState
 import com.namazcounter.domain.MatchStatus
 import com.namazcounter.domain.Phase
+import com.namazcounter.domain.PocketDetectionResult
+import com.namazcounter.domain.PocketEnclosureDetector
+import com.namazcounter.domain.Posture
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHistoryRepository
 import com.namazcounter.domain.PrayerSession
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SensorDebugLogBuffer
+import com.namazcounter.domain.SensorDebugLogEntry
 import com.namazcounter.domain.SensorEngineStatus
 import com.namazcounter.domain.SensorFusionPostureClassifier
+import com.namazcounter.domain.SensorSnapshot
+import com.namazcounter.domain.SessionEvent
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.CameraPoseView
 import com.namazcounter.platform.PlatformFeedback
 import com.namazcounter.platform.SensorStreamEffect
 import com.namazcounter.platform.currentTimeMillis
+import com.namazcounter.platform.probeDeviceSensorHealth
+import com.namazcounter.platform.updateLockScreenSensorStatus
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -176,10 +185,34 @@ private fun PrayerPickerScreen(
     var customRakats by remember { mutableStateOf(2) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
+    // Hardware sensor health probe & optional live diagnostics preview right on the Picker screen
+    val initialSensorHealth = remember { probeDeviceSensorHealth() }
+    var showPickerSensorDebug by remember { mutableStateOf(false) }
+    var pickerSnapshot by remember { mutableStateOf<SensorSnapshot?>(null) }
+    val pickerPocketDetector = remember { PocketEnclosureDetector() }
+    var pickerPocketResult by remember { mutableStateOf(PocketDetectionResult()) }
+    val pickerLogBuffer = remember { SensorDebugLogBuffer(maxEntries = 40) }
+    var pickerLogs by remember { mutableStateOf<List<SensorDebugLogEntry>>(emptyList()) }
+    var pickerLastPocket by remember { mutableStateOf(false) }
+
+    SensorStreamEffect(
+        enabled = showPickerSensorDebug,
+        keepAliveWhenLocked = false,
+        onSample = { snap ->
+            pickerSnapshot = snap
+            val pocket = pickerPocketDetector.evaluate(snap)
+            pickerPocketResult = pocket
+            if (pocket.isInPocket != pickerLastPocket) {
+                pickerLastPocket = pocket.isInPocket
+                pickerLogs = pickerLogBuffer.add("POCKET", pocket.summary, snap.timestampMs)
+            }
+        }
+    )
+
     if (showLanguageDialog) {
         BackHandler { showLanguageDialog = false }
         LanguageSelectorDialog(onDismiss = { showLanguageDialog = false })
-    } else if (selectedTab != 0) {
+    } else if (!showPickerSensorDebug && selectedTab != 0) {
         BackHandler { selectedTab = 0 }
     }
 
@@ -193,6 +226,7 @@ private fun PrayerPickerScreen(
     val historySummary = remember(historyRecords) { PrayerHistoryRepository.summary(historyRecords) }
     var confirmClearHistory by remember(selectedTab) { mutableStateOf(false) }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     NeoTactileBackground {
         Column(
             modifier = Modifier
@@ -723,7 +757,9 @@ private fun PrayerPickerScreen(
                 ) {
                     TrackingModeSelectorBar(
                         selectedMode = selectedTrackingMode,
-                        onSelect = onSelectTrackingMode
+                        onSelect = onSelectTrackingMode,
+                        sensorHealth = pickerSnapshot?.health ?: initialSensorHealth,
+                        onInspectSensors = { showPickerSensorDebug = true }
                     )
                 }
 
@@ -1016,6 +1052,26 @@ private fun PrayerPickerScreen(
             }
         }
     }
+
+    AnimatedVisibility(
+        visible = showPickerSensorDebug,
+        enter = fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
+        exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+    ) {
+        SensorDebugOverlay(
+            mode = selectedTrackingMode,
+            snapshot = pickerSnapshot,
+            health = pickerSnapshot?.health ?: initialSensorHealth,
+            status = null,
+            guardState = null,
+            pocketDetection = pickerPocketResult,
+            posture = Posture.UNKNOWN,
+            logs = pickerLogs,
+            onClearLogs = { pickerLogs = pickerLogBuffer.clear() },
+            onClose = { showPickerSensorDebug = false }
+        )
+    }
+    }
 }
 
 @Composable
@@ -1031,6 +1087,7 @@ private fun SessionScreen(
     val c = state.counter
     var front by remember { mutableStateOf(false) }
 
+    val initialSensorHealth = remember { probeDeviceSensorHealth() }
     val cameraGuard = remember(session) { CameraContextGuard() }
     var guardState by remember(session) { mutableStateOf(CameraGuardState()) }
 
@@ -1038,25 +1095,31 @@ private fun SessionScreen(
         SensorFusionPostureClassifier(trackingMode)
     }
     var sensorStatus by remember(session, trackingMode) {
-        mutableStateOf(SensorEngineStatus(mode = trackingMode))
+        mutableStateOf(
+            SensorEngineStatus(
+                mode = trackingMode,
+                activeSensorCount = initialSensorHealth.usableCount,
+                sensorHealth = initialSensorHealth,
+                healthWarning = initialSensorHealth.warningForMode(trackingMode),
+                isModeBlocked = initialSensorHealth.isModeBlocked(trackingMode),
+            )
+        )
     }
+    var latestSnapshot by remember(session) { mutableStateOf<SensorSnapshot?>(null) }
+    val debugLogBuffer = remember(session, trackingMode) { SensorDebugLogBuffer(maxEntries = 60) }
+    var debugLogs by remember(session, trackingMode) { mutableStateOf<List<SensorDebugLogEntry>>(emptyList()) }
+    var showSensorDebug by remember(session) { mutableStateOf(false) }
+    var lastLoggedGuardReason by remember(session) { mutableStateOf(CameraGuardReason.CLEAR) }
+    var lastLoggedPocketIn by remember(session, trackingMode) { mutableStateOf(false) }
+    var lastLoggedHealthWarn by remember(session, trackingMode) { mutableStateOf<String?>(null) }
+
     var pocketShieldActive by remember(session, trackingMode) { mutableStateOf(false) }
     var manuallyUnlockedAt by remember(session, trackingMode) { mutableStateOf(0L) }
     var wasCalibrated by remember(session, trackingMode) { mutableStateOf(false) }
 
     // Block hardware back while touch-locked inside a pocket so stray inputs never exit
-    BackHandler(enabled = pocketShieldActive && trackingMode.isPocket) {
+    BackHandler(enabled = pocketShieldActive && trackingMode.isPocket && !showSensorDebug) {
         // Intentionally consumed; require deliberate 1.5s hold-to-unlock
-    }
-
-    // Subtle haptic confirmation once Pocket / Mat Mode finishes calibrating
-    LaunchedEffect(sensorStatus.isCalibrated, trackingMode) {
-        if (!trackingMode.usesCamera && sensorStatus.isCalibrated && !wasCalibrated) {
-            wasCalibrated = true
-            PlatformFeedback.rakatCounted()
-        } else if (!sensorStatus.isCalibrated) {
-            wasCalibrated = false
-        }
     }
 
     var resetSequence by remember(session) { mutableStateOf(0) }
@@ -1067,7 +1130,68 @@ private fun SessionScreen(
         mutableStateOf("${activeSessionTimestamp}_${prayer.id}_0")
     }
 
-    // Automatically persist rakats performed in this session to local storage on every change
+    // Immediate non-visual haptic confirmation, lock-screen notification updates, and history saving.
+    // Wired directly to PrayerSession.onEvent so everything fires synchronously even while screen is locked!
+    DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp) {
+        session.onEvent = { event ->
+            when (event) {
+                is SessionEvent.PostureChanged -> {
+                    PlatformFeedback.postureTransition(event.current)
+                    val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
+                    debugLogs = debugLogBuffer.add(
+                        category = "POSTURE",
+                        message = "${event.previous.name} -> ${event.current.name}",
+                        timestampMs = ts
+                    )
+                    if (!trackingMode.usesCamera) {
+                        val snap = session.state.value.counter
+                        updateLockScreenSensorStatus(
+                            title = "${prayer.name} • ${snap.completed}/${snap.target} Rakats",
+                            detail = "${trackingMode.shortLabel} • ${event.current.name} detected"
+                        )
+                    }
+                }
+                is SessionEvent.RakatCompleted -> {
+                    if (event.reachedTarget) {
+                        PlatformFeedback.prayerCompleted()
+                    } else {
+                        PlatformFeedback.rakatCounted()
+                    }
+                    val latest = session.state.value.counter
+                    PrayerHistoryRepository.upsertSession(
+                        sessionId = activeSessionId,
+                        prayerName = prayer.name,
+                        completedRakats = latest.completed,
+                        targetRakats = latest.target,
+                        missedRukuCount = latest.rakatsWithoutRuku,
+                        timestampMillis = activeSessionTimestamp
+                    )
+                    val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
+                    debugLogs = debugLogBuffer.add(
+                        category = "RAKAT",
+                        message = "Rakat ${event.completed}/${event.target} completed" +
+                            if (event.reachedTarget) " • Target reached!" else "",
+                        timestampMs = ts
+                    )
+                    if (!trackingMode.usesCamera) {
+                        updateLockScreenSensorStatus(
+                            title = "${prayer.name} • ${event.completed}/${event.target} Rakats",
+                            detail = if (event.reachedTarget) {
+                                "Prayer target completed ✓"
+                            } else {
+                                "${trackingMode.shortLabel} • Tracking active"
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        onDispose {
+            session.onEvent = null
+        }
+    }
+
+    // Automatically persist rakats performed in this session to local storage on manual +/- adjustments too
     LaunchedEffect(activeSessionId, c.completed, c.rakatsWithoutRuku) {
         val latest = session.state.value.counter
         PrayerHistoryRepository.upsertSession(
@@ -1100,13 +1224,6 @@ private fun SessionScreen(
     var lastCompletedCount by remember { mutableStateOf(c.completed) }
     val counterPulseScale = remember { Animatable(1f) }
     LaunchedEffect(c.completed) {
-        if (c.completed > lastCompletedCount) {
-            if (c.completed >= c.target) {
-                PlatformFeedback.prayerCompleted()
-            } else {
-                PlatformFeedback.rakatCounted()
-            }
-        }
         if (c.completed != lastCompletedCount) {
             counterPulseScale.snapTo(1f)
             counterPulseScale.animateTo(
@@ -1125,8 +1242,11 @@ private fun SessionScreen(
     var pausedByCamera by remember(session) { mutableStateOf(false) }
 
     fun syncPauseState() {
+        // Only pause on ON_STOP (screen lock / background) when Camera Mode is active.
+        // Pocket & Prayer Mat modes intentionally continue running via Foreground Service while locked!
+        val blockedByBg = trackingMode.usesCamera && pausedByBackground
         val blockedByCam = trackingMode.usesCamera && pausedByCamera
-        if (pausedByBackground || blockedByCam) {
+        if (blockedByBg || blockedByCam) {
             session.pause()
         } else {
             session.resume()
@@ -1142,6 +1262,7 @@ private fun SessionScreen(
             pocketShieldActive = false
             cameraGuard.reset()
             guardState = CameraGuardState()
+            syncPauseState()
         }
     }
 
@@ -1156,13 +1277,33 @@ private fun SessionScreen(
         }
     )
 
-    // Real-time hardware multi-sensor stream (Gravity, Linear Accel, Gyro, Rotation, Proximity, Light, Barometer)
+    // Real-time hardware multi-sensor stream (Foreground Service + WakeLock in Pocket / Prayer Mat modes)
     SensorStreamEffect(
         enabled = !state.paused,
+        keepAliveWhenLocked = !trackingMode.usesCamera,
+        sessionLabel = "${prayer.name} • ${trackingMode.shortLabel}",
         onSample = { snapshot ->
+            latestSnapshot = snapshot
             if (trackingMode.usesCamera) {
                 val updatedGuard = cameraGuard.onSensorSample(snapshot)
                 guardState = updatedGuard
+                if (updatedGuard.reason != lastLoggedGuardReason) {
+                    lastLoggedGuardReason = updatedGuard.reason
+                    debugLogs = debugLogBuffer.add(
+                        category = "GUARD",
+                        message = if (updatedGuard.isBlockingCounting) {
+                            "${updatedGuard.reason.name}: ${updatedGuard.detailHint}"
+                        } else {
+                            "Camera guard cleared"
+                        },
+                        timestampMs = snapshot.timestampMs
+                    )
+                }
+                val pocket = cameraGuard.pocketDetection
+                if (pocket.isInPocket != lastLoggedPocketIn) {
+                    lastLoggedPocketIn = pocket.isInPocket
+                    debugLogs = debugLogBuffer.add("POCKET", pocket.summary, snapshot.timestampMs)
+                }
                 if (updatedGuard.isBlockingCounting) {
                     session.holdForContextGuard()
                 }
@@ -1170,15 +1311,52 @@ private fun SessionScreen(
                 val rawPosture = sensorClassifier.process(snapshot)
                 val updatedStatus = sensorClassifier.status
                 sensorStatus = updatedStatus
+
+                // Synchronous calibration haptic & lock-screen notification (fires even when screen is locked!)
+                if (updatedStatus.isCalibrated && !wasCalibrated) {
+                    wasCalibrated = true
+                    PlatformFeedback.calibrated()
+                    debugLogs = debugLogBuffer.add(
+                        category = "CALIB",
+                        message = "${trackingMode.shortLabel} baseline locked (${updatedStatus.activeSensorCount} sensors)",
+                        timestampMs = snapshot.timestampMs
+                    )
+                    val cnt = session.state.value.counter
+                    updateLockScreenSensorStatus(
+                        title = "${prayer.name} • ${cnt.completed}/${cnt.target} Rakats",
+                        detail = "${trackingMode.shortLabel} calibrated • Listening for postures"
+                    )
+                } else if (!updatedStatus.isCalibrated && wasCalibrated) {
+                    wasCalibrated = false
+                }
+
+                if (updatedStatus.isPhoneEnclosed != lastLoggedPocketIn) {
+                    lastLoggedPocketIn = updatedStatus.isPhoneEnclosed
+                    debugLogs = debugLogBuffer.add(
+                        category = "POCKET",
+                        message = updatedStatus.pocketDetection.summary,
+                        timestampMs = snapshot.timestampMs
+                    )
+                }
+                if (updatedStatus.healthWarning != lastLoggedHealthWarn && updatedStatus.healthWarning != null) {
+                    lastLoggedHealthWarn = updatedStatus.healthWarning
+                    debugLogs = debugLogBuffer.add(
+                        category = "HEALTH",
+                        message = updatedStatus.healthWarning,
+                        timestampMs = snapshot.timestampMs
+                    )
+                }
+
                 session.onSensorPosture(
                     raw = rawPosture,
                     nowMs = snapshot.timestampMs,
-                    isSensorReady = updatedStatus.isCalibrated && !updatedStatus.isWalkingRejected,
+                    isSensorReady = updatedStatus.isCalibrated && !updatedStatus.isWalkingRejected && !updatedStatus.isModeBlocked,
                 )
                 // Auto-engage dim OLED touch-lock once phone is safely calibrated inside the pocket
                 if (
                     trackingMode.isPocket &&
                     !pocketShieldActive &&
+                    !showSensorDebug &&
                     updatedStatus.isCalibrated &&
                     updatedStatus.isPhoneEnclosed &&
                     (snapshot.timestampMs - manuallyUnlockedAt > 4000L)
@@ -1233,11 +1411,22 @@ private fun SessionScreen(
                 posture = state.posture,
                 onRecalibrate = {
                     sensorClassifier.reset()
-                    sensorStatus = SensorEngineStatus(mode = trackingMode)
+                    wasCalibrated = false
+                    sensorStatus = SensorEngineStatus(
+                        mode = trackingMode,
+                        activeSensorCount = (latestSnapshot?.health ?: initialSensorHealth).usableCount,
+                        sensorHealth = latestSnapshot?.health ?: initialSensorHealth,
+                        healthWarning = (latestSnapshot?.health ?: initialSensorHealth).warningForMode(trackingMode),
+                        isModeBlocked = (latestSnapshot?.health ?: initialSensorHealth).isModeBlocked(trackingMode),
+                    )
                     session.holdForContextGuard()
+                    debugLogs = debugLogBuffer.add("CALIB", "Manual recalibration started", currentTimeMillis())
                 },
                 onEnablePocketShield = {
                     pocketShieldActive = true
+                },
+                onOpenDebug = {
+                    showSensorDebug = true
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1429,6 +1618,15 @@ private fun SessionScreen(
                         }
                     )
                     if (!guardState.isBlockingCounting) {
+                        val camHealth = latestSnapshot?.health ?: initialSensorHealth
+                        val camHealthWarning = camHealth.warningForMode(TrackingMode.CAMERA)
+                        if (camHealthWarning != null) {
+                            SensorHealthBanner(
+                                warning = camHealthWarning,
+                                isBlocked = false,
+                                onInspectSensors = { showSensorDebug = true }
+                            )
+                        }
                         StandingInstructionBanner(state = state)
                     }
                 }
@@ -1476,38 +1674,60 @@ private fun SessionScreen(
                                     easing = AppTheme.SubtleEaseInOut
                                 )
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(AppTheme.PillBackground)
-                                    .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    PostureMiniAvatar(
-                                        posture = state.posture,
-                                        modifier = Modifier.size(18.dp),
-                                        color = postureAvatarColor
+                                // Real-time Sensor Debug Overlay toggle (accessible in both Camera and Sensor modes)
+                                Box(
+                                    modifier = Modifier
+                                        .testTag("open_sensor_debug_button")
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(AppTheme.PillBackground)
+                                        .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                                        .clickable { showSensorDebug = true }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "📡",
+                                        fontSize = 12.sp
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    AnimatedContent(
-                                        targetState = strings.getPostureName(state.posture),
-                                        transitionSpec = {
-                                            (fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                                                slideInVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { it / 3 })
-                                                .togetherWith(
-                                                    fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                                                        slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 3 }
-                                                )
-                                        },
-                                        label = "posture_pill_label"
-                                    ) { postureName ->
-                                        Text(
-                                            text = postureName,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AppTheme.TextPrimary
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(AppTheme.PillBackground)
+                                        .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        PostureMiniAvatar(
+                                            posture = state.posture,
+                                            modifier = Modifier.size(18.dp),
+                                            color = postureAvatarColor
                                         )
+                                        Spacer(Modifier.width(6.dp))
+                                        AnimatedContent(
+                                            targetState = strings.getPostureName(state.posture),
+                                            transitionSpec = {
+                                                (fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                                    slideInVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { it / 3 })
+                                                    .togetherWith(
+                                                        fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                                            slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 3 }
+                                                    )
+                                            },
+                                            label = "posture_pill_label"
+                                        ) { postureName ->
+                                            Text(
+                                                text = postureName,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = AppTheme.TextPrimary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1700,6 +1920,12 @@ private fun SessionScreen(
                                     session.holdForContextGuard()
                                 }
                                 session.adjust(+1)
+                                val updated = session.state.value.counter
+                                if (updated.completed >= updated.target) {
+                                    PlatformFeedback.prayerCompleted()
+                                } else {
+                                    PlatformFeedback.rakatCounted()
+                                }
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -1759,7 +1985,7 @@ private fun SessionScreen(
 
         // Dim OLED Pocket Touch-Lock Shield (topmost overlay when inside pocket)
         AnimatedVisibility(
-            visible = pocketShieldActive && trackingMode.isPocket,
+            visible = pocketShieldActive && trackingMode.isPocket && !showSensorDebug,
             enter = fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)),
             exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
         ) {
@@ -1772,6 +1998,26 @@ private fun SessionScreen(
                     manuallyUnlockedAt = currentTimeMillis()
                     pocketShieldActive = false
                 }
+            )
+        }
+
+        // Real-Time Multi-Sensor Debug Overlay & Live Event Log
+        AnimatedVisibility(
+            visible = showSensorDebug,
+            enter = fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
+            exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+        ) {
+            SensorDebugOverlay(
+                mode = trackingMode,
+                snapshot = latestSnapshot,
+                health = latestSnapshot?.health ?: initialSensorHealth,
+                status = if (trackingMode.usesCamera) null else sensorStatus,
+                guardState = if (trackingMode.usesCamera) guardState else null,
+                pocketDetection = if (trackingMode.usesCamera) cameraGuard.pocketDetection else sensorStatus.pocketDetection,
+                posture = state.posture,
+                logs = debugLogs,
+                onClearLogs = { debugLogs = debugLogBuffer.clear() },
+                onClose = { showSensorDebug = false }
             )
         }
     }

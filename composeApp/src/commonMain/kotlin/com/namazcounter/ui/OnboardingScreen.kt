@@ -48,7 +48,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
     val strings = LocalAppStrings.current
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val pagerState = rememberPagerState(pageCount = { 6 })
     val scope = rememberCoroutineScope()
     val cameraPermission = rememberCameraPermissionState()
     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -104,7 +104,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                             )
                         }
                         Text(
-                            text = " / 04",
+                            text = " / 06",
                             color = AppTheme.ElectricBlueTop,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -150,9 +150,9 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                         )
                     }
 
-                    // Skip Capsule (Visible on slides 0..2)
+                    // Skip Capsule (Visible on slides 0..4)
                     AnimatedVisibility(
-                        visible = pagerState.currentPage < 3,
+                        visible = pagerState.currentPage < 5,
                         enter = fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
                         exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
                     ) {
@@ -194,7 +194,9 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                         0 -> OnboardingSlideDoubt()
                         1 -> OnboardingSlideMissed()
                         2 -> OnboardingSlideSetup()
-                        3 -> OnboardingSlidePermission(cameraPermission)
+                        3 -> OnboardingSlidePocket()
+                        4 -> OnboardingSlidePrayerMat()
+                        5 -> OnboardingSlidePermission(cameraPermission)
                     }
                 }
             }
@@ -213,12 +215,12 @@ fun OnboardingScreen(onFinish: () -> Unit) {
             ) {
                 // Animated Expanding Page Indicator
                 AnimatedPageIndicator(
-                    pageCount = 4,
+                    pageCount = 6,
                     currentPage = pagerState.currentPage,
                     modifier = Modifier.padding(bottom = 18.dp)
                 )
 
-                val isLastPage = pagerState.currentPage == 3
+                val isLastPage = pagerState.currentPage == 5
                 NeoTactileButton(
                     text = if (isLastPage) strings.startPraying else strings.continueButton,
                     showArrow = !isLastPage,
@@ -454,7 +456,141 @@ private fun OnboardingSlideSetup() {
 }
 
 // -------------------------------------------------------------
-// Slide 4: Camera Permission & 100% On-Device Privacy
+// Slide 4: Trouser & Shirt Pocket Mode (Runs Even When Screen Locked)
+// -------------------------------------------------------------
+@Composable
+private fun OnboardingSlidePocket() {
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
+    NeoGlassSlab(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        shape = RoundedCornerShape(28.dp),
+        hasNeonGlow = true
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            AnimatedPocketExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "Trouser & Pocket Mode",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = AppTheme.TextPrimary,
+                textAlign = TextAlign.Center,
+                letterSpacing = (-0.5).sp
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = "Lock your screen and keep your phone in your front trouser or shirt pocket. Multi-sensor fusion tracks every Ruku and Sajda with gentle haptic confirmation — zero camera needed.",
+                fontSize = 13.sp,
+                color = AppTheme.TextSecondary,
+                textAlign = TextAlign.Center,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NeoPreviewChip(
+                    text = "Thigh Tilt",
+                    isSelected = focusedStage == 0,
+                    testTag = "slide_pocket_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 }
+                )
+                NeoPreviewChip(
+                    text = "Locked Fusion",
+                    isSelected = focusedStage == 1,
+                    testTag = "slide_pocket_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 }
+                )
+            }
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// Slide 5: Prayer Mat Mode (Phone Flat on Mussalla)
+// -------------------------------------------------------------
+@Composable
+private fun OnboardingSlidePrayerMat() {
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
+    NeoGlassSlab(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        shape = RoundedCornerShape(28.dp),
+        hasNeonGlow = true
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            AnimatedPrayerMatExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "Prayer Mat Mode",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = AppTheme.TextPrimary,
+                textAlign = TextAlign.Center,
+                letterSpacing = (-0.5).sp
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = "Place your phone flat face-up near the top of your prayer mat. Proximity, ambient shadow, and gravity stillness detect both Sajdas cleanly — even in a dark room or masjid.",
+                fontSize = 13.sp,
+                color = AppTheme.TextSecondary,
+                textAlign = TextAlign.Center,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NeoPreviewChip(
+                    text = "Flat on Mat",
+                    isSelected = focusedStage == 0,
+                    testTag = "slide_mat_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 }
+                )
+                NeoPreviewChip(
+                    text = "Sajda Pulse",
+                    isSelected = focusedStage == 1,
+                    testTag = "slide_mat_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 }
+                )
+            }
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// Slide 6: Camera Permission & 100% On-Device Privacy
 // -------------------------------------------------------------
 @Composable
 private fun OnboardingSlidePermission(permissionState: CameraPermissionState) {
