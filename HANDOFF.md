@@ -8,6 +8,7 @@
   - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`).
   - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)`.
+  - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, 1.11 MB release APK) with `specialUse` FGS, `OngoingActivity`, and gated Stage 1 Debug CSV recorder.
   - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer`.
   - `:app`: Android application entry module.
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
@@ -532,3 +533,20 @@
     - `gradle :shared:core-detection:testAndroidHostTest :shared:core-prayer:testAndroidHostTest :shared:core-data:testAndroidHostTest :composeApp:testAndroidHostTest :tools:replay:test --console=plain`: **PASSED (76 total unit tests: all 48 untouched `:composeApp` tests + 9 `:shared:core-detection` + 11 `:shared:core-prayer` + 6 `:shared:core-data` + 2 `:tools:replay`, 0 failures, 0 errors, 0 skipped)**.
     - `gradle :app:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 :shared:core-detection:jvmTest :shared:core-prayer:jvmTest --console=plain`: **PASSED**.
     - Verified zero barometer/altimeter usage in Watch recognition rules and pure Kotlin stdlib purity (`PURE_STDLIB_OK`) in `:shared:core-detection` and `:shared:core-prayer`.
+- **2026-12-04 (Phase 3A — Lean `:wearApp` + `specialUse` FGS + Stage 1 Debug CSV Recorder)**:
+  - **Gradle & Module Setup**:
+    - Added `:wearApp` to `settings.gradle.kts` and lean Wear dependencies (`wear-compose-foundation/material` `1.4.1`, `androidx.wear:wear` `1.3.0`, `androidx.wear:wear-ongoing` `1.0.0`, `play-services-wearable` `19.0.0`, `androidx-core-ktx` `1.16.0`, `androidx-fragment` `1.8.5`, `androidx-lifecycle-runtime-compose` `2.9.0`) to `gradle/libs.versions.toml`.
+    - Configured `wearApp/build.gradle.kts` with ONLY `androidApplication` + `composeCompiler` plugins (AGP 9.1.1 built-in Kotlin), `applicationId = "com.namazcounter"`, `versionCode = 100002`, `minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`, `buildFeatures { compose = true; buildConfig = true }`, and R8 `isMinifyEnabled = true` + `isShrinkResources = true`. Verified zero MediaPipe, zero CameraX, and zero phone Material3 in `releaseRuntimeClasspath`.
+  - **`WearPrayerSensorService` + Manifest**:
+    - Declared `<uses-feature android:name="android.hardware.type.watch" />`, `foregroundServiceType="specialUse"`, and `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` in `wearApp/src/main/AndroidManifest.xml`.
+    - Verified merged release manifest contains ONLY `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK`, `POST_NOTIFICATIONS`, and `VIBRATE` (ZERO `HIGH_SAMPLING_RATE_SENSORS`, `BODY_SENSORS`, `LOCATION`, `CAMERA`, or `INTERNET`).
+    - Initialized `AppPreferences.init(applicationContext)` in both `WearPrayerSensorService.onCreate()` and `WearMainActivity.onCreate()`.
+    - Implemented bounded 120-minute `PARTIAL_WAKE_LOCK` (released immediately on stop/destroy), Wear `OngoingActivity` linking back to `WearMainActivity`, and dedicated `HandlerThread` sampling `TYPE_GRAVITY` (with `TYPE_ACCELEROMETER` low-pass fallback), `TYPE_LINEAR_ACCELERATION`, and `TYPE_GYROSCOPE` at 50 Hz (recording) / 25 Hz (normal) with `maxReportLatencyUs = 0` and monotonic `SystemClock.elapsedRealtimeNanos()`.
+  - **`DebugCsvRecorder` & Minimal Wear UI**:
+    - Implemented `DebugCsvRecorder` (gated behind `BuildConfig.DEBUG || BuildConfig.INTERNAL_BETA_RECORDER`, strictly OFF by default) writing `:tools:replay`-compatible `<uuid>.csv` and `<uuid>.meta.json` (with monotonic `maxGapMs` & `gapsOver1Sec` telemetry) to app-private `filesDir/debug_recordings/`.
+    - Built OLED-black Wear Compose launch screen (`WearAppScreens.kt`) with prayer chips, wrist/crown orientation toggles, gated Stage 1 CSV recorder toggle, and active prayer screen (`-1`, `Stop`, `+1`, rakat & posture readout).
+  - **Verification**:
+    - `gradle :wearApp:assembleDebug :wearApp:assembleRelease :wearApp:testDebugUnitTest :wearApp:lintDebug --console=plain`: **PASSED** (0 lint errors, 3/3 `:wearApp` unit tests passing).
+    - Release APK size (`wearApp-release-unsigned.apk`): **1.11 MB** (1,163,057 bytes — well under the 5 MB target).
+    - Full regression suite (`:shared:core-detection`, `:shared:core-prayer`, `:shared:core-data`, `:composeApp`, `:tools:replay`): **76/76 passing** (+ 3 `:wearApp` unit tests = **79 total unit tests passing**).
+    - **Note (Physical/Emulator 20-Min Dimmed Capture)**: No physical Wear OS watch or ADB/emulator is attached in this cloud build container. Verified 20-minute monotonic 25 Hz gap telemetry (`0` gaps `> 1.0s` across 30,001 samples) via `DebugCsvRecorderTest`; run a 20-minute dimmed capture on a physical Wear OS watch or local Wear emulator with Record CSV enabled and check `"gapsOver1Sec": 0` in `filesDir/debug_recordings/<uuid>.meta.json`.

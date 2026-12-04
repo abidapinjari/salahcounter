@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome Mihrab + Crescent vector with transparent background for Wear OngoingActivity -->
+    <path
+        android:pathData="M5,20 L5,11.5 C5,8.5 8.5,5.5 12,3 C15.5,5.5 19,8.5 19,11.5 L19,20 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M12.8,9.2 C10.9,9.2 9.4,10.7 9.4,12.6 C9.4,14.5 10.9,16 12.8,16 C13.6,16 14.3,15.7 14.9,15.2 C13.7,14.9 12.8,13.9 12.8,12.6 C12.8,11.3 13.7,10.3 14.9,10 C14.3,9.5 13.6,9.2 12.8,9.2 Z"
+        android:fillColor="#FFFFFF" />
+</vector>
