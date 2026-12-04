@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Pure OLED black circular tile preview -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M100,0 A100,100 0 1,0 100,200 A100,100 0 1,0 100,0 Z" />
+    <!-- Subtle outer cyan ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M100,8 A92,92 0 1,0 100,192 A92,92 0 1,0 100,8 Z"
+        android:strokeWidth="3"
+        android:strokeColor="#38BDF8" />
+    <!-- Mihrab / prayer arch mark -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74,104 L74,78 Q74,50 100,38 Q126,50 126,78 L126,104 Z"
+        android:strokeWidth="5"
+        android:strokeColor="#38BDF8"
+        android:strokeLineJoin="round" />
+    <!-- Two sujood indicator dots -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M90,82 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M110,82 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <!-- Quick Start pill bar -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M56,124 L144,124 A18,18 0 0,1 144,160 L56,160 A18,18 0 0,1 56,124 Z" />
+</vector>

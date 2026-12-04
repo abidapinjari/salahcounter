@@ -1,0 +1,313 @@
+package com.namazcounter.wear
+
+import com.namazcounter.domain.CalibrationSession
+import com.namazcounter.domain.CalibrationSessionResult
+import com.namazcounter.domain.CaptureSource
+import com.namazcounter.domain.CounterConfidence
+import com.namazcounter.domain.CrownOrientation
+import com.namazcounter.domain.Posture
+import com.namazcounter.domain.PostureCalibrationResult
+import com.namazcounter.domain.Prayer
+import com.namazcounter.domain.PrayerHandStyle
+import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SessionCheckpoint
+import com.namazcounter.domain.Vec3
+import com.namazcounter.domain.WristSide
+import com.namazcounter.wear.haptics.WearHapticEngine
+import com.namazcounter.wear.haptics.WearHapticMode
+import com.namazcounter.wear.session.AccuracyFeedback
+import com.namazcounter.wear.session.InterruptionReason
+import com.namazcounter.wear.session.PrayerSelection
+import com.namazcounter.wear.session.ReviewDraft
+import com.namazcounter.wear.session.WearCalibrationRecord
+import com.namazcounter.wear.session.WearCalibrationStore
+import com.namazcounter.wear.session.WearCheckpointStore
+import com.namazcounter.wear.session.WearCorrectionStore
+import com.namazcounter.wear.session.WearLanguage
+import com.namazcounter.wear.session.WearNavigationController
+import com.namazcounter.wear.session.WearRoute
+import com.namazcounter.wear.session.WearSettingsStore
+import com.namazcounter.wear.session.WearUserSettings
+import com.namazcounter.wear.ui.WearLocalization
+import org.junit.Before
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class WearPhase3BTest {
+
+    @Before
+    fun cleanStores() {
+        WearCheckpointStore.clear()
+        WearCorrectionStore.clearAll()
+        WearCalibrationStore.clear()
+        WearSettingsStore.save(WearUserSettings())
+    }
+
+    @Test
+    fun w3BackStackIsClearedOnStartAndStrictlyLockedAgainstBackAndSwipe() {
+        val nav = WearNavigationController(initialNowMs = 1_000_000L)
+        assertEquals(listOf(WearRoute.W1_PICKER), nav.state.backStack)
+
+        val dhuhr = Prayers.all[1]
+        val startedImmediately = nav.selectPrayer(
+            selection = PrayerSelection(prayer = dhuhr, masbuqOffset = 1),
+            quickStartEnabled = false,
+        )
+        assertFalse(startedImmediately)
+        assertEquals(listOf(WearRoute.W1_PICKER, WearRoute.W2_PRECHECK), nav.state.backStack)
+
+        // START on W2 must clear entire back-stack to [W3_ACTIVE]
+        val confirmed = nav.confirmStartFromW2()
+        assertNotNull(confirmed)
+        assertEquals(listOf(WearRoute.W3_ACTIVE), nav.state.backStack)
+        assertTrue(nav.state.isBackLocked)
+
+        // Back button and swipe-to-dismiss are strictly blocked on W3
+        assertFalse(nav.onBackOrSwipeDismiss())
+        assertEquals(listOf(WearRoute.W3_ACTIVE), nav.state.backStack)
+        assertTrue(nav.state.isBackLocked)
+
+        // Quick Start skips W2 and clears back-stack directly to [W3_ACTIVE]
+        val navQuick = WearNavigationController(initialNowMs = 1_000_000L)
+        val quickStarted = navQuick.selectPrayer(
+            selection = PrayerSelection(prayer = Prayers.all[0]),
+            quickStartEnabled = true,
+        )
+        assertTrue(quickStarted)
+        assertEquals(listOf(WearRoute.W3_ACTIVE), navQuick.state.backStack)
+        assertFalse(navQuick.onBackOrSwipeDismiss())
+    }
+
+    @Test
+    fun checkpointPersistsAcrossProcessKillAndAutoRedirectsToW7WithinTwoHours() {
+        val tStart = 1_700_000_000_000L
+        val checkpoint = SessionCheckpoint(
+            sessionId = "wear-sess-crash-01",
+            prayerId = "isha_fard",
+            prayerName = "Isha",
+            targetRakats = 4,
+            completedRakats = 2,
+            sajdasInCurrent = 1,
+            rukuSeenInCurrent = true,
+            captureSourceKey = CaptureSource.WATCH_WRIST.storageKey,
+            startedAtMs = tStart,
+            updatedAtMs = tStart + 120_000L,
+            sequenceNumber = 7L,
+        )
+        WearCheckpointStore.save(
+            checkpoint = checkpoint,
+            masbuqOffset = 1,
+            taraweehSetIndex = 0,
+        )
+
+        // Simulate cold process restart 30 minutes later (< 2h) -> must auto-redirect to W7
+        val coldRestartNav = WearNavigationController(initialNowMs = tStart + 30L * 60L * 1_000L)
+        assertEquals(WearRoute.W7_INTERRUPTION, coldRestartNav.state.currentRoute)
+        val modal = coldRestartNav.state.interruption
+        assertNotNull(modal)
+        assertEquals(InterruptionReason.RECOVERED_CHECKPOINT, modal.reason)
+        assertEquals("wear-sess-crash-01", modal.checkpoint.sessionId)
+        assertEquals(2, modal.checkpoint.completedRakats)
+        assertEquals(4, modal.checkpoint.targetRakats)
+        assertEquals(1, modal.masbuqOffset)
+
+        // Resume from W7 returns cleanly to locked W3
+        val resumed = coldRestartNav.onResumeFromW7()
+        assertNotNull(resumed)
+        assertEquals(listOf(WearRoute.W3_ACTIVE), coldRestartNav.state.backStack)
+        assertTrue(coldRestartNav.state.isBackLocked)
+
+        // Simulate expired checkpoint (> 2h later) -> auto-clears and opens W1
+        WearCheckpointStore.save(checkpoint = checkpoint)
+        val expiredRestartNav = WearNavigationController(
+            initialNowMs = checkpoint.updatedAtMs + WearCheckpointStore.MAX_RECOVERY_AGE_MS + 60_000L,
+        )
+        assertEquals(WearRoute.W1_PICKER, expiredRestartNav.state.currentRoute)
+        assertNull(expiredRestartNav.state.interruption)
+        assertNull(WearCheckpointStore.loadRecoverable(checkpoint.updatedAtMs + 1_000L))
+    }
+
+    @Test
+    fun calibrationRejectsSub20DegreeSeparationAndPersistsValidAnchors() {
+        // 1. Sub-20 deg colliding postures (QIYAM & RUKU only ~6 deg apart) must be rejected
+        val badCal = CalibrationSession(
+            wrist = WristSide.LEFT,
+            crown = CrownOrientation.CROWN_RIGHT,
+            handStyle = PrayerHandStyle.FOLDED_CHEST,
+        )
+        feedStillHold(badCal, Posture.QIYAM, Vec3(0.0f, 1.0f, 0.0f), startMs = 0L)
+        feedStillHold(badCal, Posture.RUKU, Vec3(0.10f, 0.995f, 0.0f).normalized(), startMs = 10_000L)
+        feedStillHold(badCal, Posture.SAJDA, Vec3(0.0f, 0.0f, -1.0f), startMs = 20_000L)
+        feedStillHold(badCal, Posture.JALSA, Vec3(0.0f, 0.0f, 1.0f), startMs = 30_000L)
+
+        val rejected = badCal.finalize()
+        assertIs<CalibrationSessionResult.Rejected>(rejected)
+        assertTrue(rejected.minPairSeparationDeg < 20f)
+        assertEquals(Posture.QIYAM to Posture.RUKU, rejected.collidingPair)
+
+        // 2. Well-separated 4 postures pass gate and persist across reload via WearCalibrationStore
+        val goodCal = CalibrationSession(
+            wrist = WristSide.RIGHT,
+            crown = CrownOrientation.CROWN_LEFT,
+            handStyle = PrayerHandStyle.HANDS_AT_SIDES,
+        )
+        feedStillHold(goodCal, Posture.QIYAM, Vec3(0.0f, 1.0f, 0.0f), startMs = 0L)
+        feedStillHold(goodCal, Posture.RUKU, Vec3(1.0f, 0.0f, 0.0f), startMs = 10_000L)
+        feedStillHold(goodCal, Posture.SAJDA, Vec3(0.0f, 0.0f, -1.0f), startMs = 20_000L)
+        feedStillHold(goodCal, Posture.JALSA, Vec3(0.0f, 0.0f, 1.0f), startMs = 30_000L)
+
+        val ready = goodCal.finalize()
+        assertIs<CalibrationSessionResult.Ready>(ready)
+        assertTrue(ready.minPairSeparationDeg >= 80f)
+
+        val record = WearCalibrationRecord(
+            anchors = ready.anchors,
+            wristSide = WristSide.RIGHT,
+            crownOrientation = CrownOrientation.CROWN_LEFT,
+            minPairSeparationDeg = ready.minPairSeparationDeg,
+            calibratedAtMs = 1_700_000_500_000L,
+        )
+        WearCalibrationStore.save(record)
+        val reloaded = WearCalibrationStore.load()
+        assertNotNull(reloaded)
+        assertEquals(WristSide.RIGHT, reloaded.wristSide)
+        assertEquals(CrownOrientation.CROWN_LEFT, reloaded.crownOrientation)
+        assertEquals(PrayerHandStyle.HANDS_AT_SIDES, reloaded.anchors.handStyle)
+        assertTrue(reloaded.minPairSeparationDeg >= 80f)
+    }
+
+    @Test
+    fun w4ReviewAdjustmentsCreateNonDestructiveCorrectionEventsAndTransitionToW5() {
+        val nav = WearNavigationController(initialNowMs = 10_000L)
+        val maghrib = Prayers.all[3] // 3 rakats
+        val draft = ReviewDraft(
+            sessionId = "sess-review-42",
+            prayer = maghrib,
+            rawCompletedRakats = 2,
+            adjustedCompletedRakats = 2,
+            targetRakats = 3,
+            confidence = CounterConfidence.UNCERTAIN,
+            missedSujoodWarnings = 1,
+        )
+        nav.onStopPrayerToReview(draft)
+        assertEquals(WearRoute.W4_REVIEW, nav.state.currentRoute)
+
+        // Tap [+], then [+], then [-] on W4
+        nav.adjustReviewRakats(+1, nowMs = 20_000L, eventId = "evt-1")
+        nav.adjustReviewRakats(+1, nowMs = 21_000L, eventId = "evt-2")
+        val updated = nav.adjustReviewRakats(-1, nowMs = 22_000L, eventId = "evt-3")
+        assertNotNull(updated)
+
+        // Raw detected count MUST remain untouched (non-destructive)
+        assertEquals(2, updated.rawCompletedRakats)
+        assertEquals(3, updated.adjustedCompletedRakats)
+        assertEquals(+1, updated.netDelta)
+        assertEquals(AccuracyFeedback.ADJUSTED, updated.accuracyFeedback)
+        assertEquals(3, updated.correctionEvents.size)
+        assertEquals(2, updated.correctionEvents[0].previousCompleted)
+        assertEquals(3, updated.correctionEvents[0].newCompleted)
+        assertEquals(+1, updated.correctionEvents[0].deltaRakats)
+        assertEquals(4, updated.correctionEvents[2].previousCompleted)
+        assertEquals(3, updated.correctionEvents[2].newCompleted)
+        assertEquals(-1, updated.correctionEvents[2].deltaRakats)
+
+        // Save persists CorrectionEvents and transitions to W5 Saved Confirmation
+        val saved = nav.saveReview(nowMs = 25_000L)
+        assertNotNull(saved)
+        assertEquals(WearRoute.W5_SAVED, nav.state.currentRoute)
+        val persistedEvents = WearCorrectionStore.loadForSession("sess-review-42")
+        assertEquals(3, persistedEvents.size)
+        assertEquals(listOf("evt-1", "evt-2", "evt-3"), persistedEvents.map { it.eventId })
+
+        // W5 auto-return lands cleanly on W1
+        nav.onSavedAutoReturn()
+        assertEquals(listOf(WearRoute.W1_PICKER), nav.state.backStack)
+    }
+
+    @Test
+    fun hapticEngineGeneratesExactWaveformsForAllFourModesAndAlerts() {
+        // Silent After-Only: zero vibrations during active prayer
+        assertTrue(
+            WearHapticEngine.waveformForRakat(WearHapticMode.SILENT_AFTER_ONLY, 1, false).isEmpty(),
+        )
+        assertTrue(
+            WearHapticEngine.waveformForRakat(WearHapticMode.SILENT_AFTER_ONLY, 4, true).isEmpty(),
+        )
+
+        // Single Pulse: 1 pulse intermediate, 2 pulses on target reached
+        val singleMid = WearHapticEngine.waveformForRakat(WearHapticMode.SINGLE_PULSE, 2, false)
+        val singleEnd = WearHapticEngine.waveformForRakat(WearHapticMode.SINGLE_PULSE, 4, true)
+        assertEquals(2, singleMid.size)
+        assertEquals(4, singleEnd.size)
+
+        // Count Pulses: exact N pulses (length = 2 * N)
+        val count3 = WearHapticEngine.waveformForRakat(WearHapticMode.COUNT_PULSES, 3, false)
+        val count4Target = WearHapticEngine.waveformForRakat(WearHapticMode.COUNT_PULSES, 4, true)
+        assertEquals(6, count3.size)
+        assertEquals(8, count4Target.size)
+        assertTrue(count4Target.last() > count3.last())
+
+        // End-Only: silent mid-prayer, double pulse at end
+        assertTrue(WearHapticEngine.waveformForRakat(WearHapticMode.END_ONLY, 2, false).isEmpty())
+        assertEquals(4, WearHapticEngine.waveformForRakat(WearHapticMode.END_ONLY, 4, true).size)
+
+        // Warning & confirmation waveforms
+        assertEquals(6, WearHapticEngine.missedSujoodWarningWaveform().size)
+        assertEquals(4, WearHapticEngine.gapAlertWaveform().size)
+        assertEquals(2, WearHapticEngine.stopConfirmWaveform().size)
+        assertEquals(4, WearHapticEngine.savedConfirmWaveform().size)
+    }
+
+    @Test
+    fun fourLanguageParityProvidesLocalizedCopyAndCorrectRtlFlags() {
+        val expectedRtl = mapOf(
+            WearLanguage.EN to false,
+            WearLanguage.AR to true,
+            WearLanguage.HI to false,
+            WearLanguage.UR to true,
+        )
+        for (lang in WearLanguage.entries) {
+            assertEquals(expectedRtl[lang], lang.isRtl, "RTL mismatch for $lang")
+            val s = WearLocalization.forLanguage(lang)
+            assertTrue(s.appTitle.isNotBlank())
+            assertTrue(s.quickStart.isNotBlank())
+            assertTrue(s.fajr.isNotBlank() && s.dhuhr.isNotBlank() && s.asr.isNotBlank())
+            assertTrue(s.maghrib.isNotBlank() && s.isha.isNotBlank() && s.witr.isNotBlank() && s.taraweeh.isNotBlank())
+            assertTrue(s.janazahNote.isNotBlank())
+            assertTrue(s.holdToStop.isNotBlank())
+            assertTrue(s.saveLabel.isNotBlank() && s.discardLabel.isNotBlank())
+            for (mode in WearHapticMode.entries) {
+                assertTrue(s.hapticModeName(mode).isNotBlank())
+            }
+        }
+    }
+
+    private fun feedStillHold(
+        session: CalibrationSession,
+        posture: Posture,
+        gravity: Vec3,
+        startMs: Long,
+    ) {
+        session.startPosture(posture, startMs)
+        // 7 seconds at 25 Hz (every 40ms) -> 176 samples, cleanly past 2s trim and 6s min duration
+        var t = startMs
+        while (t <= startMs + 7_000L) {
+            session.addSample(
+                gx = gravity.x * 9.81f,
+                gy = gravity.y * 9.81f,
+                gz = gravity.z * 9.81f,
+                ax = 0f, ay = 0f, az = 0f,
+                wx = 0f, wy = 0f, wz = 0f,
+                nowMs = t,
+            )
+            t += 40L
+        }
+        val res = session.finishPosture(startMs + 7_000L)
+        assertIs<PostureCalibrationResult.Accepted>(res, "Expected $posture hold to be accepted")
+    }
+}

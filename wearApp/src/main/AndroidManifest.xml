@@ -41,5 +41,19 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Continuous on-device wrist motion sensing (gravity, linear acceleration, and gyroscope at 25-50 Hz) during an active Islamic prayer session to track rakat count while the watch screen is dimmed." />
         </service>
+
+        <service
+            android:name=".tile.WearQuickLaunchTileService"
+            android:description="@string/wear_tile_description"
+            android:exported="true"
+            android:label="@string/wear_tile_label"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/ic_tile_preview" />
+        </service>
     </application>
 </manifest>

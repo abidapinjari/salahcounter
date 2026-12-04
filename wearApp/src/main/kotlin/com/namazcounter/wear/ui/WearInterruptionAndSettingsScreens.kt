@@ -1,0 +1,388 @@
+package com.namazcounter.wear.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.ExperimentalWearFoundationApi
+import androidx.wear.compose.foundation.lazy.AutoCenteringParams
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.foundation.rememberActiveFocusRequester
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.ListHeader
+import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.PositionIndicator
+import androidx.wear.compose.material.Scaffold
+import androidx.wear.compose.material.Switch
+import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.TimeText
+import androidx.wear.compose.material.ToggleChip
+import androidx.wear.compose.material.ToggleChipDefaults
+import com.namazcounter.wear.session.InterruptionModalState
+import com.namazcounter.wear.session.WearSessionUiState
+
+/**
+ * W7: Interruption / Resume Modal on pure `#000000` OLED canvas.
+ * Shown automatically on SensorGap > 1s, call/interruption, or `< 2h` checkpoint recovery on cold start.
+ */
+@OptIn(ExperimentalWearFoundationApi::class)
+@Composable
+fun WearInterruptionModalScreen(
+    modal: InterruptionModalState,
+    onResume: () -> Unit,
+    onReview: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val strings = LocalWearStrings.current
+    val listState = rememberScalingLazyListState()
+    val focusRequester = rememberActiveFocusRequester()
+    val cp = modal.checkpoint
+    val prayerLabel = strings.prayerName(cp.prayerId, cp.prayerName)
+
+    Scaffold(
+        timeText = { TimeText() },
+        positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WearPalette.OledBlack),
+    ) {
+        ScalingLazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollable(
+                    behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+                    focusRequester = focusRequester,
+                )
+                .padding(horizontal = 10.dp),
+            state = listState,
+            autoCentering = AutoCenteringParams(itemIndex = 0),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = strings.interruptionTitle,
+                        style = MaterialTheme.typography.title3,
+                        color = WearPalette.WarningAmber,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("w7_title"),
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = strings.interruptionReasonText(modal.reason),
+                        style = MaterialTheme.typography.caption3,
+                        color = WearPalette.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("w7_reason"),
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "$prayerLabel • ${cp.completedRakats}/${cp.targetRakats}",
+                        style = MaterialTheme.typography.body1,
+                        color = WearPalette.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("w7_checkpoint_summary"),
+                    )
+                }
+            }
+
+            item {
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("w7_resume_button"),
+                    onClick = onResume,
+                    colors = ChipDefaults.primaryChipColors(
+                        backgroundColor = WearPalette.CompletedEmerald,
+                        contentColor = WearPalette.OledBlack,
+                    ),
+                    label = {
+                        Text(
+                            text = strings.resumeLabel,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                )
+            }
+
+            item {
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("w7_review_button"),
+                    onClick = onReview,
+                    colors = ChipDefaults.secondaryChipColors(
+                        backgroundColor = WearPalette.SurfaceElevated,
+                        contentColor = WearPalette.CyanPrimary,
+                    ),
+                    label = {
+                        Text(
+                            text = strings.reviewLabel,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                )
+            }
+
+            item {
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("w7_discard_button"),
+                    onClick = onDiscard,
+                    colors = ChipDefaults.secondaryChipColors(
+                        backgroundColor = WearPalette.SurfaceDark,
+                        contentColor = WearPalette.RecordingRed,
+                    ),
+                    label = {
+                        Text(
+                            text = strings.discardLabel,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * W8: Rotary-scrollable Watch Settings screen on pure `#000000` OLED canvas (`>= 48.dp` targets).
+ * - Haptic mode: Silent After-Only / Single Pulse / Count Pulses / End-Only
+ * - 1-Tap Quick Start toggle (skips W2 Pre-Check)
+ * - Missed Sujood Warning toggle
+ * - 4-language parity selector: EN / AR (RTL) / HI / UR (RTL)
+ * - Wrist & Crown quick orientation controls
+ */
+@OptIn(ExperimentalWearFoundationApi::class)
+@Composable
+fun WearSettingsScreen(
+    state: WearSessionUiState,
+    onCycleHapticMode: () -> Unit,
+    onToggleQuickStart: (Boolean) -> Unit,
+    onToggleMissedSujoodWarning: (Boolean) -> Unit,
+    onCycleLanguage: () -> Unit,
+    onToggleWrist: () -> Unit,
+    onToggleCrown: () -> Unit,
+) {
+    val strings = LocalWearStrings.current
+    val listState = rememberScalingLazyListState()
+    val focusRequester = rememberActiveFocusRequester()
+
+    Scaffold(
+        timeText = { TimeText() },
+        positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WearPalette.OledBlack),
+    ) {
+        ScalingLazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollable(
+                    behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+                    focusRequester = focusRequester,
+                )
+                .padding(horizontal = 8.dp),
+            state = listState,
+            autoCentering = AutoCenteringParams(itemIndex = 1),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            item {
+                ListHeader {
+                    Text(
+                        text = strings.settingsTitle,
+                        style = MaterialTheme.typography.title3,
+                        color = WearPalette.CyanPrimary,
+                    )
+                }
+            }
+
+            // Haptic mode (Silent After-Only / Single Pulse / Count Pulses / End-Only)
+            item {
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("w8_haptic_mode_chip"),
+                    onClick = onCycleHapticMode,
+                    colors = ChipDefaults.primaryChipColors(
+                        backgroundColor = WearPalette.SurfaceDark,
+                        contentColor = WearPalette.TextPrimary,
+                        secondaryContentColor = WearPalette.CyanPrimary,
+                    ),
+                    label = { Text(strings.hapticModeLabel, maxLines = 1, fontWeight = FontWeight.SemiBold) },
+                    secondaryLabel = {
+                        Text(
+                            text = strings.hapticModeName(state.settings.hapticMode),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+
+            // 1-Tap Quick Start (skip W2 Pre-Check)
+            item {
+                ToggleChip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("w8_quick_start_toggle"),
+                    checked = state.settings.quickStartEnabled,
+                    onCheckedChange = onToggleQuickStart,
+                    label = {
+                        Text(
+                            text = strings.quickStartSetting,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = strings.quickStartSub,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    toggleControl = {
+                        Switch(
+                            checked = state.settings.quickStartEnabled,
+                            enabled = true,
+                            modifier = Modifier.semantics {
+                                contentDescription = strings.quickStartSetting
+                            },
+                        )
+                    },
+                    colors = ToggleChipDefaults.toggleChipColors(
+                        checkedStartBackgroundColor = WearPalette.SurfaceElevated,
+                        checkedEndBackgroundColor = WearPalette.CyanDeep,
+                    ),
+                )
+            }
+
+            // Missed Sujood Warning toggle
+            item {
+                ToggleChip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("w8_missed_sujood_toggle"),
+                    checked = state.settings.missedSujoodWarningEnabled,
+                    onCheckedChange = onToggleMissedSujoodWarning,
+                    label = {
+                        Text(
+                            text = strings.missedSujoodSetting,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    toggleControl = {
+                        Switch(
+                            checked = state.settings.missedSujoodWarningEnabled,
+                            enabled = true,
+                            modifier = Modifier.semantics {
+                                contentDescription = strings.missedSujoodSetting
+                            },
+                        )
+                    },
+                    colors = ToggleChipDefaults.toggleChipColors(
+                        checkedStartBackgroundColor = WearPalette.SurfaceElevated,
+                        checkedEndBackgroundColor = WearPalette.CyanDeep,
+                    ),
+                )
+            }
+
+            // 4-Language parity selector (EN / AR-RTL / HI / UR-RTL)
+            item {
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("w8_language_chip"),
+                    onClick = onCycleLanguage,
+                    colors = ChipDefaults.primaryChipColors(
+                        backgroundColor = WearPalette.SurfaceDark,
+                        contentColor = WearPalette.TextPrimary,
+                        secondaryContentColor = WearPalette.CompletedEmerald,
+                    ),
+                    label = { Text(strings.languageLabel, maxLines = 1, fontWeight = FontWeight.SemiBold) },
+                    secondaryLabel = {
+                        Text(
+                            text = state.settings.language.nativeLabel,
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+
+            // Wrist orientation
+            item {
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("w8_wrist_chip"),
+                    onClick = onToggleWrist,
+                    colors = ChipDefaults.secondaryChipColors(backgroundColor = WearPalette.SurfaceDark),
+                    label = {
+                        Text(
+                            text = "${strings.wristLabel}: ${strings.wristName(state.wristSide)}",
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+
+            // Crown orientation
+            item {
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("w8_crown_chip"),
+                    onClick = onToggleCrown,
+                    colors = ChipDefaults.secondaryChipColors(backgroundColor = WearPalette.SurfaceDark),
+                    label = {
+                        Text(
+                            text = "${strings.crownLabel}: ${strings.crownName(state.crownOrientation)}",
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}

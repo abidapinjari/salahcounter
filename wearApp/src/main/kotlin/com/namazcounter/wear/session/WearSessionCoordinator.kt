@@ -1,36 +1,55 @@
 package com.namazcounter.wear.session
 
+import com.namazcounter.domain.CaptureSource
 import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.CrownOrientation
 import com.namazcounter.domain.PostureLabel
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHandStyle
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SessionCheckpoint
 import com.namazcounter.domain.WristSide
 import com.namazcounter.platform.AppPreferences
+import com.namazcounter.wear.haptics.WearHapticMode
 import com.namazcounter.wear.recording.DebugCsvRecorder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.util.UUID
+
+/**
+ * Ambient display state forwarded from [androidx.wear.ambient.AmbientLifecycleObserver]
+ * so W3 Active Prayer renders a low-bit pure `#000000` dimmed face while the screen is dimmed.
+ */
+data class WearAmbientState(
+    val isAmbient: Boolean = false,
+    val isLowBitAmbient: Boolean = false,
+    val doBurnInProtection: Boolean = false,
+)
 
 /**
  * Immutable UI snapshot shared between [com.namazcounter.wear.service.WearPrayerSensorService]
- * and [com.namazcounter.wear.WearMainActivity].
+ * and [com.namazcounter.wear.WearMainActivity] across all screens W1–W8.
  */
 data class WearSessionUiState(
+    val nav: WearNavState = WearNavState(),
+    val settings: WearUserSettings = WearUserSettings(),
+    val calibrationRecord: WearCalibrationRecord? = null,
+    val ambient: WearAmbientState = WearAmbientState(),
+    val masbuqOffset: Int = 0,
     val isTracking: Boolean = false,
+    val activeSessionId: String = "",
     val activePrayer: Prayer = Prayers.all.first(),
+    val isTaraweehSession: Boolean = false,
+    val taraweehSetIndex: Int = 1,
     val completedRakats: Int = 0,
     val targetRakats: Int = 2,
     val sajdasInCurrent: Int = 0,
     val currentPosture: PostureLabel = PostureLabel.UNKNOWN,
     val confidence: CounterConfidence = CounterConfidence.HIGH,
     val missedSujoodWarnings: Int = 0,
-    val wristSide: WristSide = WristSide.LEFT,
-    val crownOrientation: CrownOrientation = CrownOrientation.CROWN_RIGHT,
-    val handStyle: PrayerHandStyle = PrayerHandStyle.FOLDED_CHEST,
     val debugRecorderAvailable: Boolean = DebugCsvRecorder.isFeatureAvailable,
     val debugRecorderEnabled: Boolean = false, // Strictly OFF by default
     val isActivelyRecordingCsv: Boolean = false,
@@ -41,32 +60,32 @@ data class WearSessionUiState(
     val maxGapMs: Long = 0L,
     val gapsOver1Sec: Int = 0,
     val elapsedMs: Long = 0L,
-)
+) {
+    val wristSide: WristSide get() = settings.wristSide
+    val crownOrientation: CrownOrientation get() = settings.crownOrientation
+    val handStyle: PrayerHandStyle get() = settings.handStyle
+}
 
 /**
- * Thread-safe coordinator bridging the Wear Foreground Service and Compose UI.
- * All persisted settings flow through [AppPreferences] (initialized in both Service and Activity).
+ * Thread-safe coordinator bridging the Wear Foreground Service, WearNavigationController,
+ * AppPreferences persistence, and Compose UI (W1–W8).
  */
 object WearSessionCoordinator {
-    private const val KEY_WRIST_SIDE = "wear_wrist_side"
-    private const val KEY_CROWN_ORIENTATION = "wear_crown_orientation"
-    private const val KEY_HAND_STYLE = "wear_hand_style"
     private const val KEY_DEBUG_CSV_ENABLED = "wear_debug_csv_enabled"
 
-    private val _state = MutableStateFlow(WearSessionUiState())
+    private val navController = WearNavigationController()
+    private val _state = MutableStateFlow(WearSessionUiState(nav = navController.state))
     val state: StateFlow<WearSessionUiState> = _state.asStateFlow()
 
     @Volatile
     private var adjustHandler: ((Int) -> Unit)? = null
 
-    fun loadPreferences(filesDir: File) {
-        val wrist = WristSide.fromStorageKey(AppPreferences.getString(KEY_WRIST_SIDE, WristSide.LEFT.storageKey))
-        val crown = CrownOrientation.fromStorageKey(
-            AppPreferences.getString(KEY_CROWN_ORIENTATION, CrownOrientation.CROWN_RIGHT.storageKey)
-        )
-        val hand = PrayerHandStyle.fromStorageKey(
-            AppPreferences.getString(KEY_HAND_STYLE, PrayerHandStyle.FOLDED_CHEST.storageKey)
-        )
+    @Volatile
+    private var initializedOnColdStart = false
+
+    fun loadPreferences(filesDir: File, nowMs: Long = System.currentTimeMillis()) {
+        val loadedSettings = WearSettingsStore.load()
+        val calibration = WearCalibrationStore.load()
         val recorderAvailable = DebugCsvRecorder.isFeatureAvailable
         val recorderEnabled = if (recorderAvailable) {
             AppPreferences.getBoolean(KEY_DEBUG_CSV_ENABLED, false)
@@ -75,11 +94,16 @@ object WearSessionCoordinator {
         }
         val savedCount = DebugCsvRecorder(filesDir).savedRecordingCount()
 
-        _state.update {
-            it.copy(
-                wristSide = wrist,
-                crownOrientation = crown,
-                handStyle = hand,
+        if (!initializedOnColdStart && !_state.value.isTracking) {
+            initializedOnColdStart = true
+            navController.initialize(nowMs)
+        }
+
+        _state.update { current ->
+            current.copy(
+                nav = navController.state,
+                settings = loadedSettings,
+                calibrationRecord = calibration,
                 debugRecorderAvailable = recorderAvailable,
                 debugRecorderEnabled = recorderEnabled,
                 savedRecordingsCount = savedCount,
@@ -87,20 +111,78 @@ object WearSessionCoordinator {
         }
     }
 
+    fun updateAmbientState(ambient: WearAmbientState) {
+        _state.update { it.copy(ambient = ambient) }
+    }
+
+    fun cycleMasbuqOffset() {
+        _state.update { it.copy(masbuqOffset = (it.masbuqOffset + 1) % 4) }
+    }
+
+    fun cycleWitrRakats() {
+        updateSettings { it.copy(witrRakats = if (it.witrRakats == 3) 1 else 3) }
+    }
+
+    fun cycleTaraweehSetSize() {
+        updateSettings { it.copy(taraweehSetSize = if (it.taraweehSetSize == 2) 4 else 2) }
+    }
+
+    fun adjustCustomRakats(delta: Int) {
+        updateSettings { it.copy(customRakats = (it.customRakats + delta).coerceIn(1, 12)) }
+    }
+
+    fun setHapticMode(mode: WearHapticMode) {
+        updateSettings { it.copy(hapticMode = mode) }
+    }
+
+    fun cycleHapticMode() {
+        updateSettings { it.copy(hapticMode = it.hapticMode.next()) }
+    }
+
+    fun setQuickStartEnabled(enabled: Boolean) {
+        updateSettings { it.copy(quickStartEnabled = enabled) }
+    }
+
+    fun setMissedSujoodWarningEnabled(enabled: Boolean) {
+        updateSettings { it.copy(missedSujoodWarningEnabled = enabled) }
+    }
+
+    fun setLanguage(language: WearLanguage) {
+        updateSettings { it.copy(language = language) }
+    }
+
+    fun cycleLanguage() {
+        updateSettings { it.copy(language = it.language.next()) }
+    }
+
+    fun setWristSide(wristSide: WristSide) {
+        updateSettings { it.copy(wristSide = wristSide) }
+    }
+
+    fun setCrownOrientation(crownOrientation: CrownOrientation) {
+        updateSettings { it.copy(crownOrientation = crownOrientation) }
+    }
+
+    fun setHandStyle(handStyle: PrayerHandStyle) {
+        updateSettings { it.copy(handStyle = handStyle) }
+    }
+
     fun toggleWristSide() {
-        val next = if (_state.value.wristSide == WristSide.LEFT) WristSide.RIGHT else WristSide.LEFT
-        AppPreferences.setString(KEY_WRIST_SIDE, next.storageKey)
-        _state.update { it.copy(wristSide = next) }
+        updateSettings {
+            it.copy(wristSide = if (it.wristSide == WristSide.LEFT) WristSide.RIGHT else WristSide.LEFT)
+        }
     }
 
     fun toggleCrownOrientation() {
-        val next = if (_state.value.crownOrientation == CrownOrientation.CROWN_RIGHT) {
-            CrownOrientation.CROWN_LEFT
-        } else {
-            CrownOrientation.CROWN_RIGHT
+        updateSettings {
+            it.copy(
+                crownOrientation = if (it.crownOrientation == CrownOrientation.CROWN_RIGHT) {
+                    CrownOrientation.CROWN_LEFT
+                } else {
+                    CrownOrientation.CROWN_RIGHT
+                },
+            )
         }
-        AppPreferences.setString(KEY_CROWN_ORIENTATION, next.storageKey)
-        _state.update { it.copy(crownOrientation = next) }
     }
 
     fun setDebugRecorderEnabled(enabled: Boolean) {
@@ -108,6 +190,116 @@ object WearSessionCoordinator {
         AppPreferences.setBoolean(KEY_DEBUG_CSV_ENABLED, enabled)
         _state.update { it.copy(debugRecorderEnabled = enabled) }
     }
+
+    private fun updateSettings(transform: (WearUserSettings) -> WearUserSettings) {
+        val next = transform(_state.value.settings)
+        WearSettingsStore.save(next)
+        _state.update { it.copy(settings = next) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Navigation Intents (W1 – W8)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Selects a prayer from W1. Returns `true` if 1-Tap Quick Start is enabled and caller should
+     * immediately start the Foreground Service on W3 without pausing on W2.
+     */
+    fun onSelectPrayerFromW1(selection: PrayerSelection): Boolean {
+        updateSettings { it.copy(lastPrayerId = selection.prayer.id) }
+        val startImmediately = navController.selectPrayer(
+            selection = selection,
+            quickStartEnabled = _state.value.settings.quickStartEnabled,
+        )
+        syncNav()
+        return startImmediately
+    }
+
+    fun onConfirmStartFromW2(): PrayerSelection? {
+        val selection = navController.confirmStartFromW2()
+        syncNav()
+        return selection
+    }
+
+    fun openCalibration() {
+        navController.openCalibration()
+        syncNav()
+    }
+
+    fun openSettings() {
+        navController.openSettings()
+        syncNav()
+    }
+
+    fun onBackOrSwipeDismiss(): Boolean {
+        val consumed = navController.onBackOrSwipeDismiss()
+        syncNav()
+        return consumed
+    }
+
+    fun onCalibrationSaved(record: WearCalibrationRecord) {
+        WearCalibrationStore.save(record)
+        updateSettings {
+            it.copy(
+                wristSide = record.wristSide,
+                crownOrientation = record.crownOrientation,
+                handStyle = record.anchors.handStyle,
+            )
+        }
+        navController.onCalibrationComplete()
+        _state.update {
+            it.copy(
+                calibrationRecord = record,
+                nav = navController.state,
+            )
+        }
+    }
+
+    fun onResumeFromW7(): InterruptionModalState? {
+        val modal = navController.onResumeFromW7()
+        syncNav()
+        return modal
+    }
+
+    fun onReviewFromW7() {
+        navController.onReviewFromW7()
+        syncNav()
+    }
+
+    fun onDiscardFromW7() {
+        navController.onDiscardFromW7()
+        syncNav()
+    }
+
+    fun onAdjustReviewRakats(delta: Int) {
+        navController.adjustReviewRakats(delta)
+        syncNav()
+    }
+
+    fun onSetReviewAccuracy(feedback: AccuracyFeedback) {
+        navController.setReviewAccuracy(feedback)
+        syncNav()
+    }
+
+    fun onSaveReview(): ReviewDraft? {
+        val saved = navController.saveReview()
+        syncNav()
+        return saved
+    }
+
+    fun onDiscardReview() {
+        navController.discardReview()
+        syncNav()
+    }
+
+    fun onSavedAutoReturn() {
+        navController.onSavedAutoReturn()
+        syncNav()
+    }
+
+    // -------------------------------------------------------------------------
+    // Service Callbacks
+    // -------------------------------------------------------------------------
 
     fun registerAdjustHandler(handler: ((Int) -> Unit)?) {
         adjustHandler = handler
@@ -118,15 +310,34 @@ object WearSessionCoordinator {
     }
 
     fun onSessionStarted(
+        sessionId: String,
         prayer: Prayer,
+        initialCompleted: Int,
+        masbuqOffset: Int,
+        isTaraweeh: Boolean,
+        taraweehSetIndex: Int,
         isRecordingCsv: Boolean,
         recordingUuid: String?,
     ) {
+        navController.enterActiveSession(
+            PrayerSelection(
+                prayer = prayer,
+                masbuqOffset = masbuqOffset,
+                isTaraweeh = isTaraweeh,
+                taraweehSetSize = prayer.rakats,
+                taraweehSetIndex = taraweehSetIndex,
+            ),
+        )
         _state.update {
             it.copy(
+                nav = navController.state,
                 isTracking = true,
+                activeSessionId = sessionId,
                 activePrayer = prayer,
-                completedRakats = 0,
+                masbuqOffset = masbuqOffset,
+                isTaraweehSession = isTaraweeh,
+                taraweehSetIndex = taraweehSetIndex,
+                completedRakats = initialCompleted,
                 targetRakats = prayer.rakats,
                 sajdasInCurrent = 0,
                 currentPosture = PostureLabel.UNKNOWN,
@@ -170,12 +381,57 @@ object WearSessionCoordinator {
         }
     }
 
-    fun onSessionStopped(
-        lastRecordingUuid: String?,
-        savedRecordingsCount: Int,
+    fun onTaraweehSetAdvanced(
+        newSessionId: String,
+        newSetIndex: Int,
+        targetRakats: Int,
     ) {
         _state.update {
             it.copy(
+                activeSessionId = newSessionId,
+                taraweehSetIndex = newSetIndex,
+                completedRakats = 0,
+                targetRakats = targetRakats,
+                sajdasInCurrent = 0,
+                currentPosture = PostureLabel.UNKNOWN,
+                confidence = CounterConfidence.HIGH,
+                missedSujoodWarnings = 0,
+            )
+        }
+    }
+
+    fun onSensorGapDetected(
+        checkpoint: SessionCheckpoint,
+        masbuqOffset: Int,
+        taraweehSetIndex: Int,
+    ) {
+        navController.onSessionInterrupted(
+            reason = InterruptionReason.SENSOR_GAP,
+            checkpoint = checkpoint,
+            masbuqOffset = masbuqOffset,
+            taraweehSetIndex = taraweehSetIndex,
+        )
+        _state.update {
+            it.copy(
+                nav = navController.state,
+                isTracking = false,
+                confidence = CounterConfidence.UNCERTAIN,
+            )
+        }
+    }
+
+    fun onSessionStoppedForReview(
+        reviewDraft: ReviewDraft?,
+        lastRecordingUuid: String?,
+        savedRecordingsCount: Int,
+        routeToReview: Boolean,
+    ) {
+        if (routeToReview && reviewDraft != null) {
+            navController.onStopPrayerToReview(reviewDraft)
+        }
+        _state.update {
+            it.copy(
+                nav = navController.state,
                 isTracking = false,
                 isActivelyRecordingCsv = false,
                 activeRecordingUuid = null,
@@ -183,5 +439,25 @@ object WearSessionCoordinator {
                 savedRecordingsCount = savedRecordingsCount,
             )
         }
+    }
+
+    /** Convenience helper for building a checkpoint from current UI state if interrupted externally. */
+    fun buildFallbackCheckpoint(nowMs: Long = System.currentTimeMillis()): SessionCheckpoint {
+        val s = _state.value
+        return SessionCheckpoint(
+            sessionId = s.activeSessionId.ifBlank { UUID.randomUUID().toString() },
+            prayerId = s.activePrayer.id,
+            prayerName = s.activePrayer.name,
+            targetRakats = s.targetRakats,
+            completedRakats = s.completedRakats,
+            sajdasInCurrent = s.sajdasInCurrent,
+            captureSourceKey = CaptureSource.WATCH_WRIST.storageKey,
+            startedAtMs = (nowMs - s.elapsedMs).coerceAtLeast(0L),
+            updatedAtMs = nowMs,
+        )
+    }
+
+    private fun syncNav() {
+        _state.update { it.copy(nav = navController.state) }
     }
 }

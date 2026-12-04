@@ -107,17 +107,28 @@ dependencies {
     implementation(project(":shared:core-prayer"))
     implementation(project(":shared:core-data"))
 
-    // Lean Wear OS Compose + OngoingActivity + Wear Data Layer SDK
+    // Lean Wear OS Compose + OngoingActivity + Tiles (CallbackToFutureAdapter, zero Guava bloat) + Wear Data Layer SDK
     implementation(libs.wear.compose.foundation)
     implementation(libs.wear.compose.material)
     implementation(libs.androidx.wear)
     implementation(libs.androidx.wear.ongoing)
+    implementation(libs.wear.tiles) {
+        exclude(group = "com.google.guava", module = "guava")
+    }
+    implementation(libs.wear.protolayout) {
+        exclude(group = "com.google.guava", module = "guava")
+    }
+    implementation(libs.wear.protolayout.material) {
+        exclude(group = "com.google.guava", module = "guava")
+    }
+    implementation(libs.androidx.concurrent.futures)
     implementation(libs.play.services.wearable)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.fragment)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(kotlin("test-junit"))
 }

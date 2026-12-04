@@ -25,6 +25,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep Wear OngoingActivity and Service classes referenced from manifest
+# Keep Wear OngoingActivity, TileService, and Service classes referenced from manifest
 -keep class com.namazcounter.wear.WearMainActivity { *; }
 -keep class com.namazcounter.wear.service.WearPrayerSensorService { *; }
+-keep class com.namazcounter.wear.tile.WearQuickLaunchTileService { *; }
