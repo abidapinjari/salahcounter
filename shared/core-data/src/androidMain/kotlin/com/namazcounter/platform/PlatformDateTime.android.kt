@@ -10,3 +10,5 @@ actual fun formatHistoryDateTime(timestampMillis: Long): Pair<String, String> {
     val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
     return dateFmt.format(date) to timeFmt.format(date)
 }
+
+actual fun currentTimeMillis(): Long = System.currentTimeMillis()

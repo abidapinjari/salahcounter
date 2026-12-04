@@ -14,5 +14,3 @@ expect fun CameraPoseView(
     useFrontCamera: Boolean,
     onPose: (PoseFrame?) -> Unit,
 )
-
-expect fun currentTimeMillis(): Long

@@ -4,7 +4,12 @@
 - **Repository / Git**: Branch `main`, remote `origin` (`git@github.com:abidapinjari/salahcounter.git`) configured with `~/.ssh/salahcounter`.
 - **Working Tree State**: Clean after initial commit and push to `origin/main`.
 - **Architecture Summary**:
-  - `:composeApp`: Kotlin Multiplatform Compose application.
+  - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`).
+  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`).
+  - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`).
+  - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)`.
+  - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer`.
+  - `:app`: Android application entry module.
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
@@ -495,5 +500,35 @@
     - `gradle :app:bundleRelease`: **PASSED** (generated unsigned `app-release.aab` with `:pose_model` asset pack and logged missing-signing warning).
     - `gradle :app:assembleRelease -PbundleModel=true`: **PASSED** (generated R8-minified `app-release-unsigned.apk` with bundled model).
     - **Not run in Linux cloud environment (run locally on macOS / Android device)**: `:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:iosSimulatorArm64Test`, `xcodebuild` (requires macOS/Xcode), on-device install/camera check of release APK (requires ADB/device), and `git update-index --chmod=+x gradlew` (no `.git` directory in cloud workspace).
-
-
+- **2026-12-03 (Phase 1A — Zero-Bloat Shared Core Extraction)**:
+  - **Gradle & Version Catalog**:
+    - Added `serialization = "1.8.1"`, `kotlinx-serialization-json`, and `kotlinSerialization` plugin to `gradle/libs.versions.toml` and root `build.gradle.kts`.
+    - Included `:shared:core-detection`, `:shared:core-prayer`, and `:shared:core-data` in `settings.gradle.kts` using AGP 9.1.1 `com.android.kotlin.multiplatform.library` (`compileSdk = 36`, `minSdk = 26`, `withHostTest {}`, `JVM_17`) + `iosX64` / `iosArm64` / `iosSimulatorArm64`.
+  - **Module Extraction (Zero Domain Check Relaxation, Preserving `com.namazcounter.domain` / `com.namazcounter.platform` Packages)**:
+    - `:shared:core-detection` (100% pure Kotlin stdlib): moved `Landmark`/`PoseFrame`/`PoseIndex`/`Posture` (`DetectionModels.kt`), `Posture.kt`, `PersonFitting.kt`, `SensorFusion.kt`; added v2 contracts `CaptureSource`, `WristSide`, `CrownOrientation`, `PrayerHandStyle`, `PostureLabel` (+ `toUiPosture()`), `CalibrationTemplates`, `CanonicalMotionSample`, `SensorGapDetector` (`DetectionV2Contracts.kt`).
+    - `:shared:core-prayer` (100% pure Kotlin stdlib + `:shared:core-detection`): moved `Prayer`/`Prayers` (`PrayerCatalog.kt`), `RakatCounter.kt`; added v2 contracts `SessionConfig`, `RecognitionSnapshot`, `EngineStepResult`, `PrayerSessionResult`, `PrayerRecognitionEngine` (`PrayerEngineV2.kt`).
+    - `:shared:core-data` (`:shared:core-detection` + `:shared:core-prayer` + coroutines + `kotlinx-serialization-json`): moved `PrayerSession.kt`, `PrayerHistory.kt` (`reloadFromStorage()` made public for cross-module tests), `AppPreferences` (`expect`/Android/iOS), `PlatformDateTime` (`expect`/Android/iOS, now owning `currentTimeMillis()` moved out of `CameraPoseView`); added `@Serializable` v2 contracts `CalibrationProfile`, `SessionCheckpoint`, `CorrectionEvent`, `SyncEnvelope<T>`, and `SyncDeduplicator` (`DataV2Contracts.kt`). Verified merged Android manifest has no `<activity>` and no camera `<uses-feature>`.
+    - Wired `api(project(":shared:core-detection"))`, `api(project(":shared:core-prayer"))`, and `api(project(":shared:core-data"))` in `composeApp/build.gradle.kts` (and iOS framework `export(...)`), deleted moved duplicates from `:composeApp`, and resolved 4 cross-module nullable smart casts in `App.kt` and `SensorDebugOverlay.kt`.
+  - **Verification**:
+    - `gradle :shared:core-detection:testAndroidHostTest :shared:core-prayer:testAndroidHostTest :shared:core-data:testAndroidHostTest :composeApp:testAndroidHostTest --console=plain`: **PASSED (60 total unit tests: 48 existing in `:composeApp` + 5 in `:shared:core-detection` + 3 in `:shared:core-prayer` + 4 in `:shared:core-data`, 0 failures, 0 errors, 0 skipped)**.
+    - `gradle :app:assembleDebug :app:assembleRelease :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosX64 --console=plain`: **PASSED** (Android debug & R8-minified release APKs with `lintVitalRelease` + all 4 KMP modules compiled across all 3 iOS targets).
+    - Verified pure stdlib boundary on `:shared:core-detection` and `:shared:core-prayer` (zero `kotlinx.*`, `compose.*`, `android.*`, `platform.*`, or `@Serializable` references) and clean `:shared:core-data` merged manifest.
+- **2026-12-04 (Phase 1B/2 — Additive Safe FSM, Watch Angular Classifier & Pure JVM Replay Harness)**:
+  - **`:shared:core-prayer` (`RakatCounter.kt`, `PrayerEngineV2.kt`, `WatchPrayerRecognitionEngine.kt`)**:
+    - Preserved legacy `onPosture(p: Posture): CounterState` untouched and added timestamp-aware `onPosture(p: Posture, nowMs: Long): CounterState` with additive safety guards: 25s Ruku-return expiry in Qiyam (`RUKU_QIYAM_EXPIRY_MS = 25_000L`), explicit 2.5s post-rakat Tashahhud sitting lock (`TASHAHHUD_LOCK_MS = 2_500L`, keeping `qiyamSeenInCurrent = false`), `MissedSujoodWarning` + `CounterConfidence.UNCERTAIN` when standing in Qiyam after 1 Sajda with Ruku seen (and clean Sujood al-Tilawah ignore without Ruku), opt-in `allowRiseRearm: Boolean = false` (true for Watch IMU, false for Camera/Phone) via `onTransition(durationMs >= 400ms, isUpwardRise = true)` within `60_000 ms` of `sujud1ExitMs`, non-promoting `stopSession()`, and `freezeOnGap()`.
+    - Converted `PrayerRecognitionEngine` to a synchronous interface (preserving `PrayerRecognitionEngine(config)` factory compatibility) and implemented synchronous `WatchPrayerRecognitionEngine` with zero barometer/altimeter dependency.
+  - **`:shared:core-detection` (`DetectionV2Contracts.kt`, `WatchAngularClassifier.kt`)**:
+    - Implemented `normalizeWristGravity(gx, gy, gz, wrist, crown)` (canonical left-wrist, crown-right unit vector invariant to `m/s²` vs `g`).
+    - Upgraded zero-allocation `SensorGapDetector` (`delta > 1_000 ms` or `< 10 Hz` sustained `> 2_000 ms`).
+    - Implemented fixed-ring-buffer `WindowedMotionFeatures` + `CalibratedAngularClassifier` (25° entry / 32° exit hysteresis, zero per-sample heap allocations, zero barometer/altimeter dependency) and 4-posture `CalibrationSession` (6–8s holds, 2s entry trim, stillness variance/motion rejection, `< 20°` pairwise anchor separation gate).
+  - **`:tools:replay` (Pure Kotlin JVM Module)**:
+    - Added `jvm()` targets (`JVM_17`) to `:shared:core-detection` and `:shared:core-prayer` and created pure Kotlin JVM module `:tools:replay` depending ONLY on those two modules (+ `kotlin("test")`).
+    - Implemented zero-dependency `.csv` + `.meta.json` loader (`ReplayLoader.kt`), batch session metrics (`ReplayRunner.kt`: exact-session accuracy, false extras, misses), and 50Hz→25Hz downsampling ablation runner + `ReplayHarnessTest.kt`.
+  - **Expanded `commonTest` Coverage (14 new `commonTest` + 2 `:tools:replay` tests)**:
+    - `:shared:core-detection/WatchSensorPipelineTest.kt` (4 tests): wrist/crown normalization, gap + `<10Hz` detector, 25°/32° hysteresis, calibration session trim/variance/20° separation gate.
+    - `:shared:core-prayer/RakatCounterSafetyTest.kt` (8 tests): 25s Ruku expiry, 2.5s Tashahhud lock, MissedSujoodWarning + UNCERTAIN, Sujood al-Tilawah ignore, opt-in rise-rearm vs opt-out, non-promoting `stopSession()`, `freezeOnGap()`, and end-to-end `WatchPrayerRecognitionEngine`.
+    - `:shared:core-data/DataV2ContractsTest.kt` (+2 tests): sequential `CorrectionEvent` audit trail and idempotent `SyncEnvelope` Watch/Phone replay deduplication.
+  - **Verification**:
+    - `gradle :shared:core-detection:testAndroidHostTest :shared:core-prayer:testAndroidHostTest :shared:core-data:testAndroidHostTest :composeApp:testAndroidHostTest :tools:replay:test --console=plain`: **PASSED (76 total unit tests: all 48 untouched `:composeApp` tests + 9 `:shared:core-detection` + 11 `:shared:core-prayer` + 6 `:shared:core-data` + 2 `:tools:replay`, 0 failures, 0 errors, 0 skipped)**.
+    - `gradle :app:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 :shared:core-detection:jvmTest :shared:core-prayer:jvmTest --console=plain`: **PASSED**.
+    - Verified zero barometer/altimeter usage in Watch recognition rules and pure Kotlin stdlib purity (`PURE_STDLIB_OK`) in `:shared:core-detection` and `:shared:core-prayer`.

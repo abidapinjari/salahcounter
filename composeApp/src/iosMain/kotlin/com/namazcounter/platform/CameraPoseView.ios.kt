@@ -25,8 +25,6 @@ import androidx.compose.ui.unit.sp
 import com.namazcounter.domain.PoseFrame
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.AVFoundation.*
-import platform.Foundation.NSDate
-import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
 
@@ -58,8 +56,6 @@ private fun makeSimulatedPoseFrame(
     landmarks[PoseIndex.RIGHT_ANKLE] = Landmark(ankle.first + 0.08f, ankle.second, visibility = 0.9f)
     return PoseFrame(landmarks, nowMs)
 }
-
-actual fun currentTimeMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable

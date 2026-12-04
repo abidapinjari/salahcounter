@@ -18,3 +18,7 @@ dependencyResolutionManagement {
 include(":app")
 include(":composeApp")
 include(":pose_model")
+include(":shared:core-detection")
+include(":shared:core-prayer")
+include(":shared:core-data")
+include(":tools:replay")

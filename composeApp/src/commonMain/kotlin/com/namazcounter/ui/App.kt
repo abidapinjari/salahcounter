@@ -1338,11 +1338,12 @@ private fun SessionScreen(
                         timestampMs = snapshot.timestampMs
                     )
                 }
-                if (updatedStatus.healthWarning != lastLoggedHealthWarn && updatedStatus.healthWarning != null) {
-                    lastLoggedHealthWarn = updatedStatus.healthWarning
+                val healthWarning = updatedStatus.healthWarning
+                if (healthWarning != lastLoggedHealthWarn && healthWarning != null) {
+                    lastLoggedHealthWarn = healthWarning
                     debugLogs = debugLogBuffer.add(
                         category = "HEALTH",
-                        message = updatedStatus.healthWarning,
+                        message = healthWarning,
                         timestampMs = snapshot.timestampMs
                     )
                 }

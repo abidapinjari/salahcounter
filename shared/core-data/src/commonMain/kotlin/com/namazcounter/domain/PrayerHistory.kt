@@ -221,7 +221,7 @@ object PrayerHistoryRepository {
     }
 
     /** Forces a fresh reload from underlying local storage (useful for persistence verification). */
-    internal fun reloadFromStorage() {
+    fun reloadFromStorage() {
         isLoaded = false
         ensureLoaded()
     }

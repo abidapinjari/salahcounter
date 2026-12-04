@@ -24,11 +24,17 @@ kotlin {
         it.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
+            export(project(":shared:core-detection"))
+            export(project(":shared:core-prayer"))
+            export(project(":shared:core-data"))
         }
     }
 
     sourceSets {
         commonMain.dependencies {
+            api(project(":shared:core-detection"))
+            api(project(":shared:core-prayer"))
+            api(project(":shared:core-data"))
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.material3)

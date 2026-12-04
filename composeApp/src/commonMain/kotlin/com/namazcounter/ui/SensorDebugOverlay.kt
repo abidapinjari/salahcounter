@@ -384,10 +384,12 @@ fun SensorDebugOverlay(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            val pitchDeg = snap.rotationPitchDeg
+                            val rollDeg = snap.rotationRollDeg
                             DebugMetricChip(
                                 title = "Rotation",
-                                value = if (snap.rotationPitchDeg != null && snap.rotationRollDeg != null) {
-                                    "P ${snap.rotationPitchDeg.roundToInt()}° / R ${snap.rotationRollDeg.roundToInt()}°"
+                                value = if (pitchDeg != null && rollDeg != null) {
+                                    "P ${pitchDeg.roundToInt()}° / R ${rollDeg.roundToInt()}°"
                                 } else {
                                     "N/A"
                                 }
@@ -405,12 +407,13 @@ fun SensorDebugOverlay(
                                     null -> AppTheme.AccentRose
                                 }
                             )
+                            val lightLux = snap.lightLux
                             DebugMetricChip(
                                 title = "Light",
-                                value = snap.lightLux?.let { "${it.roundToInt()} lux" } ?: "N/A",
+                                value = lightLux?.let { "${it.roundToInt()} lux" } ?: "N/A",
                                 valueColor = when {
-                                    snap.lightLux == null -> AppTheme.AccentRose
-                                    snap.lightLux < 15f -> AppTheme.ElectricBlueTop
+                                    lightLux == null -> AppTheme.AccentRose
+                                    lightLux < 15f -> AppTheme.ElectricBlueTop
                                     else -> AppTheme.SanctuaryGold
                                 }
                             )
