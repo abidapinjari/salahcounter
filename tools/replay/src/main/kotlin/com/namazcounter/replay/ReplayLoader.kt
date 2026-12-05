@@ -83,12 +83,15 @@ object ReplayLoader {
     }
 
     /**
-     * Parses a `.meta.json` object containing session metadata and optional calibrated posture anchors.
+     * Parses a `.meta.json` object containing session metadata, participant ID, and optional calibrated posture anchors.
      */
     fun parseMetaJson(content: String, fallbackSessionId: String = "session"): ReplayMetadata {
         val sessionId = extractString(content, "sessionId")
             ?: extractString(content, "session_id")
             ?: fallbackSessionId
+        val participantId = extractString(content, "participantId")
+            ?: extractString(content, "participant_id")
+            ?: "P01"
         val prayerId = extractString(content, "prayerId")
             ?: extractString(content, "prayer_id")
             ?: "fajr_fard"
@@ -113,6 +116,14 @@ object ReplayLoader {
         val nominalHz = extractInt(content, "nominalHz")
             ?: extractInt(content, "sample_rate_hz")
             ?: 50
+        val expectedMissedSujoodWarnings = extractInt(content, "expectedMissedSujoodWarnings")
+            ?: extractInt(content, "expected_missed_sujood_warnings")
+        val expectUncertainConfidence = extractBoolean(content, "expectUncertainConfidence")
+            ?: extractBoolean(content, "expect_uncertain_confidence")
+            ?: false
+        val expectGapEvents = extractBoolean(content, "expectGapEvents")
+            ?: extractBoolean(content, "expect_gap_events")
+            ?: false
 
         val qiyam = extractVec3(content, "qiyam")
         val ruku = extractVec3(content, "ruku")
@@ -132,6 +143,7 @@ object ReplayLoader {
 
         return ReplayMetadata(
             sessionId = sessionId,
+            participantId = participantId,
             prayerId = prayerId,
             prayerName = prayerName,
             targetRakats = targetRakats,
@@ -140,6 +152,9 @@ object ReplayLoader {
             crownOrientation = crownOrientation,
             handStyle = handStyle,
             nominalHz = nominalHz,
+            expectedMissedSujoodWarnings = expectedMissedSujoodWarnings,
+            expectUncertainConfidence = expectUncertainConfidence,
+            expectGapEvents = expectGapEvents,
             anchors = anchors,
         )
     }
@@ -152,6 +167,11 @@ object ReplayLoader {
     private fun extractInt(json: String, key: String): Int? {
         val regex = Regex("\"$key\"\\s*:\\s*(-?\\d+)")
         return regex.find(json)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    private fun extractBoolean(json: String, key: String): Boolean? {
+        val regex = Regex("\"$key\"\\s*:\\s*(true|false)")
+        return regex.find(json)?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
     }
 
     private fun extractVec3(json: String, key: String): Vec3? {

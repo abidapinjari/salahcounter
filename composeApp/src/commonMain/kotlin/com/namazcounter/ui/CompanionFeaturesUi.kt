@@ -320,6 +320,7 @@ fun MasbuqOffsetSelectorRow(
     onSelectOffset: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -332,13 +333,17 @@ fun MasbuqOffsetSelectorRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Masbuq Offset",
+                text = strings.masbuqOffsetLabel,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = AppTheme.TextPrimary,
             )
             Text(
-                text = if (selectedOffset == 0) "Start from 1st Rakat" else "Joined late • Start from Rakat ${selectedOffset + 1}",
+                text = if (selectedOffset == 0) {
+                    strings.masbuqStartFromFirst
+                } else {
+                    strings.masbuqJoinedLate.replace("%d", (selectedOffset + 1).toString())
+                },
                 fontSize = 10.5.sp,
                 color = AppTheme.TextSecondary,
             )
@@ -381,6 +386,7 @@ fun MasbuqOffsetSelectorRow(
  */
 @Composable
 fun JanazahUnsupportedBanner(modifier: Modifier = Modifier) {
+    val strings = LocalAppStrings.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -394,7 +400,7 @@ fun JanazahUnsupportedBanner(modifier: Modifier = Modifier) {
     ) {
         Text(text = "ℹ️", fontSize = 14.sp)
         Text(
-            text = "Funeral Prayer (Janazah) is not supported because it is performed standing without Ruku or Sajda.",
+            text = strings.janazahUnsupportedNote,
             fontSize = 11.5.sp,
             color = AppTheme.TextSecondary,
             lineHeight = 16.sp,
@@ -458,6 +464,7 @@ fun PhonePostSessionReviewModal(
             )
 
             // Confidence badge
+            val strings = LocalAppStrings.current
             val isUncertain = confidence == CounterConfidence.UNCERTAIN
             Box(
                 modifier = Modifier
@@ -473,7 +480,7 @@ fun PhonePostSessionReviewModal(
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             ) {
                 Text(
-                    text = if (isUncertain) "⚠️ Uncertain — Please verify count" else "✓ Confirmed",
+                    text = if (isUncertain) strings.reviewUncertainBadge else strings.reviewConfirmedBadge,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (isUncertain) AppTheme.AccentAmber else AppTheme.AccentEmerald,
@@ -1484,6 +1491,7 @@ fun PrivacyAndSettingsModal(
             }
 
             // Religious Aid Disclaimer
+            val strings = LocalAppStrings.current
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1495,13 +1503,13 @@ fun PrivacyAndSettingsModal(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Religious Aid Disclaimer",
+                    text = strings.religiousAidTitle,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.SanctuaryGold,
                 )
                 Text(
-                    text = "Namaz Counter is a personal assistive counting tool designed to support focus during prayer. Sensor and camera readings can occasionally be affected by lighting, placement, or motion; always rely on your own certainty and consult qualified Islamic scholars for Fiqh rulings on doubt or Sujud al-Sahw.",
+                    text = strings.religiousAidDisclaimer,
                     fontSize = 11.sp,
                     color = AppTheme.TextSecondary,
                     lineHeight = 16.sp,

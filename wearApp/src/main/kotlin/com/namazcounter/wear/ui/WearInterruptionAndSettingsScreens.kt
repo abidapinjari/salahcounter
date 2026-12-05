@@ -383,6 +383,20 @@ fun WearSettingsScreen(
                     },
                 )
             }
+
+            // Concise localized Religious Aid Disclaimer footer
+            item {
+                Text(
+                    text = strings.religiousAidDisclaimer,
+                    style = MaterialTheme.typography.caption3,
+                    color = WearPalette.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("w8_religious_aid_disclaimer"),
+                )
+            }
         }
     }
 }

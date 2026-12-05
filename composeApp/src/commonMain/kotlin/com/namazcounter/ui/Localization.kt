@@ -178,7 +178,15 @@ data class AppStrings(
     val dateJustNow: String,
     val sessionPaused: String,
     val sessionPausedHint: String,
-    val countingDisclaimer: String
+    val countingDisclaimer: String,
+    val janazahUnsupportedNote: String,
+    val masbuqOffsetLabel: String,
+    val masbuqStartFromFirst: String,
+    val masbuqJoinedLate: String,
+    val reviewConfirmedBadge: String,
+    val reviewUncertainBadge: String,
+    val religiousAidTitle: String,
+    val religiousAidDisclaimer: String
 )
 
 val EnglishStrings = AppStrings(
@@ -200,7 +208,7 @@ val EnglishStrings = AppStrings(
     rakatsPrayedSuffix = "Rakats Prayed",
     savedPrayerHistory = "SAVED PRAYER HISTORY",
     historySubtitle = "Keep track of every prayer and rakat completed",
-    sujudSahwNoted = "⚠️ Sujud Sahw noted",
+    sujudSahwNoted = "⚠️ Ruku check noted",
 
     fajrName = "Fajr",
     fajrDetail = "2 Rakats Fard (Dawn)",
@@ -290,7 +298,7 @@ val EnglishStrings = AppStrings(
     standingCompleted = "Prayer Completed • Alhamdulillah!",
     scanningForWorshipper = "Scanning for worshipper",
     resetButton = "Reset",
-    missedRukuWarning = "⚠️ %d rakat(s) missed ruku — Plan Sujud Sahw",
+    missedRukuWarning = "⚠️ Ruku not detected in %d rakat(s) — verify & consult a scholar if unsure",
     matchWaiting = "Waiting for prayer to begin",
     matchFewer = "%d more rakat(s) to go",
     matchComplete = "Matched — %d rakats complete! Alhamdulillah",
@@ -302,7 +310,15 @@ val EnglishStrings = AppStrings(
     dateJustNow = "Just now",
     sessionPaused = "Paused",
     sessionPausedHint = "Paused — resume when ready",
-    countingDisclaimer = "This is a counting aid and may miscount. You can correct it with +1 / −1."
+    countingDisclaimer = "This is a counting aid and may miscount. You can correct it with +1 / −1.",
+    janazahUnsupportedNote = "Funeral Prayer (Janazah) is not supported because it is performed standing without Ruku or Sajda.",
+    masbuqOffsetLabel = "Masbuq Offset",
+    masbuqStartFromFirst = "Start from 1st Rakat",
+    masbuqJoinedLate = "Joined late • Start from Rakat %d",
+    reviewConfirmedBadge = "✓ Confirmed",
+    reviewUncertainBadge = "⚠️ Uncertain — Please verify count",
+    religiousAidTitle = "Religious Aid Disclaimer",
+    religiousAidDisclaimer = "Namaz Counter is a personal assistive counting tool designed to support focus during prayer. Sensor and camera readings can occasionally be affected by lighting, placement, or motion; always rely on your own certainty and consult qualified Islamic scholars for Fiqh rulings on doubt or Sujud al-Sahw."
 )
 
 val UrduStrings = AppStrings(
@@ -324,7 +340,7 @@ val UrduStrings = AppStrings(
     rakatsPrayedSuffix = "رکعات ادا کیں",
     savedPrayerHistory = "محفوظ نماز کی تاریخ",
     historySubtitle = "ہر نماز اور مکمل رکعت کا حساب رکھیں",
-    sujudSahwNoted = "⚠️ سجدہ سہو درج ہوا",
+    sujudSahwNoted = "⚠️ رکوع کی تصدیق درج",
 
     fajrName = "فجر",
     fajrDetail = "2 رکعت فرض (صبح صادق)",
@@ -414,7 +430,7 @@ val UrduStrings = AppStrings(
     standingCompleted = "نماز مکمل ہو گئی • الحمد للہ!",
     scanningForWorshipper = "نمازی کی تلاش جاری ہے",
     resetButton = "دوبارہ",
-    missedRukuWarning = "⚠️ %d رکعت میں رکوع چھوٹا — سجدہ سہو کا ارادہ کریں",
+    missedRukuWarning = "⚠️ %d رکعت میں رکوع ریکارڈ نہیں ہوا — خود تصدیق کریں اور شک ہو تو عالمِ دین سے رجوع کریں",
     matchWaiting = "نماز شروع ہونے کا انتظار ہے",
     matchFewer = "%d مزید رکعتیں باقی ہیں",
     matchComplete = "مبارک ہو — %d رکعات مکمل ہو گئیں! الحمد للہ",
@@ -426,7 +442,15 @@ val UrduStrings = AppStrings(
     dateJustNow = "ابھی ابھی",
     sessionPaused = "وقفہ",
     sessionPausedHint = "وقفہ — تیار ہونے پر جاری رکھیں",
-    countingDisclaimer = "یہ گنتی میں مددگار ہے اور غلط گن سکتا ہے۔ آپ +1 / −1 سے اسے درست کر سکتے ہیں۔"
+    countingDisclaimer = "یہ گنتی میں مددگار ہے اور غلط گن سکتا ہے۔ آپ +1 / −1 سے اسے درست کر سکتے ہیں۔",
+    janazahUnsupportedNote = "نمازِ جنازہ تعاون یافتہ نہیں کیونکہ یہ کھڑے ہو کر بغیر رکوع و سجدہ ادا کی جاتی ہے۔",
+    masbuqOffsetLabel = "مسبوق آغاز",
+    masbuqStartFromFirst = "پہلی رکعت سے شروع کریں",
+    masbuqJoinedLate = "تاخیر سے شمولیت • رکعت %d سے آغاز",
+    reviewConfirmedBadge = "✓ تصدیق شدہ",
+    reviewUncertainBadge = "⚠️ غیر یقینی — براہِ کرم گنتی کی تصدیق کریں",
+    religiousAidTitle = "مذہبی معاونت کی وضاحت",
+    religiousAidDisclaimer = "نماز کاؤنٹر نماز میں توجہ برقرار رکھنے کے لیے ایک ذاتی معاون آلہ ہے۔ سینسر یا کیمرہ روشنی، زاویے یا حرکت سے متاثر ہو سکتے ہیں؛ ہمیشہ اپنے یقین پر اعتماد کریں اور شک یا سجدہ سہو کے شرعی احکام کے لیے مستند علمائے کرام سے رجوع کریں۔"
 )
 
 val HindiStrings = AppStrings(
@@ -448,7 +472,7 @@ val HindiStrings = AppStrings(
     rakatsPrayedSuffix = "रकात पढ़ी गई",
     savedPrayerHistory = "सहेजा गया नमाज़ इतिहास",
     historySubtitle = "हर नमाज़ और पूरी रकात का हिसाब रखें",
-    sujudSahwNoted = "⚠️ सजदा सहव दर्ज",
+    sujudSahwNoted = "⚠️ रुकू जाँच दर्ज",
 
     fajrName = "फ़ज्र",
     fajrDetail = "2 रकात फ़र्ज़ (भोर)",
@@ -538,7 +562,7 @@ val HindiStrings = AppStrings(
     standingCompleted = "नमाज़ पूर्ण हुई • अल्हम्दुलिल्लाह!",
     scanningForWorshipper = "नमाज़ी को खोजा जा रहा है",
     resetButton = "रीसेट",
-    missedRukuWarning = "⚠️ %d रकात में रुकू छूटा — सजदा सहव करें",
+    missedRukuWarning = "⚠️ %d रकात में रुकू दर्ज नहीं हुआ — कृपया स्वयं जाँचें और संशय होने पर आलिम से पूछें",
     matchWaiting = "नमाज़ शुरू होने की प्रतीक्षा है",
     matchFewer = "%d और रकात शेष हैं",
     matchComplete = "बधाई — %d रकात पूर्ण! अल्हम्दुलिल्लाह",
@@ -550,7 +574,15 @@ val HindiStrings = AppStrings(
     dateJustNow = "अभी-अभी",
     sessionPaused = "रुका हुआ",
     sessionPausedHint = "रुका हुआ — तैयार होने पर जारी रखें",
-    countingDisclaimer = "यह गिनती में सहायक है और गिनती गलत हो सकती है। आप +1 / −1 से इसे सुधार सकते हैं।"
+    countingDisclaimer = "यह गिनती में सहायक है और गिनती गलत हो सकती है। आप +1 / −1 से इसे सुधार सकते हैं।",
+    janazahUnsupportedNote = "नमाज़-ए-जनाज़ा समर्थित नहीं है क्योंकि यह खड़े होकर बिना रुकू और सजदे के अदा की जाती है।",
+    masbuqOffsetLabel = "मसबूक़ शुरुआत",
+    masbuqStartFromFirst = "पहली रकात से शुरू करें",
+    masbuqJoinedLate = "देर से शामिल • रकात %d से शुरू",
+    reviewConfirmedBadge = "✓ पुष्ट",
+    reviewUncertainBadge = "⚠️ अनिश्चित — कृपया गिनती जाँचें",
+    religiousAidTitle = "धार्मिक सहायता अस्वीकरण",
+    religiousAidDisclaimer = "नमाज़ काउंटर नमाज़ के दौरान एकाग्रता में मदद के लिए एक व्यक्तिगत सहायक उपकरण है। सेंसर और कैमरा रीडिंग रोशनी, स्थान या हरकत से प्रभावित हो सकती हैं; हमेशा अपने यक़ीन पर भरोसा करें और संशय या सजदा सहव के फ़िक़ही हुक्म के लिए योग्य इस्लामी विद्वानों से परामर्श करें।"
 )
 
 val ArabicStrings = AppStrings(
@@ -572,7 +604,7 @@ val ArabicStrings = AppStrings(
     rakatsPrayedSuffix = "ركعات مؤداة",
     savedPrayerHistory = "سجل الصلوات المحفوظ",
     historySubtitle = "تتبع كل صلاة وركعة مكتملة",
-    sujudSahwNoted = "⚠️ سجود السهو مطلوب",
+    sujudSahwNoted = "⚠️ تنبيه: تحقق من الركوع",
 
     fajrName = "الفجر",
     fajrDetail = "ركعتان فرض (الفجر)",
@@ -662,7 +694,7 @@ val ArabicStrings = AppStrings(
     standingCompleted = "اكتملت الصلاة • الحمد لله!",
     scanningForWorshipper = "جاري البحث عن المصلي",
     resetButton = "إعادة ضبط",
-    missedRukuWarning = "⚠️ فات الركوع في %d ركعة — خطط لسجود السهو",
+    missedRukuWarning = "⚠️ لم يُرصد الركوع في %d ركعة — يُرجى التحقق واستشارة أهل العلم عند الشك",
     matchWaiting = "في انتظار بدء الصلاة",
     matchFewer = "تبقى %d ركعة",
     matchComplete = "مبارك — اكتملت %d ركعات! الحمد لله",
@@ -674,7 +706,15 @@ val ArabicStrings = AppStrings(
     dateJustNow = "الآن",
     sessionPaused = "متوقف مؤقتاً",
     sessionPausedHint = "متوقف مؤقتاً — استأنف عند الاستعداد",
-    countingDisclaimer = "هذا أداة مساعدة للعدّ وقد يخطئ. يمكنك التصحيح باستخدام +1 / −1."
+    countingDisclaimer = "هذه أداة مساعدة للعدّ وقد تخطئ. يمكنك التصحيح باستخدام +1 / −1.",
+    janazahUnsupportedNote = "صلاة الجنازة غير مدعومة لأنها تُؤدى قياماً بلا ركوع أو سجود.",
+    masbuqOffsetLabel = "بداية المسبوق",
+    masbuqStartFromFirst = "البدء من الركعة الأولى",
+    masbuqJoinedLate = "التحاق متأخر • البدء من الركعة %d",
+    reviewConfirmedBadge = "✓ مؤكد",
+    reviewUncertainBadge = "⚠️ غير مؤكد — يُرجى التحقق من العدد",
+    religiousAidTitle = "تنبيه حول المساعدة الدينية",
+    religiousAidDisclaimer = "عداد الصلاة أداة شخصية مساعدة لدعم الخشوع والتركيز أثناء الصلاة. قد تتأثر قراءات الحساسات أو الكاميرا بالإضاءة أو الوضعية أو الحركة؛ اعتمد دائماً على يقينك واستشر أهل العلم الموثوقين في أحكام الشك وسجود السهو."
 )
 
 /**

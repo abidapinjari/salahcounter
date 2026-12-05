@@ -100,6 +100,7 @@ data class WearStrings(
     val postureTashahhud: String,
     val postureTransition: String,
     val postureReady: String,
+    val religiousAidDisclaimer: String,
 ) {
     fun prayerName(prayerId: String, fallback: String): String = when (prayerId) {
         "fajr_fard" -> fajr
@@ -247,6 +248,7 @@ object WearLocalization {
         postureTashahhud = "Tashahhud",
         postureTransition = "Moving",
         postureReady = "Ready",
+        religiousAidDisclaimer = "Assistive counter only. Verify your count & consult a scholar for Fiqh doubts.",
     )
 
     private val Arabic = WearStrings(
@@ -332,6 +334,7 @@ object WearLocalization {
         postureTashahhud = "تشهد",
         postureTransition = "انتقال",
         postureReady = "جاهز",
+        religiousAidDisclaimer = "أداة مساعدة للعدّ فقط. تحقّق من عددك واستشر أهل العلم عند الشك.",
     )
 
     private val Hindi = WearStrings(
@@ -417,6 +420,7 @@ object WearLocalization {
         postureTashahhud = "तशह्हुद",
         postureTransition = "बदल रहा",
         postureReady = "तैयार",
+        religiousAidDisclaimer = "केवल सहायक काउंटर। स्वयं जाँचें व फ़िक़ही संशय हेतु आलिम से पूछें।",
     )
 
     private val Urdu = WearStrings(
@@ -502,6 +506,7 @@ object WearLocalization {
         postureTashahhud = "تشہد",
         postureTransition = "منتقلی",
         postureReady = "تیار",
+        religiousAidDisclaimer = "صرف معاون آلہ ہے۔ خود تصدیق کریں اور شرعی شک میں عالمِ دین سے رجوع کریں۔",
     )
 }
 

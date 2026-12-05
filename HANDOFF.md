@@ -579,3 +579,29 @@
     - iOS Compilation (`gradle :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64`): **PASSED (0 errors)**.
     - Android Lint (`gradle :app:lintDebug :wearApp:lintDebug`): **PASSED (0 errors on both `:app` and `:wearApp`)**.
     - Merged Release Manifests Verified: ZERO `INTERNET` / `ACCESS_NETWORK_STATE` / DataTransport telemetry in `:app` and `:wearApp`; ZERO forbidden permissions (`HIGH_SAMPLING_RATE_SENSORS`, `BODY_SENSORS`, `LOCATION`, `CAMERA`) in `:wearApp`.
+- **2026-12-05 (Phase 6/7 — Replay Tuning, Sensor Ablation, Scholar Wording Audit & Release Bundle Verification)**:
+  - **`:tools:replay` Upgrades (`ReplayModels.kt`, `ReplayLoader.kt`, `ReplayRunner.kt`, `ReplayHarnessTest.kt`)**:
+    - Added `participantId` cohort splitting, `SensorChannelMode` (`GRAVITY_ONLY`, `GRAVITY_AND_LINACCEL`, `GRAVITY_LINACCEL_GYRO`), `ReplayTuningConfig`, full 2×3 `{50 Hz, 25 Hz} × {Gravity, Gravity+LinAccel, Gravity+LinAccel+Gyro}` ablation matrix (`runFullSensorAndRateAblation`), and zero-leakage Leave-One-Subject-Out (`runLosoTuning`, 10× false-extra penalty, regularized tie-break toward production defaults `25° / 32° / 600 ms`).
+    - Committed permanent field edge-case regression fixtures in `ReplayHarnessTest.kt`: Sujood al-Tilawah without Ruku, Missed Sujood after Ruku (`missedSujoodWarnings = 1`, `UNCERTAIN`), sensor gap `> 1.0s` freeze without promotion, violent wrist fidget rejection proving 9-axis (`0` false extras) vs Gravity-only (`1` false extra), and 20-Rakaat Taraweeh (10 × 2 sets, `0` drift).
+    - Kept `CalibratedAngularClassifier` production defaults (`25° / 32° / 600 ms`) untouched because no real consented human participant `.csv` cohort exists in the workspace yet.
+  - **Wear OS Interruption Checklist Deterministic Tests (`WearInterruptionChecklistTest.kt`)**:
+    - Verified incoming call mid-Sujood W7 interruption without partial-rakat promotion, W3 hardware Back/Swipe lock, Bluetooth-disconnected standalone offline save + SHA-256 sync payload integrity, and 20-Rakaat Taraweeh 10×2 sets with zero drift.
+  - **4-Language Scholar Wording Review & Localization Parity (`Localization.kt`, `CompanionFeaturesUi.kt`, `WearLocalization.kt`, `WearInterruptionAndSettingsScreens.kt`)**:
+    - Softened prescriptive Sujud al-Sahw copy across all 4 languages (`EN`, `AR-RTL`, `HI`, `UR-RTL`), replacing Arabic `سجود السهو مطلوب` and prescriptive `missedRukuWarning` strings with observational, scholar-deferring reminders.
+    - Fixed Arabic feminine agreement in `countingDisclaimer` (`هذه أداة مساعدة للعدّ وقد تخطئ`).
+    - Localized Phone `JanazahUnsupportedBanner`, `MasbuqOffsetSelectorRow`, `PhonePostSessionReviewModal` confidence badges, and `PrivacyAndSettingsModal` Religious Aid Disclaimer across all 4 languages, and added a localized Religious Aid Disclaimer footer to Watch W8 Settings.
+  - **Release Builds, Manifests & Verification (All Verified Green)**:
+    - Unit Tests (`gradle :shared:core-detection:testAndroidHostTest :shared:core-prayer:testAndroidHostTest :shared:core-data:testAndroidHostTest :composeApp:testAndroidHostTest :tools:replay:test :wearApp:testDebugUnitTest --console=plain`): **97 / 97 tests PASSED (0 failures, 0 errors, 0 skipped)** (`:composeApp` 49, `:shared:core-data` 10, `:shared:core-detection` 9, `:shared:core-prayer` 11, `:tools:replay` 4, `:wearApp` 14).
+    - Release Bundles & APKs (`gradle :app:bundleRelease :wearApp:bundleRelease :app:assembleRelease :wearApp:assembleRelease --console=plain`, R8/ProGuard + resource shrinking + `:app:lintVitalRelease`): **PASSED**.
+      - `wearApp-release.aab`: **3.30 MB** (`3,458,959` bytes; Play `base` payload **1.26 MB**)
+      - `wearApp-release-unsigned.apk`: **1.45 MB** (`1,516,625` bytes — `< 5.00 MB` budget)
+      - `app-release.aab`: **28.12 MB** (`29,484,782` bytes; `base = 20.10 MB`, `pose_model = 4.73 MB`)
+      - `app-release-unsigned.apk`: **45.01 MB** (`47,196,099` bytes)
+    - iOS Compilation (`gradle :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64`): **PASSED (0 errors)**.
+    - Android Lint (`gradle :app:lintDebug :wearApp:lintDebug`): **PASSED (0 errors on both `:app` and `:wearApp`)**.
+    - Merged Release Manifests Verified: ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in `:app` and `:wearApp`; ZERO forbidden Wear permissions (`HIGH_SAMPLING_RATE_SENSORS`, `BODY_SENSORS`, `LOCATION`, `CAMERA`); `foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` present on both `PrayerSensorForegroundService` and `WearPrayerSensorService`.
+  - **Pending External / Physical-Device GA Gates (Documented in `docs/RELEASE_VERIFICATION_CHECKLIST.md`)**:
+    1. Run `gradle :tools:replay:run --args="<dir>"` on consented human participant Stage 1/2 `.csv` recordings once collected.
+    2. Execute physical Wear OS hardware interruption & 20-min AOD battery drain (`<= 2%/10m`) QA checklist on a physical watch.
+    3. Obtain external qualified Islamic scholar sign-off on the 4-language (`EN`, `AR`, `HI`, `UR`) copy table before public Play Store GA, and configure production release signing keystore.
+
