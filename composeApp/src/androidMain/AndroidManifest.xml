@@ -42,15 +42,45 @@
                 android:value="Continuous on-device prayer posture sensor tracking while phone screen is locked in pocket or resting on prayer mat" />
         </service>
 
+        <!-- Peer-to-peer Wear OS Data Layer companion listener (local Bluetooth/Wi-Fi only, zero internet) -->
+        <service
+            android:name="com.namazcounter.platform.PhoneWearableListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/rakaat"
+                    android:scheme="wear" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/rakaat"
+                    android:scheme="wear" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/rakaat"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <!-- Disable transitive Google DataTransport background telemetry from MediaPipe (app is strictly offline) -->
         <service
             android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:ignore="MissingClass"
             tools:node="remove" />
         <service
             android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:ignore="MissingClass"
             tools:node="remove" />
         <receiver
             android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:ignore="MissingClass"
             tools:node="remove" />
     </application>
 </manifest>

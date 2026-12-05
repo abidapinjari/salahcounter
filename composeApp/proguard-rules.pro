@@ -42,3 +42,22 @@
     public static int d(...);
     public static int i(...);
 }
+
+# Keep kotlinx.serialization serializers used in :shared:core-data and Wear Data Layer sync
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.namazcounter.domain.**$$serializer { *; }
+-keepclassmembers class com.namazcounter.domain.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.namazcounter.domain.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Keep manifest-declared Wear Data Layer listener service on Phone
+-keep class com.namazcounter.platform.PhoneWearableListenerService { *; }

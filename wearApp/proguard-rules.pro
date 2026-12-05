@@ -29,3 +29,4 @@
 -keep class com.namazcounter.wear.WearMainActivity { *; }
 -keep class com.namazcounter.wear.service.WearPrayerSensorService { *; }
 -keep class com.namazcounter.wear.tile.WearQuickLaunchTileService { *; }
+-keep class com.namazcounter.wear.sync.WearCommandListenerService { *; }

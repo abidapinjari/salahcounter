@@ -42,6 +42,7 @@ import com.namazcounter.wear.session.ReviewDraft
 import com.namazcounter.wear.session.WearCalibrationStore
 import com.namazcounter.wear.session.WearCheckpointStore
 import com.namazcounter.wear.session.WearSessionCoordinator
+import com.namazcounter.wear.sync.WearSyncManager
 import java.util.UUID
 
 /**
@@ -81,6 +82,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
     private var lastOngoingCompleted: Int = -1
     private var lastMissedSujoodWarnings: Int = 0
     private var lastUiPushMs: Long = 0L
+    private var lastLiveMirrorPushMs: Long = 0L
     private var lastCheckpointSaveMs: Long = 0L
     private var gapPauseTriggered: Boolean = false
 
@@ -192,6 +194,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         checkpointSequence = 0L
         lastMissedSujoodWarnings = 0
         lastUiPushMs = 0L
+        lastLiveMirrorPushMs = 0L
         lastCheckpointSaveMs = 0L
         gapPauseTriggered = false
 
@@ -280,6 +283,19 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 taraweehSetIndex = taraweehSetIndex,
                 isRecordingCsv = recordingUuid != null,
                 recordingUuid = recordingUuid,
+            )
+
+            WearSyncManager.sendLiveMirrorBestEffort(
+                context = this,
+                sessionId = activeSessionId,
+                prayerId = prayer.id,
+                prayerName = prayer.name,
+                completedRakats = startingCompleted,
+                targetRakats = prayer.rakats,
+                sajdasInCurrent = 0,
+                posture = newEngine.currentSnapshot.stableLabel,
+                confidence = newEngine.currentSnapshot.counter.confidence,
+                isActive = true,
             )
 
             registerImuSensors(samplingPeriodUs, handler)
@@ -438,6 +454,23 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 elapsedMs = timingStats.elapsedMs,
             )
         }
+
+        // Best-effort live mirror to Phone (on posture/rakat change or every 1s; Bluetooth drop never affects Watch)
+        if (step.postureChanged || step.rakatCompleted || (nowMs - lastLiveMirrorPushMs) >= LIVE_MIRROR_THROTTLE_MS) {
+            lastLiveMirrorPushMs = nowMs
+            WearSyncManager.sendLiveMirrorBestEffort(
+                context = this,
+                sessionId = activeSessionId,
+                prayerId = activePrayer.id,
+                prayerName = activePrayer.name,
+                completedRakats = c.completed,
+                targetRakats = c.target,
+                sajdasInCurrent = c.sajdasInCurrent,
+                posture = snap.stableLabel,
+                confidence = c.confidence,
+                isActive = true,
+            )
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -449,12 +482,30 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         val nowWall = System.currentTimeMillis()
         val c = eng.currentSnapshot.counter
         if (c.completed > 0) {
+            val setSessionId = activeSessionId.ifBlank { UUID.randomUUID().toString() }
             PrayerHistoryRepository.upsertSession(
-                sessionId = activeSessionId.ifBlank { UUID.randomUUID().toString() },
+                sessionId = setSessionId,
                 prayerName = "${activePrayer.name} #$activeTaraweehSetIndex",
                 completedRakats = c.completed,
                 targetRakats = c.target,
                 missedRukuCount = c.rakatsWithoutRuku,
+                timestampMillis = nowWall,
+            )
+            WearSyncManager.pushCompletedSession(
+                context = this,
+                draft = ReviewDraft(
+                    sessionId = setSessionId,
+                    prayer = activePrayer,
+                    rawCompletedRakats = c.completed,
+                    adjustedCompletedRakats = c.completed,
+                    targetRakats = c.target,
+                    confidence = c.confidence,
+                    missedRukuCount = c.rakatsWithoutRuku,
+                    missedSujoodWarnings = c.missedSujoodWarnings,
+                    isTaraweeh = true,
+                    taraweehSetIndex = activeTaraweehSetIndex,
+                    masbuqOffset = activeMasbuqOffset,
+                ),
                 timestampMillis = nowWall,
             )
         }
@@ -479,6 +530,21 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         val rec = csvRecorder
         if (rec != null && rec.isRecording) {
             rec.stop(expectedRakats = activePrayer.rakats)
+        }
+        val currentCounter = engine?.currentSnapshot?.counter
+        if (currentCounter != null) {
+            WearSyncManager.sendLiveMirrorBestEffort(
+                context = this,
+                sessionId = activeSessionId,
+                prayerId = activePrayer.id,
+                prayerName = activePrayer.name,
+                completedRakats = currentCounter.completed,
+                targetRakats = currentCounter.target,
+                sajdasInCurrent = currentCounter.sajdasInCurrent,
+                posture = com.namazcounter.domain.PostureLabel.UNKNOWN,
+                confidence = currentCounter.confidence,
+                isActive = false,
+            )
         }
         engine = null
         releaseWakeLock()
@@ -596,6 +662,29 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             null
         }
         val savedCount = rec?.savedRecordingCount() ?: 0
+
+        if (result != null) {
+            WearSyncManager.sendLiveMirrorBestEffort(
+                context = this,
+                sessionId = activeSessionId,
+                prayerId = result.prayer.id,
+                prayerName = result.prayer.name,
+                completedRakats = result.completedRakats,
+                targetRakats = result.targetRakats,
+                sajdasInCurrent = 0,
+                posture = com.namazcounter.domain.PostureLabel.UNKNOWN,
+                confidence = result.confidence,
+                isActive = false,
+            )
+        }
+
+        if (summary != null) {
+            WearSyncManager.transferDebugTraceBestEffort(
+                context = this,
+                filesDir = filesDir,
+                sessionUuid = summary.sessionUuid,
+            )
+        }
 
         WearSessionCoordinator.onSessionStoppedForReview(
             reviewDraft = reviewDraft,
@@ -734,6 +823,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         private const val NORMAL_PERIOD_US = 40_000
         private const val MAX_REPORT_LATENCY_US = 0
         private const val UI_THROTTLE_MS = 250L
+        private const val LIVE_MIRROR_THROTTLE_MS = 1_000L
         private const val CHECKPOINT_INTERVAL_MS = 5_000L
 
         fun start(

@@ -1149,6 +1149,13 @@ class SessionEventAndDebugLogTest {
         assertTrue(buf.clear().isEmpty())
         assertTrue(buf.snapshot().isEmpty())
     }
+
+    @Test fun shortChartDayLabelExtractsMonthAndDayInsteadOfYear() {
+        assertEquals("Dec 4", com.namazcounter.ui.shortChartDayLabel("Dec 4, 2026", "D1"))
+        assertEquals("Nov 30", com.namazcounter.ui.shortChartDayLabel("Nov 30, 2026", "D2"))
+        assertEquals("4", com.namazcounter.ui.shortChartDayLabel("December 04, 2026", "D3"))
+        assertEquals("D4", com.namazcounter.ui.shortChartDayLabel("", "D4"))
+    }
 }
 
 

@@ -68,6 +68,8 @@ fun TrackingModeSelectorBar(
     onSelect: (TrackingMode) -> Unit,
     sensorHealth: SensorHealthReport = SensorHealthReport(),
     onInspectSensors: (() -> Unit)? = null,
+    isWatchSelected: Boolean = false,
+    onSelectWatch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -81,11 +83,11 @@ fun TrackingModeSelectorBar(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TrackingMode.entries.forEach { mode ->
-                val isSelected = mode == selectedMode
+                val isSelected = !isWatchSelected && mode == selectedMode
                 val isModeBlocked = sensorHealth.isModeBlocked(mode)
                 val bgColor by animateColorAsState(
                     targetValue = if (isSelected) {
@@ -127,13 +129,51 @@ fun TrackingModeSelectorBar(
                         .background(bgColor)
                         .border(if (isSelected) 1.4.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
                         .clickable { onSelect(mode) }
-                        .padding(horizontal = 4.dp, vertical = 7.dp),
+                        .padding(horizontal = 3.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "$icon ${mode.shortLabel}",
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = textColor,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (onSelectWatch != null) {
+                val bgColor by animateColorAsState(
+                    targetValue = if (isWatchSelected) {
+                        if (AppTheme.isDark) Color(0xFF0C4A6E).copy(alpha = 0.72f) else Color(0xFFE0F2FE)
+                    } else {
+                        AppTheme.PillBackground
+                    },
+                    animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+                val borderColor by animateColorAsState(
+                    targetValue = if (isWatchSelected) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
+                    animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+                val textColor by animateColorAsState(
+                    targetValue = if (isWatchSelected) AppTheme.ElectricBlueTop else AppTheme.TextSecondary,
+                    animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tracking_mode_watch")
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(bgColor)
+                        .border(if (isWatchSelected) 1.4.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+                        .clickable(onClick = onSelectWatch)
+                        .padding(horizontal = 3.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "⌚ Watch",
+                        fontSize = 10.5.sp,
+                        fontWeight = if (isWatchSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                         color = textColor,
                         maxLines = 1
                     )
@@ -141,11 +181,15 @@ fun TrackingModeSelectorBar(
             }
         }
 
-        val hintText = when (selectedMode) {
-            TrackingMode.CAMERA -> "Camera Vision + Motion & Screen-Check Guard"
-            TrackingMode.POCKET_CHEST -> "Shirt Pocket • Runs even with screen locked"
-            TrackingMode.POCKET_TROUSER -> "Trouser Pocket • Runs even with screen locked"
-            TrackingMode.PRAYER_MAT -> "Phone flat on mat • Proximity + Light + Gravity"
+        val hintText = if (isWatchSelected) {
+            "Wear OS Watch • Standalone wrist tracking + companion sync"
+        } else {
+            when (selectedMode) {
+                TrackingMode.CAMERA -> "Camera Vision + Motion & Screen-Check Guard"
+                TrackingMode.POCKET_CHEST -> "Shirt Pocket • Runs even with screen locked"
+                TrackingMode.POCKET_TROUSER -> "Trouser Pocket • Runs even with screen locked"
+                TrackingMode.PRAYER_MAT -> "Phone flat on mat • Proximity + Light + Gravity"
+            }
         }
 
         Row(
@@ -181,13 +225,15 @@ fun TrackingModeSelectorBar(
             }
         }
 
-        val modeWarning = sensorHealth.warningForMode(selectedMode)
-        if (modeWarning != null && onInspectSensors != null) {
-            SensorHealthBanner(
-                warning = modeWarning,
-                isBlocked = sensorHealth.isModeBlocked(selectedMode),
-                onInspectSensors = onInspectSensors
-            )
+        if (!isWatchSelected) {
+            val modeWarning = sensorHealth.warningForMode(selectedMode)
+            if (modeWarning != null && onInspectSensors != null) {
+                SensorHealthBanner(
+                    warning = modeWarning,
+                    isBlocked = sensorHealth.isModeBlocked(selectedMode),
+                    onInspectSensors = onInspectSensors
+                )
+            }
         }
     }
 }

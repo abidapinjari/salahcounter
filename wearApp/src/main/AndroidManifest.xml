@@ -55,5 +55,17 @@
                 android:name="androidx.wear.tiles.PREVIEW"
                 android:resource="@drawable/ic_tile_preview" />
         </service>
+
+        <service
+            android:name=".sync.WearCommandListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/rakaat"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

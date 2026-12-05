@@ -1,0 +1,276 @@
+package com.namazcounter.wear.sync
+
+import android.content.Context
+import com.google.android.gms.wearable.PutDataMapRequest
+import com.google.android.gms.wearable.Wearable
+import com.namazcounter.domain.CalibrationProfile
+import com.namazcounter.domain.CaptureSource
+import com.namazcounter.domain.CorrectionEvent
+import com.namazcounter.domain.CounterConfidence
+import com.namazcounter.domain.DebugTraceAckPayload
+import com.namazcounter.domain.LiveMirrorPayload
+import com.namazcounter.domain.PostureLabel
+import com.namazcounter.domain.Sha256
+import com.namazcounter.domain.SyncedSessionPayload
+import com.namazcounter.domain.WearDataLayerPaths
+import com.namazcounter.wear.session.ReviewDraft
+import com.namazcounter.wear.session.WearCalibrationRecord
+import com.namazcounter.wear.session.WearCalibrationStore
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Standalone-safe Wear OS Data Layer publisher.
+ *
+ * All operations are strictly fire-and-forget / best-effort:
+ * - If Phone is powered off or Bluetooth is disconnected, Watch sensing and local storage are NEVER blocked.
+ * - Completed sessions use DataClient (`/rakaat/session/<id>`) with SHA-256 checksum and monotonic sequenceNumber
+ *   so Google Play Services automatically syncs them whenever Phone reconnects.
+ * - Live count mirroring uses MessageClient (`/rakaat/live_mirror`) best-effort.
+ * - Opt-in diagnostic CSV transfer uses ChannelClient (`/rakaat/debug_trace/<id>`) and deletes the local
+ *   CSV + meta file ONLY after Phone sends `/rakaat/debug_trace_ack`.
+ */
+object WearSyncManager {
+
+    private const val KEY_PAYLOAD_JSON = "payload_json"
+    private const val KEY_CHECKSUM = "sha256"
+    private const val KEY_SEQUENCE = "seq"
+    private const val KEY_UPDATED_AT = "updated_at_ms"
+    private const val PREF_SYNC_SEQ_COUNTER = "wear_sync_seq_counter"
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+    private val sequenceLock = Any()
+    private val sequenceCounter = AtomicLong(0L)
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "WearSyncIoThread").apply { isDaemon = true }
+    }
+
+    private fun nextSequenceNumber(): Long = synchronized(sequenceLock) {
+        if (sequenceCounter.get() == 0L) {
+            val persisted = com.namazcounter.platform.AppPreferences
+                .getString(PREF_SYNC_SEQ_COUNTER, "0")
+                .toLongOrNull() ?: 0L
+            sequenceCounter.set(persisted.coerceAtLeast(0L))
+        }
+        val next = sequenceCounter.incrementAndGet()
+        com.namazcounter.platform.AppPreferences.setString(PREF_SYNC_SEQ_COUNTER, next.toString())
+        next
+    }
+
+    /**
+     * Pushes a completed & reviewed session (including non-destructive [CorrectionEvent]s and latest
+     * [CalibrationProfile]) to Wear DataClient (`/rakaat/session/<id>`).
+     */
+    fun pushCompletedSession(
+        context: Context,
+        draft: ReviewDraft,
+        timestampMillis: Long = System.currentTimeMillis(),
+    ): SyncedSessionPayload {
+        val calProfile = buildCalibrationProfile(WearCalibrationStore.load())
+        val payload = buildSyncedSessionPayload(
+            sessionId = draft.sessionId,
+            sequenceNumber = nextSequenceNumber(),
+            prayerId = draft.prayer.id,
+            prayerName = if (draft.isTaraweeh && draft.taraweehSetIndex > 0) {
+                "${draft.prayer.name} #${draft.taraweehSetIndex}"
+            } else {
+                draft.prayer.name
+            },
+            rawCompletedRakats = draft.rawCompletedRakats,
+            completedRakats = draft.adjustedCompletedRakats,
+            targetRakats = draft.targetRakats,
+            missedRukuCount = draft.missedRukuCount,
+            missedSujoodWarnings = draft.missedSujoodWarnings,
+            confidence = draft.confidence,
+            timestampMillis = timestampMillis,
+            correctionEvents = draft.correctionEvents,
+            calibrationProfile = calProfile,
+        )
+
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val serialized = json.encodeToString(payload)
+                val req = PutDataMapRequest.create(WearDataLayerPaths.sessionPath(payload.sessionId)).apply {
+                    dataMap.putString(KEY_PAYLOAD_JSON, serialized)
+                    dataMap.putString(KEY_CHECKSUM, payload.sha256Checksum)
+                    dataMap.putLong(KEY_SEQUENCE, payload.sequenceNumber)
+                    dataMap.putLong(KEY_UPDATED_AT, timestampMillis)
+                }.asPutDataRequest().setUrgent()
+                Wearable.getDataClient(appCtx).putDataItem(req)
+            } catch (_: Throwable) {
+                // Standalone offline Watch: swallow Play Services / Bluetooth unavailability cleanly
+            }
+        }
+        return payload
+    }
+
+    /** Pure-Kotlin builder exposed for deterministic unit testing of checksum & sequence generation. */
+    fun buildSyncedSessionPayload(
+        sessionId: String,
+        sequenceNumber: Long,
+        prayerId: String,
+        prayerName: String,
+        rawCompletedRakats: Int,
+        completedRakats: Int,
+        targetRakats: Int,
+        missedRukuCount: Int,
+        missedSujoodWarnings: Int,
+        confidence: CounterConfidence,
+        timestampMillis: Long,
+        correctionEvents: List<CorrectionEvent>,
+        calibrationProfile: CalibrationProfile?,
+    ): SyncedSessionPayload = SyncedSessionPayload(
+        sessionId = sessionId,
+        sequenceNumber = sequenceNumber,
+        prayerId = prayerId,
+        prayerName = prayerName,
+        rawCompletedRakats = rawCompletedRakats,
+        completedRakats = completedRakats,
+        targetRakats = targetRakats,
+        missedRukuCount = missedRukuCount,
+        missedSujoodWarnings = missedSujoodWarnings,
+        captureSourceKey = CaptureSource.WATCH_WRIST.storageKey,
+        confidenceKey = confidence.name,
+        timestampMillis = timestampMillis,
+        correctionEvents = correctionEvents,
+        calibrationProfile = calibrationProfile,
+    ).withComputedChecksum()
+
+    /**
+     * Best-effort live count mirror to connected Phone node via MessageClient (`/rakaat/live_mirror`).
+     * Never blocks the sensor thread; Bluetooth drops are silently ignored.
+     */
+    fun sendLiveMirrorBestEffort(
+        context: Context,
+        sessionId: String,
+        prayerId: String,
+        prayerName: String,
+        completedRakats: Int,
+        targetRakats: Int,
+        sajdasInCurrent: Int,
+        posture: PostureLabel,
+        confidence: CounterConfidence,
+        isActive: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val appCtx = context.applicationContext
+        val payload = LiveMirrorPayload(
+            sessionId = sessionId,
+            prayerId = prayerId,
+            prayerName = prayerName,
+            completedRakats = completedRakats,
+            targetRakats = targetRakats,
+            sajdasInCurrent = sajdasInCurrent,
+            postureLabel = posture.name,
+            confidenceKey = confidence.name,
+            isActive = isActive,
+            updatedAtMs = nowMs,
+        )
+        ioExecutor.execute {
+            try {
+                val bytes = json.encodeToString(payload).encodeToByteArray()
+                Wearable.getNodeClient(appCtx).connectedNodes.addOnSuccessListener { nodes ->
+                    val messageClient = Wearable.getMessageClient(appCtx)
+                    for (node in nodes) {
+                        messageClient.sendMessage(node.id, WearDataLayerPaths.LIVE_MIRROR_PATH, bytes)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Best-effort only: Bluetooth drop NEVER affects Watch
+            }
+        }
+    }
+
+    /**
+     * Transfers an opt-in recorded debug CSV file to Phone over ChannelClient (`/rakaat/debug_trace/<id>`).
+     * Local files remain on Watch until Phone acknowledges via [handleDebugTraceAck].
+     */
+    fun transferDebugTraceBestEffort(
+        context: Context,
+        filesDir: File,
+        sessionUuid: String,
+    ) {
+        val csvFile = File(File(filesDir, "debug_recordings"), "$sessionUuid.csv")
+        if (!csvFile.isFile) return
+        val appCtx = context.applicationContext
+
+        ioExecutor.execute {
+            try {
+                Wearable.getNodeClient(appCtx).connectedNodes.addOnSuccessListener { nodes ->
+                    val targetNode = nodes.firstOrNull() ?: return@addOnSuccessListener
+                    val channelClient = Wearable.getChannelClient(appCtx)
+                    channelClient.openChannel(
+                        targetNode.id,
+                        WearDataLayerPaths.debugTracePath(sessionUuid),
+                    ).addOnSuccessListener { channel ->
+                        channelClient.getOutputStream(channel)
+                            .addOnSuccessListener { out ->
+                                ioExecutor.execute {
+                                    try {
+                                        out.use { stream ->
+                                            csvFile.inputStream().use { input -> input.copyTo(stream) }
+                                        }
+                                    } catch (_: Throwable) {
+                                        // Keep local CSV untouched until acknowledged
+                                    } finally {
+                                        channelClient.close(channel)
+                                    }
+                                }
+                            }
+                            .addOnFailureListener {
+                                channelClient.close(channel)
+                            }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Best-effort only
+            }
+        }
+    }
+
+    /**
+     * Auto-deletes transferred debug CSV + meta files on Watch after receiving Phone's ack payload.
+     * Verifies optional SHA-256 checksum when provided by Phone before deleting.
+     */
+    fun handleDebugTraceAck(filesDir: File, ack: DebugTraceAckPayload): Boolean {
+        val uuid = ack.sessionUuid
+        if (uuid.isBlank() || uuid.contains('/') || uuid.contains('\\') || uuid.contains("..")) {
+            return false
+        }
+        val dir = File(filesDir, "debug_recordings")
+        val csvFile = File(dir, "$uuid.csv")
+        val metaFile = File(dir, "$uuid.meta.json")
+        if (!csvFile.isFile) return false
+        if (ack.sha256Checksum.isNotBlank()) {
+            val actualHash = Sha256.hex(csvFile.readBytes())
+            if (!actualHash.equals(ack.sha256Checksum, ignoreCase = true)) {
+                return false
+            }
+        }
+        val deletedCsv = csvFile.delete()
+        if (metaFile.isFile) {
+            metaFile.delete()
+        }
+        return deletedCsv
+    }
+
+    private fun buildCalibrationProfile(record: WearCalibrationRecord?): CalibrationProfile? {
+        if (record == null) return null
+        return CalibrationProfile.fromCalibration(
+            profileId = "wear_cal_${record.calibratedAtMs}",
+            source = CaptureSource.WATCH_WRIST,
+            baselineGravity = record.anchors.qiyam,
+            calibratedAtMs = record.calibratedAtMs,
+            wristSide = record.wristSide,
+            crownOrientation = record.crownOrientation,
+            handStyle = record.anchors.handStyle,
+        )
+    }
+}

@@ -18,6 +18,7 @@ import com.namazcounter.wear.service.WearPrayerSensorService
 import com.namazcounter.wear.session.PrayerSelection
 import com.namazcounter.wear.session.WearAmbientState
 import com.namazcounter.wear.session.WearSessionCoordinator
+import com.namazcounter.wear.sync.WearSyncManager
 import com.namazcounter.wear.ui.WearAppRoot
 
 /**
@@ -148,7 +149,10 @@ class WearMainActivity : ComponentActivity() {
                     WearSessionCoordinator.onSetReviewAccuracy(feedback)
                 },
                 onSaveReview = {
-                    WearSessionCoordinator.onSaveReview()
+                    val saved = WearSessionCoordinator.onSaveReview()
+                    if (saved != null && saved.adjustedCompletedRakats > 0) {
+                        WearSyncManager.pushCompletedSession(this, saved)
+                    }
                 },
                 onDiscardReview = {
                     WearSessionCoordinator.onDiscardReview()
