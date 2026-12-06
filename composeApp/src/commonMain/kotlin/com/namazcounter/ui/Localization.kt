@@ -186,7 +186,19 @@ data class AppStrings(
     val reviewConfirmedBadge: String,
     val reviewUncertainBadge: String,
     val religiousAidTitle: String,
-    val religiousAidDisclaimer: String
+    val religiousAidDisclaimer: String,
+    val backButton: String,
+    val onboardingEyebrowTrack: String,
+    val onboardingEyebrowPosture: String,
+    val onboardingEyebrowModes: String,
+    val onboardingEyebrowPrivacy: String,
+    val onboardingModeCamera: String,
+    val onboardingModePocket: String,
+    val onboardingModeMat: String,
+    val onboardingPocketTitle: String,
+    val onboardingPocketDesc: String,
+    val onboardingMatTitle: String,
+    val onboardingMatDesc: String
 )
 
 val EnglishStrings = AppStrings(
@@ -318,7 +330,19 @@ val EnglishStrings = AppStrings(
     reviewConfirmedBadge = "✓ Confirmed",
     reviewUncertainBadge = "⚠️ Uncertain — Please verify count",
     religiousAidTitle = "Religious Aid Disclaimer",
-    religiousAidDisclaimer = "Namaz Counter is a personal assistive counting tool designed to support focus during prayer. Sensor and camera readings can occasionally be affected by lighting, placement, or motion; always rely on your own certainty and consult qualified Islamic scholars for Fiqh rulings on doubt or Sujud al-Sahw."
+    religiousAidDisclaimer = "Namaz Counter is a personal assistive counting tool designed to support focus during prayer. Sensor and camera readings can occasionally be affected by lighting, placement, or motion; always rely on your own certainty and consult qualified Islamic scholars for Fiqh rulings on doubt or Sujud al-Sahw.",
+    backButton = "Back",
+    onboardingEyebrowTrack = "RAKAT TRACKING",
+    onboardingEyebrowPosture = "POSTURE ENGINE",
+    onboardingEyebrowModes = "FLEXIBLE MODES",
+    onboardingEyebrowPrivacy = "100% ON-DEVICE",
+    onboardingModeCamera = "Camera",
+    onboardingModePocket = "Pocket",
+    onboardingModeMat = "Prayer Mat",
+    onboardingPocketTitle = "Pocket Mode (Screen Locked)",
+    onboardingPocketDesc = "Lock your screen and keep your phone in your front trouser or shirt pocket. Multi-sensor fusion tracks every Ruku and Sajda with zero camera needed.",
+    onboardingMatTitle = "Prayer Mat Mode",
+    onboardingMatDesc = "Place your phone flat face-up near the top of your prayer mat. Proximity and stillness sensing detect both Sajdas cleanly — even in a dark room."
 )
 
 val UrduStrings = AppStrings(
@@ -450,7 +474,19 @@ val UrduStrings = AppStrings(
     reviewConfirmedBadge = "✓ تصدیق شدہ",
     reviewUncertainBadge = "⚠️ غیر یقینی — براہِ کرم گنتی کی تصدیق کریں",
     religiousAidTitle = "مذہبی معاونت کی وضاحت",
-    religiousAidDisclaimer = "نماز کاؤنٹر نماز میں توجہ برقرار رکھنے کے لیے ایک ذاتی معاون آلہ ہے۔ سینسر یا کیمرہ روشنی، زاویے یا حرکت سے متاثر ہو سکتے ہیں؛ ہمیشہ اپنے یقین پر اعتماد کریں اور شک یا سجدہ سہو کے شرعی احکام کے لیے مستند علمائے کرام سے رجوع کریں۔"
+    religiousAidDisclaimer = "نماز کاؤنٹر نماز میں توجہ برقرار رکھنے کے لیے ایک ذاتی معاون آلہ ہے۔ سینسر یا کیمرہ روشنی، زاویے یا حرکت سے متاثر ہو سکتے ہیں؛ ہمیشہ اپنے یقین پر اعتماد کریں اور شک یا سجدہ سہو کے شرعی احکام کے لیے مستند علمائے کرام سے رجوع کریں۔",
+    backButton = "واپس",
+    onboardingEyebrowTrack = "رکعت گنتی",
+    onboardingEyebrowPosture = "ارکانِ نماز",
+    onboardingEyebrowModes = "مختلف طریقے",
+    onboardingEyebrowPrivacy = "مکمل آف لائن",
+    onboardingModeCamera = "کیمرہ",
+    onboardingModePocket = "جیب",
+    onboardingModeMat = "مصلّٰی",
+    onboardingPocketTitle = "جیب موڈ (اسکرین لاک)",
+    onboardingPocketDesc = "اسکرین لاک کریں اور فون جیب میں رکھیں۔ ملٹی سینسر فیوژن بغیر کیمرے کے ہر رکوع اور سجدے کی نگرانی کرتا ہے۔",
+    onboardingMatTitle = "مصلّٰی موڈ",
+    onboardingMatDesc = "فون کو مصلّے کے اوپری حصے پر سیدھا رکھ دیں۔ پراکسیمیٹی اور استحکام سینسرز کم روشنی میں بھی دونوں سجدوں کی شناخت کرتے ہیں۔"
 )
 
 val HindiStrings = AppStrings(
@@ -582,7 +618,19 @@ val HindiStrings = AppStrings(
     reviewConfirmedBadge = "✓ पुष्ट",
     reviewUncertainBadge = "⚠️ अनिश्चित — कृपया गिनती जाँचें",
     religiousAidTitle = "धार्मिक सहायता अस्वीकरण",
-    religiousAidDisclaimer = "नमाज़ काउंटर नमाज़ के दौरान एकाग्रता में मदद के लिए एक व्यक्तिगत सहायक उपकरण है। सेंसर और कैमरा रीडिंग रोशनी, स्थान या हरकत से प्रभावित हो सकती हैं; हमेशा अपने यक़ीन पर भरोसा करें और संशय या सजदा सहव के फ़िक़ही हुक्म के लिए योग्य इस्लामी विद्वानों से परामर्श करें।"
+    religiousAidDisclaimer = "नमाज़ काउंटर नमाज़ के दौरान एकाग्रता में मदद के लिए एक व्यक्तिगत सहायक उपकरण है। सेंसर और कैमरा रीडिंग रोशनी, स्थान या हरकत से प्रभावित हो सकती हैं; हमेशा अपने यक़ीन पर भरोसा करें और संशय या सजदा सहव के फ़िक़ही हुक्म के लिए योग्य इस्लामी विद्वानों से परामर्श करें।",
+    backButton = "पीछे",
+    onboardingEyebrowTrack = "रकात ट्रैकिंग",
+    onboardingEyebrowPosture = "मुद्रा पहचान",
+    onboardingEyebrowModes = "लचीले मोड",
+    onboardingEyebrowPrivacy = "100% ऑफ़लाइन",
+    onboardingModeCamera = "कैमरा",
+    onboardingModePocket = "जेब",
+    onboardingModeMat = "मुसल्ला",
+    onboardingPocketTitle = "पॉकेट मोड (स्क्रीन लॉक)",
+    onboardingPocketDesc = "स्क्रीन लॉक करके फोन को पैंट या शर्ट की जेब में रखें। मल्टी-सेंसर फ़्यूज़न बिना कैमरे के हर रुकू और सजदे को ट्रैक करता है।",
+    onboardingMatTitle = "मुसल्ला (जा-नमाज़) मोड",
+    onboardingMatDesc = "फोन को मुसल्ले के ऊपरी किनारे पर सीधा रखें। प्रॉक्सिमिटी और स्थिरता सेंसर कम रोशनी में भी दोनों सजदे पहचान लेते हैं।"
 )
 
 val ArabicStrings = AppStrings(
@@ -714,7 +762,19 @@ val ArabicStrings = AppStrings(
     reviewConfirmedBadge = "✓ مؤكد",
     reviewUncertainBadge = "⚠️ غير مؤكد — يُرجى التحقق من العدد",
     religiousAidTitle = "تنبيه حول المساعدة الدينية",
-    religiousAidDisclaimer = "عداد الصلاة أداة شخصية مساعدة لدعم الخشوع والتركيز أثناء الصلاة. قد تتأثر قراءات الحساسات أو الكاميرا بالإضاءة أو الوضعية أو الحركة؛ اعتمد دائماً على يقينك واستشر أهل العلم الموثوقين في أحكام الشك وسجود السهو."
+    religiousAidDisclaimer = "عداد الصلاة أداة شخصية مساعدة لدعم الخشوع والتركيز أثناء الصلاة. قد تتأثر قراءات الحساسات أو الكاميرا بالإضاءة أو الوضعية أو الحركة؛ اعتمد دائماً على يقينك واستشر أهل العلم الموثوقين في أحكام الشك وسجود السهو.",
+    backButton = "رجوع",
+    onboardingEyebrowTrack = "تتبع الركعات",
+    onboardingEyebrowPosture = "محرك الوضعيات",
+    onboardingEyebrowModes = "أوضاع مرنة",
+    onboardingEyebrowPrivacy = "محلي بالكامل",
+    onboardingModeCamera = "الكاميرا",
+    onboardingModePocket = "الجيب",
+    onboardingModeMat = "المصلى",
+    onboardingPocketTitle = "وضع الجيب (الشاشة مغلقة)",
+    onboardingPocketDesc = "أغلق الشاشة وضع الهاتف في جيبك. يتابع دمج الحساسات كل ركوع وسجود بهدوء دون الحاجة إلى الكاميرا.",
+    onboardingMatTitle = "وضع المصلى",
+    onboardingMatDesc = "ضع الهاتف مستوياً أعلى سجادة الصلاة. ترصد حساسات القرب والثبات السجدتين بدقة حتى في الإضاءة الخافتة."
 )
 
 /**

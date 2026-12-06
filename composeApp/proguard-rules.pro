@@ -1,7 +1,101 @@
-# Preserve attributes required for MediaPipe, Protobuf, and AutoValue reflection under R8 full mode
--keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+# ==============================================================================
+# Namaz Counter — Release R8 / ProGuard Configuration
+# ==============================================================================
 
-# MediaPipe Tasks Vision & JNI runtime
+# Preserve attributes required for MediaPipe, Protobuf, Kotlin metadata, and readable
+# crash/profiler traces (exact source filenames & line numbers for core detection).
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*, SourceFile, LineNumberTable
+
+# ------------------------------------------------------------------------------
+# 1. Core Detection & Prayer Recognition Engine (Unobfuscated + Optimal Speed)
+# ------------------------------------------------------------------------------
+# Uses -keepnames,allowoptimization (NOT -keep) so that:
+#  - Core detection & state-machine class/member names remain UNOBFUSCATED in
+#    release DEX, profilers, and crash reports.
+#  - R8 full-mode optimizer is STILL free to inline hot-loop math helpers
+#    (e.g. Vec3/angleDeg), devirtualize calls, and shrink dead code for peak
+#    14 fps vision & 25-50 Hz IMU throughput.
+-keepnames,allowoptimization class com.namazcounter.domain.PostureClassifier
+-keepnames,allowoptimization class com.namazcounter.domain.PostureStabilizer
+-keepnames,allowoptimization class com.namazcounter.domain.PersonFittingDetector
+-keepnames,allowoptimization class com.namazcounter.domain.SensorFusionPostureClassifier
+-keepnames,allowoptimization class com.namazcounter.domain.PocketEnclosureDetector
+-keepnames,allowoptimization class com.namazcounter.domain.CameraContextGuard
+-keepnames,allowoptimization class com.namazcounter.domain.WindowedMotionFeatures
+-keepnames,allowoptimization class com.namazcounter.domain.CalibratedAngularClassifier
+-keepnames,allowoptimization class com.namazcounter.domain.CalibrationSession
+-keepnames,allowoptimization class com.namazcounter.domain.SensorGapDetector
+-keepnames,allowoptimization class com.namazcounter.domain.WatchPrayerRecognitionEngine
+-keepnames,allowoptimization class com.namazcounter.domain.DefaultPrayerRecognitionEngine
+-keepnames,allowoptimization class com.namazcounter.domain.PrayerRecognitionEngine
+-keepnames,allowoptimization class com.namazcounter.domain.RakatCounter
+-keepnames,allowoptimization class com.namazcounter.domain.RakatCounter$**
+-keepnames,allowoptimization class com.namazcounter.domain.PrayerSession
+-keepnames,allowoptimization class com.namazcounter.domain.DetectionModelsKt
+-keepnames,allowoptimization class com.namazcounter.domain.DetectionV2ContractsKt
+
+# Preserve unobfuscated member names on core detection & engine types while allowing inlining
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.PostureClassifier { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.PostureStabilizer { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.PersonFittingDetector { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.SensorFusionPostureClassifier { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.PocketEnclosureDetector { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.CameraContextGuard { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.WindowedMotionFeatures { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.CalibratedAngularClassifier { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.CalibrationSession { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.SensorGapDetector { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.WatchPrayerRecognitionEngine { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.DefaultPrayerRecognitionEngine { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.PrayerRecognitionEngine { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.RakatCounter { *; }
+-keepclassmembernames,allowoptimization class com.namazcounter.domain.PrayerSession { *; }
+
+# Keep core detection value/model/enum class names unobfuscated while allowing optimization
+-keepnames,allowoptimization class com.namazcounter.domain.Landmark
+-keepnames,allowoptimization class com.namazcounter.domain.PoseFrame
+-keepnames,allowoptimization class com.namazcounter.domain.PoseIndex
+-keepnames,allowoptimization enum com.namazcounter.domain.Posture
+-keepnames,allowoptimization enum com.namazcounter.domain.PostureLabel
+-keepnames,allowoptimization enum com.namazcounter.domain.TrackingMode
+-keepnames,allowoptimization enum com.namazcounter.domain.CaptureSource
+-keepnames,allowoptimization enum com.namazcounter.domain.WristSide
+-keepnames,allowoptimization enum com.namazcounter.domain.CrownOrientation
+-keepnames,allowoptimization enum com.namazcounter.domain.PrayerHandStyle
+-keepnames,allowoptimization enum com.namazcounter.domain.Phase
+-keepnames,allowoptimization enum com.namazcounter.domain.MatchStatus
+-keepnames,allowoptimization enum com.namazcounter.domain.CounterConfidence
+-keepnames,allowoptimization enum com.namazcounter.domain.CameraGuardReason
+-keepnames,allowoptimization enum com.namazcounter.domain.SensorAvailabilityState
+-keepnames,allowoptimization class com.namazcounter.domain.Vec3
+-keepnames,allowoptimization class com.namazcounter.domain.WatchPostureAnchors
+-keepnames,allowoptimization class com.namazcounter.domain.MotionFeatureView
+-keepnames,allowoptimization class com.namazcounter.domain.SensorSnapshot
+-keepnames,allowoptimization class com.namazcounter.domain.SensorCapabilities
+-keepnames,allowoptimization class com.namazcounter.domain.SensorEngineStatus
+-keepnames,allowoptimization class com.namazcounter.domain.SensorGapStatus
+-keepnames,allowoptimization class com.namazcounter.domain.PocketDetectionResult
+-keepnames,allowoptimization class com.namazcounter.domain.CameraGuardState
+-keepnames,allowoptimization class com.namazcounter.domain.MissedSujoodWarning
+-keepnames,allowoptimization class com.namazcounter.domain.CounterState
+-keepnames,allowoptimization class com.namazcounter.domain.SessionState
+-keepnames,allowoptimization class com.namazcounter.domain.SessionEvent
+-keepnames,allowoptimization class com.namazcounter.domain.SessionEvent$**
+-keepnames,allowoptimization class com.namazcounter.domain.RecognitionSnapshot
+-keepnames,allowoptimization class com.namazcounter.domain.EngineStepResult
+-keepnames,allowoptimization class com.namazcounter.domain.PrayerSessionResult
+
+# Eliminate compiler-inserted Kotlin parameter/expression null-check overhead in release hot loops
+-assumenosideeffects class kotlin.jvm.internal.Intrinsics {
+    public static void checkNotNullParameter(java.lang.Object, java.lang.String);
+    public static void checkNotNullExpressionValue(java.lang.Object, java.lang.String);
+    public static void checkExpressionValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkParameterIsNotNull(java.lang.Object, java.lang.String);
+}
+
+# ------------------------------------------------------------------------------
+# 2. MediaPipe Tasks Vision, JNI, Protobuf-Lite & Flogger
+# ------------------------------------------------------------------------------
 -keep class com.google.mediapipe.** { *; }
 -keep interface com.google.mediapipe.** { *; }
 -keep enum com.google.mediapipe.** { *; }
@@ -35,7 +129,9 @@
 -keep class androidx.camera.** { *; }
 -keep interface androidx.camera.** { *; }
 
-# Strip debug-only logging calls in release builds
+# ------------------------------------------------------------------------------
+# 3. Strip Debug Logging in Release Builds
+# ------------------------------------------------------------------------------
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
@@ -43,7 +139,9 @@
     public static int i(...);
 }
 
-# Keep kotlinx.serialization serializers used in :shared:core-data and Wear Data Layer sync
+# ------------------------------------------------------------------------------
+# 4. kotlinx.serialization & Manifest-Declared Platform Services
+# ------------------------------------------------------------------------------
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -59,5 +157,6 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep manifest-declared Wear Data Layer listener service on Phone
+# Keep manifest-declared services on Phone
+-keep class com.namazcounter.platform.PrayerSensorForegroundService { *; }
 -keep class com.namazcounter.platform.PhoneWearableListenerService { *; }

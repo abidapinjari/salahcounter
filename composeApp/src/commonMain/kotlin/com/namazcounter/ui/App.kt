@@ -114,7 +114,7 @@ fun App() {
     ) {
         MaterialTheme {
             var onboarded by remember {
-                mutableStateOf(AppPreferences.getBoolean("has_completed_onboarding", false))
+                mutableStateOf(AppPreferences.getBoolean(PREF_ONBOARDING_V2_DONE, false))
             }
             var selectedTrackingMode by remember {
                 mutableStateOf(
@@ -155,6 +155,7 @@ fun App() {
             ) { currentRoute ->
                 when (currentRoute) {
                     AppRoute.Onboarding -> OnboardingScreen {
+                        AppPreferences.setBoolean(PREF_ONBOARDING_V2_DONE, true)
                         AppPreferences.setBoolean("has_completed_onboarding", true)
                         onboarded = true
                     }
