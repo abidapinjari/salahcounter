@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>Namaz Spike</string>
+    <key>WKApplication</key>
+    <true/>
+    <key>WKRunsIndependentlyOfCompanionApp</key>
+    <true/>
+    <!-- Extended Runtime Session mode under evaluation in Phase 8 Spike -->
+    <key>WKBackgroundModes</key>
+    <array>
+        <string>mindfulness</string>
+    </array>
+    <!-- Required for CMMotionManager on watchOS -->
+    <key>NSMotionUsageDescription</key>
+    <string>Measures wrist tilt and movement locally on Apple Watch to evaluate prayer posture tracking accuracy.</string>
+    <!-- Intentionally ZERO HealthKit, Location, Microphone, or Network permissions -->
+</dict>
+</plist>

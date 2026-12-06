@@ -604,4 +604,14 @@
     1. Run `gradle :tools:replay:run --args="<dir>"` on consented human participant Stage 1/2 `.csv` recordings once collected.
     2. Execute physical Wear OS hardware interruption & 20-min AOD battery drain (`<= 2%/10m`) QA checklist on a physical watch.
     3. Obtain external qualified Islamic scholar sign-off on the 4-language (`EN`, `AR`, `HI`, `UR`) copy table before public Play Store GA, and configure production release signing keystore.
+- **2026-12-06 (Phase 8 — Apple Watch Feasibility Spike Kit & Strict Hardware Gate)**:
+  - **Gate 1 Status — BLOCKED / PENDING PHYSICAL APPLE WATCH HARDWARE & macOS/XCODE**:
+    - This Linux cloud environment has no macOS/Xcode toolchain and no physical Apple Watch Series 4–8 (`watchosArm64`) or Series 9/10/Ultra 2 (`watchosDeviceArm64`) hardware.
+    - Strictly respecting the *"ONLY if spike passes"* gate (and zero fabricated telemetry), `watchosArm64`, `watchosSimulatorArm64`, and `watchosDeviceArm64` targets were **NOT** prematurely added to `:shared:core-detection`, `:shared:core-prayer`, or `:shared:core-data`.
+  - **Deliverables Prepared to Execute the 2-Day Physical Spike Immediately on macOS/Xcode**:
+    - `watchosSpike/NamazSpikeWatchApp.swift`: Standalone SwiftUI watchOS 10+ spike app running `WKExtendedRuntimeSession` (`mindfulness`) + `CMMotionManager` at 25 Hz (`-gravity * 9.80665`, `-userAcceleration * 9.80665`, `rotationRate`) on a dedicated serial `OperationQueue`, capturing hardware `motion.timestamp` gap telemetry (`maxGapMs`, `gapsOver1Sec`), flagging `WKExtendedRuntimeSessionErrorCode.exceededResourceLimits`, logging battery drain per 10 min, and exporting `:tools:replay`-compatible `<uuid>.csv` + `<uuid>.meta.json`.
+    - `watchosSpike/Info.plist.template`: Exact watchOS plist (`WKBackgroundModes = ["mindfulness"]`, `NSMotionUsageDescription`, `WKRunsIndependentlyOfCompanionApp = true`, zero HealthKit/Location/Network entitlements).
+    - `docs/PHASE8_WATCHOS_FEASIBILITY_SPIKE.md`: Full 2-day physical test matrix (20-min wrist-down AOD, floor/Sajda wrist-flip, notification/call interruption across Series 4–8 and Series 9/10/Ultra 2), App Review Guideline 2.5.4 `mindfulness` review notes, `:tools:replay` verification command, and the post-spike Phase 8B thin static `XCFramework("NamazCoreWatch")` + `WCSession` blueprint.
+  - **Next Action on macOS/Xcode**: Run the 2-day physical spike on both Apple Watch cohorts, replay the exported CSVs via `gradle :tools:replay:run`, log measured telemetry, and proceed to Phase 8B (`watchos*` targets + thin static XCFramework + SwiftUI `watchApp` + `WCSession` bridge) ONLY if all 4 spike gates pass cleanly.
+
 

@@ -1,7 +1,6 @@
 package com.namazcounter.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,9 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,11 +48,6 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     val pagerState = rememberPagerState(pageCount = { 6 })
     val scope = rememberCoroutineScope()
     val cameraPermission = rememberCameraPermissionState()
-    var showLanguageDialog by remember { mutableStateOf(false) }
-
-    if (showLanguageDialog) {
-        LanguageSelectorDialog(onDismiss = { showLanguageDialog = false })
-    }
 
     NeoTactileBackground {
         Column(
@@ -65,118 +57,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
         ) {
-            // Top Navigation Bar
-            SmoothEntrance(
-                delayMillis = 0,
-                durationMillis = AppTheme.MotionStandardMs,
-                initialOffsetY = (-10).dp
-            ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Step Pill Capsule
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(AppTheme.PillBackground)
-                        .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "0",
-                            color = AppTheme.ElectricBlueTop,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        )
-                        AnimatedRakatCount(count = pagerState.currentPage + 1) { step ->
-                            Text(
-                                text = "$step",
-                                color = AppTheme.ElectricBlueTop,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                        }
-                        Text(
-                            text = " / 06",
-                            color = AppTheme.ElectricBlueTop,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        )
-                    }
-                }
-
-                // Controls Row: Language Switcher, Theme Switcher, Skip Capsule
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Language Switcher Pill
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                            .clickable { showLanguageDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "🌐 ${AppLocale.currentLanguage.nativeName}",
-                            color = AppTheme.TextPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    // Theme Toggle Pill (🌙 / ☀️)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                            .clickable { AppTheme.toggleTheme() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (AppTheme.isDark) "🌙" else "☀️",
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    // Skip Capsule (Visible on slides 0..4)
-                    AnimatedVisibility(
-                        visible = pagerState.currentPage < 5,
-                        enter = fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
-                        exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(AppTheme.PillBackground)
-                                .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                                .clickable(onClick = onFinish)
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = strings.skip,
-                                color = AppTheme.TextPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-            }
-
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
 
             // Main Carousel Pages with Rich Animated Explainers
             HorizontalPager(
