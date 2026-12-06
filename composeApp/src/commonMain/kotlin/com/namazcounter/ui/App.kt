@@ -30,10 +30,9 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,6 +75,8 @@ import com.namazcounter.domain.CameraGuardState
 import com.namazcounter.domain.CaptureSource
 import com.namazcounter.domain.CorrectionEvent
 import com.namazcounter.domain.CounterConfidence
+import com.namazcounter.domain.InAppReviewTracker
+import com.namazcounter.platform.PlatformStoreActions
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -275,8 +276,7 @@ private fun PrayerPickerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .safeDrawingPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         ) {
             // Clean Executive Brand Header (Theme, Language & Setup Guide live inside Settings)
@@ -1541,6 +1541,12 @@ private fun SessionScreen(
         }
     )
 
+    // Keep screen awake during active Camera & Prayer Mat sessions while letting Pocket mode
+    // lock safely for battery conservation.
+    KeepScreenAwakeEffect(
+        enabled = !state.paused && (trackingMode == TrackingMode.CAMERA || trackingMode == TrackingMode.PRAYER_MAT)
+    )
+
     // Real-time hardware multi-sensor stream (Foreground Service + WakeLock in Pocket / Prayer Mat modes)
     SensorStreamEffect(
         enabled = !state.paused,
@@ -1701,8 +1707,7 @@ private fun SessionScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .safeDrawingPadding()
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -2348,6 +2353,14 @@ private fun SessionScreen(
                                 correctionEvents = corrections,
                             )
                         )
+                        if (
+                            InAppReviewTracker.recordCompletedSession(
+                                reachedTarget = finalRakats >= c.target,
+                                nowMs = currentTimeMillis(),
+                            )
+                        ) {
+                            PlatformStoreActions.requestInAppReview(userInitiated = false)
+                        }
                     } else {
                         sessionDiscarded = true
                         PrayerHistoryRepository.deleteSession(activeSessionId)

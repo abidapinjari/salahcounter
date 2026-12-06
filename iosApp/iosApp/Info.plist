@@ -6,6 +6,8 @@
 	<string>Namaz Counter</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Namaz Counter needs camera access to detect prayer postures locally on your device. Video is processed in volatile memory only and is never recorded or sent anywhere.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleExecutable</key>

@@ -22,10 +22,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -104,8 +103,7 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .safeDrawingPadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -334,40 +332,66 @@ private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
                     label = "onboarding_v2_permission_transition"
                 ) { granted ->
                     if (!granted) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("onboarding_v2_allow_camera_button")
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    if (AppTheme.isDark) {
-                                        AppTheme.SanctuaryTeal.copy(alpha = 0.14f)
-                                    } else {
-                                        AppTheme.SanctuaryTeal.copy(alpha = 0.10f)
-                                    }
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = AppTheme.SanctuaryTeal.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(16.dp)
-                                )
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = { cameraPermission.launchPermissionRequest() }
-                                )
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center
+                        val isDenied = cameraPermission.isPermanentlyDenied
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = strings.allowCamera,
-                                color = AppTheme.SanctuaryTeal,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.3.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(
+                                        if (isDenied) "onboarding_v2_open_settings_button"
+                                        else "onboarding_v2_allow_camera_button"
+                                    )
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (AppTheme.isDark) {
+                                            AppTheme.SanctuaryTeal.copy(alpha = 0.14f)
+                                        } else {
+                                            AppTheme.SanctuaryTeal.copy(alpha = 0.10f)
+                                        }
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = AppTheme.SanctuaryTeal.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = {
+                                            if (isDenied) {
+                                                cameraPermission.openAppSettings()
+                                            } else {
+                                                cameraPermission.launchPermissionRequest()
+                                            }
+                                        }
+                                    )
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isDenied) strings.openSettings else strings.allowCamera,
+                                    color = AppTheme.SanctuaryTeal,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.3.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isDenied) {
+                                Text(
+                                    text = strings.cameraDeniedHint,
+                                    fontSize = 11.5.sp,
+                                    color = AppTheme.AccentAmber,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                            }
                         }
                     } else {
                         Box(

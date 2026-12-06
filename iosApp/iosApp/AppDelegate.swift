@@ -4,6 +4,12 @@ import ComposeApp
 
 @main
 struct NamazCounterIOSApp: App {
+    init() {
+        IosStoreReviewHook.shared.register {
+            StoreReviewBridge.requestReview()
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ComposeRootView()

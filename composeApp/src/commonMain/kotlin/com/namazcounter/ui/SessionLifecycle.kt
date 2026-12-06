@@ -18,3 +18,10 @@ expect fun SessionLifecycleObserver(
     onPause: () -> Unit,
     onResume: () -> Unit,
 )
+
+/**
+ * Keeps the screen awake while [enabled] is true (used for active Camera and Prayer Mat sessions
+ * so the device does not auto-lock mid-prayer, while Pocket Mode remains free to dim/lock safely).
+ */
+@Composable
+expect fun KeepScreenAwakeEffect(enabled: Boolean)

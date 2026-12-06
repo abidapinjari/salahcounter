@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -53,6 +54,7 @@ import com.namazcounter.domain.SessionAuditMetadata
 import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.platform.PhoneWatchSyncBridge
+import com.namazcounter.platform.PlatformStoreActions
 import com.namazcounter.platform.WatchConnectionState
 import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.formatHistoryDateTime
@@ -91,15 +93,21 @@ fun WatchCompanionCard(
     onOpenCalibrationCoach: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
+    val controlsEnabled = watchState.isSupported
     val statusColor = when {
         !watchState.isSupported -> AppTheme.TextSecondary
         watchState.isConnected -> AppTheme.AccentEmerald
         else -> AppTheme.AccentAmber
     }
     val statusLabel = when {
-        !watchState.isSupported -> "Watch Sync (Phase 8 on iOS)"
+        !watchState.isSupported -> "Apple Watch • Phase 8 Planned"
         watchState.isConnected -> "Connected • ${watchState.connectedNodeName ?: "Wear OS Watch"}"
         else -> "Watch Offline • Standalone Ready"
+    }
+    val displayedStatusMessage = when {
+        !watchState.isSupported -> strings.watchSyncIosPlanned
+        else -> watchState.lastStatusMessage
     }
 
     NeoGlassSlab(
@@ -134,7 +142,7 @@ fun WatchCompanionCard(
                     )
                     Column {
                         Text(
-                            text = "⌚ Wear OS Watch",
+                            text = if (watchState.isSupported) "⌚ Wear OS Watch" else "⌚ Watch Companion",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AppTheme.TextPrimary,
@@ -152,10 +160,11 @@ fun WatchCompanionCard(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("watch_refresh_button")
+                        .alpha(if (controlsEnabled) 1f else 0.40f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(AppTheme.PillBackground)
                         .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(12.dp))
-                        .clickable(onClick = onRefresh)
+                        .clickable(enabled = controlsEnabled, onClick = onRefresh)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -163,16 +172,17 @@ fun WatchCompanionCard(
                         text = "↻",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AppTheme.ElectricBlueTop,
+                        color = if (controlsEnabled) AppTheme.ElectricBlueTop else AppTheme.TextSecondary,
                     )
                 }
             }
 
-            if (!watchState.lastStatusMessage.isNullOrBlank()) {
+            if (!displayedStatusMessage.isNullOrBlank()) {
                 Text(
-                    text = watchState.lastStatusMessage,
+                    text = displayedStatusMessage,
                     fontSize = 11.5.sp,
                     color = AppTheme.TextSecondary,
+                    lineHeight = 16.sp,
                 )
             }
 
@@ -191,9 +201,10 @@ fun WatchCompanionCard(
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("launch_on_watch_button")
+                        .alpha(if (controlsEnabled) 1f else 0.42f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(AppTheme.ElectricBlueGradient)
-                        .clickable(onClick = onLaunchOnWatch)
+                        .clickable(enabled = controlsEnabled, onClick = onLaunchOnWatch)
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -212,10 +223,11 @@ fun WatchCompanionCard(
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("open_calibration_coach_button")
+                        .alpha(if (controlsEnabled) 1f else 0.42f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(AppTheme.PillBackground)
                         .border(1.2.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenCalibrationCoach)
+                        .clickable(enabled = controlsEnabled, onClick = onOpenCalibrationCoach)
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1502,6 +1514,82 @@ fun PrivacyAndSettingsModal(
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.TextSecondary,
                 )
+            }
+
+            // Rate App Row (StoreKit 2 AppStore.requestReview on iOS 16+; Play Store intent on Android)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .testTag("settings_rate_app_button")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTheme.PillBackground)
+                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                    .clickable {
+                        PlatformStoreActions.requestInAppReview(userInitiated = true)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = strings.settingsRateApp,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary,
+                    )
+                    Text(
+                        text = strings.settingsRateAppSubtitle,
+                        fontSize = 11.5.sp,
+                        color = AppTheme.TextSecondary,
+                    )
+                }
+                Text(
+                    text = chevron,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.TextSecondary,
+                )
+            }
+
+            // iOS Zero-Network Update Check Row (explicit App Store link, zero background HTTP)
+            if (PlatformStoreActions.isIosPlatform) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .testTag("settings_check_updates_button")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppTheme.PillBackground)
+                        .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                        .clickable {
+                            PlatformStoreActions.openStoreForUpdates()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = strings.settingsCheckAppStoreUpdates,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppTheme.TextPrimary,
+                        )
+                        Text(
+                            text = strings.settingsCheckAppStoreSubtitle,
+                            fontSize = 11.5.sp,
+                            color = AppTheme.TextSecondary,
+                        )
+                    }
+                    Text(
+                        text = chevron,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextSecondary,
+                    )
+                }
             }
 
             // Privacy & Offline Guarantee

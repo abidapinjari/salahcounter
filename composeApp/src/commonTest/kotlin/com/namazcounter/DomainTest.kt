@@ -1190,6 +1190,13 @@ class SettingsLocalizationParityTest {
                 "settingsDeleteAllConfirm" to strings.settingsDeleteAllConfirm,
                 "settingsDeleteAllDone" to strings.settingsDeleteAllDone,
                 "settingsDone" to strings.settingsDone,
+                "openSettings" to strings.openSettings,
+                "cameraDeniedHint" to strings.cameraDeniedHint,
+                "watchSyncIosPlanned" to strings.watchSyncIosPlanned,
+                "settingsRateApp" to strings.settingsRateApp,
+                "settingsRateAppSubtitle" to strings.settingsRateAppSubtitle,
+                "settingsCheckAppStoreUpdates" to strings.settingsCheckAppStoreUpdates,
+                "settingsCheckAppStoreSubtitle" to strings.settingsCheckAppStoreSubtitle,
                 "religiousAidTitle" to strings.religiousAidTitle,
                 "religiousAidDisclaimer" to strings.religiousAidDisclaimer,
             )
@@ -1216,13 +1223,16 @@ class SettingsLocalizationParityTest {
                 "Locale '$code' settingsExportGenerated missing %1/%2 placeholders",
             )
 
-            // Ensure non-English locales actually localized core Settings labels
+            // Ensure non-English locales actually localized core Settings & iOS recovery labels
             if (code != "en") {
                 assertTrue(strings.settingsTitle != com.namazcounter.ui.EnglishStrings.settingsTitle, "Locale '$code' settingsTitle not translated")
                 assertTrue(strings.settingsLanguageTitle != com.namazcounter.ui.EnglishStrings.settingsLanguageTitle, "Locale '$code' settingsLanguageTitle not translated")
                 assertTrue(strings.settingsSetupGuideTitle != com.namazcounter.ui.EnglishStrings.settingsSetupGuideTitle, "Locale '$code' settingsSetupGuideTitle not translated")
                 assertTrue(strings.settingsDeleteAllData != com.namazcounter.ui.EnglishStrings.settingsDeleteAllData, "Locale '$code' settingsDeleteAllData not translated")
                 assertTrue(strings.settingsDone != com.namazcounter.ui.EnglishStrings.settingsDone, "Locale '$code' settingsDone not translated")
+                assertTrue(strings.openSettings != com.namazcounter.ui.EnglishStrings.openSettings, "Locale '$code' openSettings not translated")
+                assertTrue(strings.settingsRateApp != com.namazcounter.ui.EnglishStrings.settingsRateApp, "Locale '$code' settingsRateApp not translated")
+                assertTrue(strings.settingsCheckAppStoreUpdates != com.namazcounter.ui.EnglishStrings.settingsCheckAppStoreUpdates, "Locale '$code' settingsCheckAppStoreUpdates not translated")
             }
         }
     }

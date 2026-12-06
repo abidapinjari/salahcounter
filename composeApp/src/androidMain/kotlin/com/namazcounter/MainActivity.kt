@@ -9,6 +9,7 @@ import com.namazcounter.platform.AndroidPhoneWatchSyncAdapter
 import com.namazcounter.platform.AndroidSensorServiceBus
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.PlatformFeedback
+import com.namazcounter.platform.PlatformStoreActions
 import com.namazcounter.ui.App
 
 class MainActivity : ComponentActivity() {
@@ -17,6 +18,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AppPreferences.init(applicationContext)
         PlatformFeedback.init(applicationContext)
+        PlatformStoreActions.init(applicationContext)
         AndroidSensorServiceBus.init(applicationContext)
         AndroidPhoneWatchSyncAdapter.init(applicationContext)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

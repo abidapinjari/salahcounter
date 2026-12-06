@@ -2,9 +2,12 @@ package com.namazcounter.platform
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -12,39 +15,115 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.interop.UIKitView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.UIKitView
+import com.namazcounter.domain.Landmark
 import com.namazcounter.domain.PoseFrame
+import com.namazcounter.domain.PoseIndex
+import com.namazcounter.ui.LocalAppStrings
+import com.namazcounter.ui.LocalOnCameraInterrupted
+import com.namazcounter.ui.openIosAppSettings
 import kotlinx.cinterop.ExperimentalForeignApi
-import platform.AVFoundation.*
+import kotlinx.cinterop.readValue
+import kotlinx.cinterop.useContents
+import kotlinx.coroutines.delay
+import platform.AVFoundation.AVAuthorizationStatusAuthorized
+import platform.AVFoundation.AVAuthorizationStatusDenied
+import platform.AVFoundation.AVAuthorizationStatusNotDetermined
+import platform.AVFoundation.AVAuthorizationStatusRestricted
+import platform.AVFoundation.AVCaptureConnection
+import platform.AVFoundation.AVCaptureDevice
+import platform.AVFoundation.AVCaptureDeviceDiscoverySession
+import platform.AVFoundation.AVCaptureDeviceInput
+import platform.AVFoundation.AVCaptureDevicePositionBack
+import platform.AVFoundation.AVCaptureDevicePositionFront
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInWideAngleCamera
+import platform.AVFoundation.AVCaptureInput
+import platform.AVFoundation.AVCaptureOutput
+import platform.AVFoundation.AVCaptureSession
+import platform.AVFoundation.AVCaptureSessionInterruptionEndedNotification
+import platform.AVFoundation.AVCaptureSessionPreset640x480
+import platform.AVFoundation.AVCaptureSessionPresetMedium
+import platform.AVFoundation.AVCaptureSessionWasInterruptedNotification
+import platform.AVFoundation.AVCaptureVideoDataOutput
+import platform.AVFoundation.AVCaptureVideoDataOutputSampleBufferDelegateProtocol
+import platform.AVFoundation.AVCaptureVideoPreviewLayer
+import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
+import platform.AVFoundation.AVMediaTypeVideo
+import platform.AVFoundation.authorizationStatusForMediaType
+import platform.AVFoundation.requestAccessForMediaType
+import platform.CoreGraphics.CGRectZero
+import platform.CoreMedia.CMSampleBufferGetImageBuffer
+import platform.CoreMedia.CMSampleBufferRef
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.ImageIO.kCGImagePropertyOrientationLeftMirrored
+import platform.ImageIO.kCGImagePropertyOrientationRight
+import platform.QuartzCore.CATransaction
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
+import platform.Vision.VNDetectHumanBodyPoseRequest
+import platform.Vision.VNHumanBodyPoseObservation
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftAnkle
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftEar
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftElbow
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftEye
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftHip
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftKnee
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftShoulder
+import platform.Vision.VNHumanBodyPoseObservationJointNameLeftWrist
+import platform.Vision.VNHumanBodyPoseObservationJointNameNose
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightAnkle
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightEar
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightElbow
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightEye
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightHip
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightKnee
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightShoulder
+import platform.Vision.VNHumanBodyPoseObservationJointNameRightWrist
+import platform.Vision.VNHumanBodyPoseObservationJointsGroupNameAll
+import platform.Vision.VNImageRequestHandler
+import platform.Vision.VNRecognizedPoint
+import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_queue_create
 
-import androidx.compose.foundation.clickable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.delay
-import com.namazcounter.domain.Landmark
-import com.namazcounter.domain.PoseIndex
+private const val VISION_MIN_FRAME_INTERVAL_MS = 75L // ~13-14 fps matching Android battery throttle
+
+// Extra MediaPipe 33-point indices mapped from Apple Vision's 17 body landmarks
+private const val MP_LEFT_EYE = 2
+private const val MP_RIGHT_EYE = 5
+private const val MP_LEFT_EAR = 7
+private const val MP_RIGHT_EAR = 8
+private const val MP_LEFT_ELBOW = 13
+private const val MP_RIGHT_ELBOW = 14
+private const val MP_LEFT_WRIST = 15
+private const val MP_RIGHT_WRIST = 16
 
 private fun makeSimulatedPoseFrame(
     shoulder: Pair<Float, Float>,
     hip: Pair<Float, Float>,
     knee: Pair<Float, Float>,
     ankle: Pair<Float, Float>,
-    nowMs: Long
+    nowMs: Long,
 ): PoseFrame {
-    val landmarks = MutableList(33) { Landmark(x = 0.5f, y = 0.5f, visibility = 0.9f) }
+    val landmarks = MutableList(PoseIndex.COUNT) { Landmark(x = 0.5f, y = 0.5f, visibility = 0.9f) }
     landmarks[PoseIndex.NOSE] = Landmark(shoulder.first, shoulder.second - 0.12f, visibility = 0.9f)
     landmarks[PoseIndex.LEFT_SHOULDER] = Landmark(shoulder.first - 0.10f, shoulder.second, visibility = 0.9f)
     landmarks[PoseIndex.RIGHT_SHOULDER] = Landmark(shoulder.first + 0.10f, shoulder.second, visibility = 0.9f)
@@ -57,6 +136,158 @@ private fun makeSimulatedPoseFrame(
     return PoseFrame(landmarks, nowMs)
 }
 
+/**
+ * Custom UIView hosting [AVCaptureVideoPreviewLayer] that resizes the preview layer
+ * cleanly inside [layoutSubviews] without Core Animation lag during orientation/bounds changes.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private class CameraPreviewContainerView(
+    private val previewLayer: AVCaptureVideoPreviewLayer,
+) : UIView(frame = CGRectZero.readValue()) {
+    init {
+        backgroundColor = UIColor.blackColor
+        layer.addSublayer(previewLayer)
+    }
+
+    override fun layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer.frame = bounds
+        CATransaction.commit()
+    }
+}
+
+/**
+ * Dedicated on-device Apple Vision (`VNDetectHumanBodyPoseRequest`) delegate receiving video
+ * buffers on a serial GCD queue and mapping anatomical joints into the shared 33-point [PoseFrame]
+ * format (100% on-device Neural Engine, zero external SDKs, zero network).
+ */
+@OptIn(ExperimentalForeignApi::class)
+private class VisionPoseSampleDelegate(
+    private val isFrontCamera: () -> Boolean,
+    private val onPoseMain: (PoseFrame?) -> Unit,
+) : NSObject(), AVCaptureVideoDataOutputSampleBufferDelegateProtocol {
+
+    private var lastProcessedMs: Long = 0L
+    private val poseRequest = VNDetectHumanBodyPoseRequest()
+
+    private val jointIndexMap: List<Pair<Any?, Int>> = listOf(
+        VNHumanBodyPoseObservationJointNameNose to PoseIndex.NOSE,
+        VNHumanBodyPoseObservationJointNameLeftEye to MP_LEFT_EYE,
+        VNHumanBodyPoseObservationJointNameRightEye to MP_RIGHT_EYE,
+        VNHumanBodyPoseObservationJointNameLeftEar to MP_LEFT_EAR,
+        VNHumanBodyPoseObservationJointNameRightEar to MP_RIGHT_EAR,
+        VNHumanBodyPoseObservationJointNameLeftShoulder to PoseIndex.LEFT_SHOULDER,
+        VNHumanBodyPoseObservationJointNameRightShoulder to PoseIndex.RIGHT_SHOULDER,
+        VNHumanBodyPoseObservationJointNameLeftElbow to MP_LEFT_ELBOW,
+        VNHumanBodyPoseObservationJointNameRightElbow to MP_RIGHT_ELBOW,
+        VNHumanBodyPoseObservationJointNameLeftWrist to MP_LEFT_WRIST,
+        VNHumanBodyPoseObservationJointNameRightWrist to MP_RIGHT_WRIST,
+        VNHumanBodyPoseObservationJointNameLeftHip to PoseIndex.LEFT_HIP,
+        VNHumanBodyPoseObservationJointNameRightHip to PoseIndex.RIGHT_HIP,
+        VNHumanBodyPoseObservationJointNameLeftKnee to PoseIndex.LEFT_KNEE,
+        VNHumanBodyPoseObservationJointNameRightKnee to PoseIndex.RIGHT_KNEE,
+        VNHumanBodyPoseObservationJointNameLeftAnkle to PoseIndex.LEFT_ANKLE,
+        VNHumanBodyPoseObservationJointNameRightAnkle to PoseIndex.RIGHT_ANKLE,
+    )
+
+    override fun captureOutput(
+        output: AVCaptureOutput,
+        didOutputSampleBuffer: CMSampleBufferRef?,
+        fromConnection: AVCaptureConnection,
+    ) {
+        val nowMs = currentTimeMillis()
+        if (nowMs - lastProcessedMs < VISION_MIN_FRAME_INTERVAL_MS) return
+        val buffer = didOutputSampleBuffer ?: return
+        val pixelBuffer = CMSampleBufferGetImageBuffer(buffer) ?: return
+        lastProcessedMs = nowMs
+
+        val orientation = if (isFrontCamera()) {
+            kCGImagePropertyOrientationLeftMirrored
+        } else {
+            kCGImagePropertyOrientationRight
+        }
+
+        val frame: PoseFrame? = try {
+            val handler = VNImageRequestHandler(
+                cVPixelBuffer = pixelBuffer,
+                orientation = orientation,
+                options = emptyMap<Any?, Any>(),
+            )
+            val performed = handler.performRequests(listOf(poseRequest), error = null)
+            if (!performed) {
+                null
+            } else {
+                val observation = (poseRequest.results as? List<*>)
+                    ?.firstOrNull() as? VNHumanBodyPoseObservation
+                if (observation == null) {
+                    null
+                } else {
+                    mapObservationToPoseFrame(observation, nowMs)
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+
+        dispatch_async(dispatch_get_main_queue()) {
+            onPoseMain(frame)
+        }
+    }
+
+    private fun mapObservationToPoseFrame(
+        observation: VNHumanBodyPoseObservation,
+        nowMs: Long,
+    ): PoseFrame? {
+        val points = observation.recognizedPointsForGroupKey(
+            VNHumanBodyPoseObservationJointsGroupNameAll,
+            error = null,
+        ) ?: return null
+
+        val landmarks = MutableList(PoseIndex.COUNT) { Landmark(x = 0f, y = 0f, z = 0f, visibility = 0f) }
+        var confidentCount = 0
+
+        for ((jointKey, mpIndex) in jointIndexMap) {
+            if (jointKey == null) continue
+            val recognized = points[jointKey] as? VNRecognizedPoint ?: continue
+            val confidence = recognized.confidence
+            if (confidence <= 0.05f) continue
+            val (nx, ny) = recognized.location.useContents {
+                // Vision normalized origin is bottom-left; PoseFrame/PostureClassifier expects top-left.
+                x.toFloat().coerceIn(0f, 1f) to (1.0f - y.toFloat()).coerceIn(0f, 1f)
+            }
+            landmarks[mpIndex] = Landmark(x = nx, y = ny, z = 0f, visibility = confidence)
+            if (confidence >= 0.5f) {
+                confidentCount += 1
+            }
+        }
+
+        // Empty-room protection: emit null if insufficient real anatomical landmarks are detected
+        if (confidentCount < 6) return null
+        return PoseFrame(landmarks = landmarks, timestampMs = nowMs)
+    }
+}
+
+private fun findIosCameraDevice(useFrontCamera: Boolean): AVCaptureDevice? {
+    val position = if (useFrontCamera) AVCaptureDevicePositionFront else AVCaptureDevicePositionBack
+    val discovery = AVCaptureDeviceDiscoverySession.discoverySessionWithDeviceTypes(
+        deviceTypes = listOf(AVCaptureDeviceTypeBuiltInWideAngleCamera),
+        mediaType = AVMediaTypeVideo,
+        position = position,
+    )
+    val preferred = discovery.devices.filterIsInstance<AVCaptureDevice>().firstOrNull()
+    if (preferred != null) return preferred
+    // Fallback to opposite camera if single-camera hardware
+    val fallbackPosition = if (useFrontCamera) AVCaptureDevicePositionBack else AVCaptureDevicePositionFront
+    val fallbackDiscovery = AVCaptureDeviceDiscoverySession.discoverySessionWithDeviceTypes(
+        deviceTypes = listOf(AVCaptureDeviceTypeBuiltInWideAngleCamera),
+        mediaType = AVMediaTypeVideo,
+        position = fallbackPosition,
+    )
+    return fallbackDiscovery.devices.filterIsInstance<AVCaptureDevice>().firstOrNull()
+}
+
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 actual fun CameraPoseView(
@@ -64,14 +295,15 @@ actual fun CameraPoseView(
     useFrontCamera: Boolean,
     onPose: (PoseFrame?) -> Unit,
 ) {
-    val device = remember(useFrontCamera) {
-        val position = if (useFrontCamera) AVCaptureDevicePositionFront else AVCaptureDevicePositionBack
-        val devices = AVCaptureDevice.devices() as? List<*>
-        devices?.filterIsInstance<AVCaptureDevice>()?.firstOrNull { it.position == position }
-    }
+    val strings = LocalAppStrings.current
+    val latestOnPose by rememberUpdatedState(onPose)
+    val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
+    val latestUseFront by rememberUpdatedState(useFrontCamera)
+
+    val device = remember(useFrontCamera) { findIosCameraDevice(useFrontCamera) }
 
     if (device == null) {
-        // iOS Simulator has no hardware camera attached -> Provide interactive simulator test mode
+        // iOS Simulator has no hardware camera attached -> Provide interactive simulator test mode ONLY here
         var isSimulating by remember { mutableStateOf(false) }
         var currentPhaseLabel by remember { mutableStateOf("") }
 
@@ -84,16 +316,14 @@ actual fun CameraPoseView(
                 "Prostrating Sajda 1" to { makeSimulatedPoseFrame(0.30f to 0.82f, 0.46f to 0.72f, 0.52f to 0.82f, 0.58f to 0.82f, currentTimeMillis()) },
                 "Sitting Jalsa" to { makeSimulatedPoseFrame(0.50f to 0.62f, 0.50f to 0.76f, 0.50f to 0.84f, 0.52f to 0.85f, currentTimeMillis()) },
                 "Prostrating Sajda 2" to { makeSimulatedPoseFrame(0.30f to 0.82f, 0.46f to 0.72f, 0.52f to 0.82f, 0.58f to 0.82f, currentTimeMillis()) },
-                "Standing Qiyam" to { makeSimulatedPoseFrame(0.50f to 0.25f, 0.50f to 0.48f, 0.50f to 0.68f, 0.50f to 0.88f, currentTimeMillis()) }
+                "Standing Qiyam" to { makeSimulatedPoseFrame(0.50f to 0.25f, 0.50f to 0.48f, 0.50f to 0.68f, 0.50f to 0.88f, currentTimeMillis()) },
             )
 
-            // Run 2 full simulated rakats
             for (rakat in 1..2) {
                 for ((label, frameGenerator) in sequence) {
                     currentPhaseLabel = "Rakat $rakat: $label"
-                    // Hold each posture for 1.1s (11 frames at 100ms) to satisfy debounce
                     repeat(11) {
-                        onPose(frameGenerator())
+                        latestOnPose(frameGenerator())
                         delay(100)
                     }
                 }
@@ -107,7 +337,7 @@ actual fun CameraPoseView(
             modifier = modifier
                 .fillMaxSize()
                 .background(Color(0xFF070B14)),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
@@ -116,7 +346,7 @@ actual fun CameraPoseView(
                     .background(Color(0xFF131F37).copy(alpha = 0.90f))
                     .border(1.dp, Color(0xFF00F0FF).copy(alpha = 0.40f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 20.dp, vertical = 20.dp),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -124,7 +354,7 @@ actual fun CameraPoseView(
                         color = Color(0xFF00F0FF),
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -133,25 +363,24 @@ actual fun CameraPoseView(
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
                         fontWeight = FontWeight.Normal,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(14.dp))
 
-                    // Interactive Simulation Trigger Button
                     Box(
                         modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isSimulating) Color(0xFFDC2626) else Color(0xFF0284C7)
-                            )
+                            .background(if (isSimulating) Color(0xFFDC2626) else Color(0xFF0284C7))
                             .clickable { isSimulating = !isSimulating }
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = if (isSimulating) "⏹ Stop Simulation" else "▶️ Run Simulated Prayer (AI Demo)",
                             color = Color.White,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
                         )
                     }
 
@@ -161,52 +390,202 @@ actual fun CameraPoseView(
                             text = currentPhaseLabel,
                             color = Color(0xFF38BDF8),
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             }
         }
-    } else {
-        // Physical iOS Device with real camera hardware
-        val session = remember { AVCaptureSession() }
-        val previewLayer = remember {
-            AVCaptureVideoPreviewLayer(session = session).apply {
-                videoGravity = AVLayerVideoGravityResizeAspectFill
+        return
+    }
+
+    // Physical iOS Device: Check AVFoundation camera authorization with live foreground refresh
+    var authStatus by remember {
+        mutableStateOf(AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo))
+    }
+
+    DisposableEffect(Unit) {
+        val center = NSNotificationCenter.defaultCenter
+        val fgObserver = center.addObserverForName(
+            name = UIApplicationWillEnterForegroundNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            authStatus = AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo)
+        }
+        onDispose {
+            center.removeObserver(fgObserver)
+        }
+    }
+
+    if (authStatus != AVAuthorizationStatusAuthorized) {
+        val isDenied = authStatus == AVAuthorizationStatusDenied || authStatus == AVAuthorizationStatusRestricted
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color(0xFF070B14)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(24.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF131F37).copy(alpha = 0.92f))
+                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                    .padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = strings.slide4Title,
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = if (isDenied) strings.cameraDeniedHint else strings.slide4Desc,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag(if (isDenied) "camera_open_settings_button" else "camera_request_permission_button")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0284C7))
+                        .clickable {
+                            if (isDenied || authStatus != AVAuthorizationStatusNotDetermined) {
+                                openIosAppSettings()
+                            } else {
+                                AVCaptureDevice.requestAccessForMediaType(AVMediaTypeVideo) { _ ->
+                                    dispatch_async(dispatch_get_main_queue()) {
+                                        authStatus = AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isDenied) strings.openSettings else strings.allowCamera,
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
+        return
+    }
 
-        DisposableEffect(device) {
+    // Physical iPhone/iPad authorized camera + on-device Apple Vision Neural Engine pose pipeline
+    val session = remember { AVCaptureSession() }
+    val previewLayer = remember {
+        AVCaptureVideoPreviewLayer(session = session).apply {
+            videoGravity = AVLayerVideoGravityResizeAspectFill
+        }
+    }
+    val sessionQueue = remember { dispatch_queue_create("com.namazcounter.ios.camera.session", null) }
+    val visionQueue = remember { dispatch_queue_create("com.namazcounter.ios.vision.pose", null) }
+    val videoOutput = remember {
+        AVCaptureVideoDataOutput().apply {
+            alwaysDiscardsLateVideoFrames = true
+        }
+    }
+    val sampleDelegate = remember {
+        VisionPoseSampleDelegate(
+            isFrontCamera = { latestUseFront },
+            onPoseMain = { frame -> latestOnPose(frame) },
+        )
+    }
+
+    // Observe camera hardware interruptions (e.g., FaceTime / phone call / Split View)
+    DisposableEffect(session) {
+        val center = NSNotificationCenter.defaultCenter
+        val interruptedObs = center.addObserverForName(
+            name = AVCaptureSessionWasInterruptedNotification,
+            `object` = session,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            latestOnCameraInterrupted(true)
+        }
+        val endedObs = center.addObserverForName(
+            name = AVCaptureSessionInterruptionEndedNotification,
+            `object` = session,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            latestOnCameraInterrupted(false)
+        }
+        onDispose {
+            center.removeObserver(interruptedObs)
+            center.removeObserver(endedObs)
+            latestOnCameraInterrupted(false)
+        }
+    }
+
+    // Configure & switch camera input on dedicated serial sessionQueue (removes stale inputs on flip)
+    LaunchedEffect(device) {
+        dispatch_async(sessionQueue) {
             try {
                 session.beginConfiguration()
-                session.sessionPreset = AVCaptureSessionPresetHigh
-                val input = AVCaptureDeviceInput.deviceInputWithDevice(device, error = null)
-                if (input != null && session.canAddInput(input)) {
-                    session.addInput(input)
+                session.sessionPreset = if (session.canSetSessionPreset(AVCaptureSessionPreset640x480)) {
+                    AVCaptureSessionPreset640x480
+                } else {
+                    AVCaptureSessionPresetMedium
                 }
-                session.commitConfiguration()
-                session.startRunning()
-            } catch (_: Throwable) {}
 
-            onDispose {
+                // Remove all stale inputs before attaching the newly selected camera
+                val existingInputs = session.inputs.filterIsInstance<AVCaptureInput>()
+                for (oldInput in existingInputs) {
+                    session.removeInput(oldInput)
+                }
+
+                val newInput = AVCaptureDeviceInput.deviceInputWithDevice(device, error = null)
+                if (newInput != null && session.canAddInput(newInput)) {
+                    session.addInput(newInput)
+                }
+
+                val existingOutputs = session.outputs
+                if (!existingOutputs.contains(videoOutput) && session.canAddOutput(videoOutput)) {
+                    session.addOutput(videoOutput)
+                }
+                videoOutput.setSampleBufferDelegate(sampleDelegate, queue = visionQueue)
+
+                session.commitConfiguration()
+                if (!session.isRunning()) {
+                    session.startRunning()
+                }
+            } catch (_: Throwable) {
                 try {
-                    session.stopRunning()
+                    session.commitConfiguration()
                 } catch (_: Throwable) {}
             }
         }
-
-        UIKitView(
-            factory = {
-                val container = UIView().apply {
-                    backgroundColor = UIColor.blackColor
-                    layer.addSublayer(previewLayer)
-                }
-                container
-            },
-            modifier = modifier.fillMaxSize(),
-            update = { view ->
-                previewLayer.frame = view.bounds
-            }
-        )
     }
+
+    // Stop camera cleanly on sessionQueue when leaving CameraPoseView
+    DisposableEffect(session) {
+        onDispose {
+            dispatch_async(sessionQueue) {
+                try {
+                    videoOutput.setSampleBufferDelegate(null, queue = null)
+                    if (session.isRunning()) {
+                        session.stopRunning()
+                    }
+                    session.beginConfiguration()
+                    session.inputs.filterIsInstance<AVCaptureInput>().forEach { session.removeInput(it) }
+                    session.commitConfiguration()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    UIKitView(
+        factory = { CameraPreviewContainerView(previewLayer) },
+        modifier = modifier.fillMaxSize(),
+    )
 }

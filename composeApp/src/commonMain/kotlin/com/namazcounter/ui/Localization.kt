@@ -221,7 +221,14 @@ data class AppStrings(
     val settingsDeleteAllData: String,
     val settingsDeleteAllConfirm: String,
     val settingsDeleteAllDone: String,
-    val settingsDone: String
+    val settingsDone: String,
+    val openSettings: String,
+    val cameraDeniedHint: String,
+    val watchSyncIosPlanned: String,
+    val settingsRateApp: String,
+    val settingsRateAppSubtitle: String,
+    val settingsCheckAppStoreUpdates: String,
+    val settingsCheckAppStoreSubtitle: String
 )
 
 val EnglishStrings = AppStrings(
@@ -387,7 +394,14 @@ val EnglishStrings = AppStrings(
     settingsDeleteAllData = "Delete All Local Data",
     settingsDeleteAllConfirm = "Tap Again to Permanently Delete All Data",
     settingsDeleteAllDone = "All local prayer history and audit data deleted.",
-    settingsDone = "Done"
+    settingsDone = "Done",
+    openSettings = "Open Settings",
+    cameraDeniedHint = "Camera access is turned off for Namaz Counter. Enable it in Settings to use Camera Mode.",
+    watchSyncIosPlanned = "Apple Watch companion sync is planned in Phase 8. Camera, Pocket, and Prayer Mat modes work fully offline on iPhone.",
+    settingsRateApp = "Rate Namaz Counter",
+    settingsRateAppSubtitle = "Share a rating to help fellow worshippers find the app",
+    settingsCheckAppStoreUpdates = "Check App Store for Updates",
+    settingsCheckAppStoreSubtitle = "Opens App Store directly (zero background network calls)"
 )
 
 val UrduStrings = AppStrings(
@@ -553,7 +567,14 @@ val UrduStrings = AppStrings(
     settingsDeleteAllData = "تمام مقامی ڈیٹا حذف کریں",
     settingsDeleteAllConfirm = "تمام ڈیٹا مستقل طور پر حذف کرنے کے لیے دوبارہ ٹیپ کریں",
     settingsDeleteAllDone = "تمام مقامی نماز کی تاریخ اور آڈٹ ڈیٹا حذف کر دیا گیا۔",
-    settingsDone = "مکمل"
+    settingsDone = "مکمل",
+    openSettings = "ترتیبات کھولیں",
+    cameraDeniedHint = "نماز کاؤنٹر کے لیے کیمرہ کی اجازت بند ہے۔ کیمرہ موڈ استعمال کرنے کے لیے ترتیبات میں اسے فعال کریں۔",
+    watchSyncIosPlanned = "ایپل واچ کی ہم آہنگی مرحلہ 8 میں شامل کی جائے گی۔ کیمرہ، جیب اور مصلّٰی موڈز آئی فون پر مکمل آف لائن کام کرتے ہیں۔",
+    settingsRateApp = "نماز کاؤنٹر کو درجہ دیں",
+    settingsRateAppSubtitle = "دوسرے نمازیوں کی مدد کے لیے اپنی رائے درج کریں",
+    settingsCheckAppStoreUpdates = "ایپ اسٹور پر اپ ڈیٹس چیک کریں",
+    settingsCheckAppStoreSubtitle = "براہِ راست ایپ اسٹور کھولتا ہے (پس منظر میں کوئی نیٹ ورک نہیں)"
 )
 
 val HindiStrings = AppStrings(
@@ -719,7 +740,14 @@ val HindiStrings = AppStrings(
     settingsDeleteAllData = "सारा स्थानीय डेटा हटाएँ",
     settingsDeleteAllConfirm = "सारा डेटा स्थायी रूप से हटाने के लिए फिर से टैप करें",
     settingsDeleteAllDone = "सारा स्थानीय नमाज़ इतिहास और ऑडिट डेटा हटा दिया गया।",
-    settingsDone = "पूर्ण"
+    settingsDone = "पूर्ण",
+    openSettings = "सेटिंग्स खोलें",
+    cameraDeniedHint = "नमाज़ काउंटर के लिए कैमरा अनुमति बंद है। कैमरा मोड उपयोग करने के लिए सेटिंग्स में इसे चालू करें।",
+    watchSyncIosPlanned = "एप्पल वॉच सिंक चरण 8 में योजनाबद्ध है। कैमरा, पॉकेट और मुसल्ला मोड iPhone पर पूरी तरह ऑफ़लाइन काम करते हैं।",
+    settingsRateApp = "नमाज़ काउंटर को रेट करें",
+    settingsRateAppSubtitle = "अन्य नमाज़ियों की मदद के लिए अपनी रेटिंग साझा करें",
+    settingsCheckAppStoreUpdates = "App Store पर अपडेट जांचें",
+    settingsCheckAppStoreSubtitle = "सीधे App Store खोलता है (बैकग्राउंड में कोई नेटवर्क कॉल नहीं)"
 )
 
 val ArabicStrings = AppStrings(
@@ -885,18 +913,29 @@ val ArabicStrings = AppStrings(
     settingsDeleteAllData = "حذف جميع البيانات المحلية",
     settingsDeleteAllConfirm = "انقر مجدداً لحذف جميع البيانات نهائياً",
     settingsDeleteAllDone = "تم حذف جميع سجلات الصلاة المحلية وبيانات المراجعة.",
-    settingsDone = "تم"
+    settingsDone = "تم",
+    openSettings = "فتح الإعدادات",
+    cameraDeniedHint = "إذن الكاميرا متوقف لعداد الصلاة. قم بتفعيله من الإعدادات لاستخدام وضع الكاميرا.",
+    watchSyncIosPlanned = "مزامنة ساعة آبل مخططة في المرحلة 8. أوضاع الكاميرا والجيب والمصلى تعمل بالكامل دون إنترنت على iPhone.",
+    settingsRateApp = "قيّم عداد الصلاة",
+    settingsRateAppSubtitle = "شارك تقييمك لمساعدة المصلين الآخرين في العثور على التطبيق",
+    settingsCheckAppStoreUpdates = "التحقق من التحديثات في App Store",
+    settingsCheckAppStoreSubtitle = "يفتح App Store مباشرةً (دون أي اتصال شبكة في الخلفية)"
 )
 
 /**
  * Global Language State (persisted across app restarts).
+ * On first launch (before any saved choice), seeds automatically from the OS preferred language.
  */
 object AppLocale {
     private const val PREF_LANG = "app_selected_language"
 
     private fun loadSavedLanguage(): AppLanguage {
-        val code = com.namazcounter.platform.AppPreferences.getString(PREF_LANG, AppLanguage.ENGLISH.code)
-        return AppLanguage.entries.firstOrNull { it.code == code } ?: AppLanguage.ENGLISH
+        val saved = com.namazcounter.platform.AppPreferences.getString(PREF_LANG, "").trim()
+        val effectiveCode = saved.ifEmpty {
+            com.namazcounter.platform.detectSystemLanguageCode()
+        }
+        return AppLanguage.entries.firstOrNull { it.code == effectiveCode } ?: AppLanguage.ENGLISH
     }
 
     var currentLanguage by mutableStateOf(loadSavedLanguage())

@@ -1,0 +1,117 @@
+package com.namazcounter.platform
+
+import kotlinx.cinterop.ExperimentalForeignApi
+import platform.Foundation.NSLocale
+import platform.Foundation.NSThread
+import platform.Foundation.NSURL
+import platform.Foundation.preferredLanguages
+import platform.StoreKit.SKStoreReviewController
+import platform.UIKit.UIApplication
+import platform.UIKit.UISceneActivationStateForegroundActive
+import platform.UIKit.UIWindowScene
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
+
+/**
+ * Swift-to-Kotlin bridge registered by `iosApp/iosApp/AppDelegate.swift` so iOS 16+ invokes
+ * modern StoreKit 2 `AppStore.requestReview(in: windowScene)` (avoiding deprecated
+ * `SKStoreReviewController` APIs) with automatic fallback on iOS 15.
+ */
+object IosStoreReviewHook {
+    private val lock = PlatformLock()
+    private var handler: (() -> Unit)? = null
+
+    fun register(requestReview: () -> Unit) {
+        lock.withLock { handler = requestReview }
+    }
+
+    internal fun invoke(): Boolean {
+        val fn = lock.withLock { handler } ?: return false
+        return try {
+            fn()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+}
+
+actual object PlatformStoreActions {
+    /**
+     * Native App Store deep-link (uses `itms-apps://` scheme to hand off directly to Apple's
+     * App Store app — zero background HTTP requests inside Namaz Counter).
+     * Replace with `itms-apps://apps.apple.com/app/id<APP_STORE_ID>` once the App Store Connect
+     * record is created.
+     */
+    private const val APP_STORE_UPDATE_URL = "itms-apps://apps.apple.com/search?term=Namaz%20Counter"
+
+    actual val isIosPlatform: Boolean = true
+
+    @OptIn(ExperimentalForeignApi::class)
+    actual fun requestInAppReview(userInitiated: Boolean) {
+        runOnMain {
+            // Prefer Swift StoreKit 2 `AppStore.requestReview(in:)` registered at app launch.
+            if (IosStoreReviewHook.invoke()) return@runOnMain
+
+            // Fallback for iOS 15 or direct Kotlin-only harness without Swift bridge registration.
+            try {
+                val activeScene = findActiveWindowScene()
+                if (activeScene != null) {
+                    SKStoreReviewController.requestReviewInScene(activeScene)
+                }
+            } catch (_: Throwable) {
+                // Non-fatal on simulator or restricted environments
+            }
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    actual fun openStoreForUpdates() {
+        runOnMain {
+            try {
+                val url = NSURL.URLWithString(APP_STORE_UPDATE_URL) ?: return@runOnMain
+                UIApplication.sharedApplication.openURL(
+                    url = url,
+                    options = emptyMap<Any?, Any>(),
+                    completionHandler = null,
+                )
+            } catch (_: Throwable) {
+                // Non-fatal on simulator where App Store app is absent
+            }
+        }
+    }
+
+    private fun findActiveWindowScene(): UIWindowScene? {
+        val scenes = UIApplication.sharedApplication.connectedScenes
+        var fallback: UIWindowScene? = null
+        for (scene in scenes) {
+            val windowScene = scene as? UIWindowScene ?: continue
+            if (windowScene.activationState == UISceneActivationStateForegroundActive) {
+                return windowScene
+            }
+            if (fallback == null) {
+                fallback = windowScene
+            }
+        }
+        return fallback
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (NSThread.isMainThread()) {
+            block()
+        } else {
+            dispatch_async(dispatch_get_main_queue()) {
+                block()
+            }
+        }
+    }
+}
+
+actual fun detectSystemLanguageCode(): String {
+    return try {
+        val primary = NSLocale.preferredLanguages.firstOrNull() as? String ?: return "en"
+        primary.substringBefore("-").substringBefore("_").lowercase()
+    } catch (_: Throwable) {
+        "en"
+    }
+}
