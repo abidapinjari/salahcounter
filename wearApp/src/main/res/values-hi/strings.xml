@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wear_app_name">नमाज़ काउंटर</string>
+    <string name="wear_channel_name">सक्रिय नमाज़ ट्रैकिंग</string>
+    <string name="wear_channel_description">नमाज़ के दौरान स्क्रीन मंद होने पर कलाई के सेंसर को सक्रिय रखता है।</string>
+    <string name="wear_select_prayer">नमाज़ चुनें</string>
+    <string name="wear_wrist_label">कलाई</string>
+    <string name="wear_crown_label">क्राउन</string>
+    <string name="wear_wrist_left">बायाँ</string>
+    <string name="wear_wrist_right">दायाँ</string>
+    <string name="wear_crown_right">दायाँ</string>
+    <string name="wear_crown_left">बायाँ</string>
+    <string name="wear_debug_recorder_title">CSV रिकॉर्ड करें</string>
+    <string name="wear_debug_recorder_subtitle">50 Hz डायग्नोस्टिक लॉग</string>
+    <string name="wear_stop_session">रोकें</string>
+    <string name="wear_adjust_minus">-1</string>
+    <string name="wear_adjust_plus">+1</string>
+    <string name="wear_uncertain_badge">गिनती जाँचें</string>
+    <string name="wear_recording_badge">रिकॉर्ड 50Hz</string>
+    <string name="wear_saved_recordings">सहेजे: %1$d</string>
+    <string name="wear_rakat_count_format">%1$d / %2$d</string>
+    <string name="wear_ongoing_status_template">#prayer# #count#</string>
+    <string name="wear_tile_label">नमाज़ त्वरित शुरू</string>
+    <string name="wear_tile_description">1 टैप में नमाज़ काउंटर खोलें</string>
+</resources>

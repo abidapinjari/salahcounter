@@ -12,6 +12,8 @@ data class WatchConnectionState(
     val isConnected: Boolean = false,
     val connectedNodeName: String? = null,
     val liveMirror: LiveMirrorPayload? = null,
+    val lastMirrorReceivedAtMs: Long? = null,
+    val lastSyncedAtMs: Long? = null,
     val syncedSessionCount: Int = 0,
     val receivedTraceCount: Int = 0,
     val lastStatusMessage: String? = null,
@@ -38,5 +40,12 @@ expect object PhoneWatchSyncBridge {
         mimeType: String = "text/plain",
         shareViaSheet: Boolean = true,
     ): String?
+    fun exportTextToLocalFileAsync(
+        filename: String,
+        content: String,
+        mimeType: String = "text/plain",
+        shareViaSheet: Boolean = true,
+        onComplete: (String?) -> Unit,
+    )
     fun clearSyncedStateAndFiles()
 }

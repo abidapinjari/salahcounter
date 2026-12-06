@@ -103,7 +103,23 @@ data class WearStrings(
     val postureTransition: String,
     val postureReady: String,
     val religiousAidDisclaimer: String,
+    val recBadge: String,
+    val ambientSujoodDesc: String,
+    val secondsShort: String,
+    val discardConfirmTitle: String,
+    val discardConfirmAction: String,
+    val cancelLabel: String,
+    val deleteLocalDataLabel: String,
+    val deleteLocalDataSub: String,
+    val deleteConfirmTitle: String,
+    val deleteConfirmAction: String,
+    val sensorMissingError: String,
+    val debugRecorderTitle: String,
+    val debugRecorderSub: String,
+    val savedRecordingsPrefix: String,
 ) {
+    /** Wraps LTR numeral/fraction tokens (e.g. `2/4`, `#3`) in Unicode LRI..PDI so RTL never reverses them. */
+    fun ltrToken(token: String): String = if (language.isRtl) "\u2066$token\u2069" else token
     fun prayerName(prayerId: String, fallback: String): String = when (prayerId) {
         "fajr_fard" -> fajr
         "dhuhr_fard" -> dhuhr
@@ -253,6 +269,20 @@ object WearLocalization {
         postureTransition = "Moving",
         postureReady = "Ready",
         religiousAidDisclaimer = "Assistive counter only. Verify your count & consult a scholar for Fiqh doubts.",
+        recBadge = "REC 50Hz",
+        ambientSujoodDesc = "Ambient sujood",
+        secondsShort = "s",
+        discardConfirmTitle = "Discard prayer?",
+        discardConfirmAction = "Yes, Discard",
+        cancelLabel = "Cancel",
+        deleteLocalDataLabel = "Delete Local Data",
+        deleteLocalDataSub = "History & calibration",
+        deleteConfirmTitle = "Delete all watch data?",
+        deleteConfirmAction = "Delete",
+        sensorMissingError = "Motion sensor unavailable on this watch.",
+        debugRecorderTitle = "Record CSV",
+        debugRecorderSub = "50 Hz diagnostic log",
+        savedRecordingsPrefix = "Saved",
     )
 
     private val Arabic = WearStrings(
@@ -341,6 +371,20 @@ object WearLocalization {
         postureTransition = "انتقال",
         postureReady = "جاهز",
         religiousAidDisclaimer = "أداة مساعدة للعدّ فقط. تحقّق من عددك واستشر أهل العلم عند الشك.",
+        recBadge = "تسجيل 50Hz",
+        ambientSujoodDesc = "سجود الوضع الخافت",
+        secondsShort = "ث",
+        discardConfirmTitle = "تجاهل الصلاة؟",
+        discardConfirmAction = "نعم، تجاهل",
+        cancelLabel = "إلغاء",
+        deleteLocalDataLabel = "حذف البيانات المحلية",
+        deleteLocalDataSub = "السجل والمعايرة",
+        deleteConfirmTitle = "حذف كل بيانات الساعة؟",
+        deleteConfirmAction = "حذف",
+        sensorMissingError = "حساس الحركة غير متوفر على هذه الساعة.",
+        debugRecorderTitle = "تسجيل CSV",
+        debugRecorderSub = "سجل تشخيصي 50Hz",
+        savedRecordingsPrefix = "محفوظ",
     )
 
     private val Hindi = WearStrings(
@@ -429,6 +473,20 @@ object WearLocalization {
         postureTransition = "बदल रहा",
         postureReady = "तैयार",
         religiousAidDisclaimer = "केवल सहायक काउंटर। स्वयं जाँचें व फ़िक़ही संशय हेतु आलिम से पूछें।",
+        recBadge = "रिकॉर्ड 50Hz",
+        ambientSujoodDesc = "एम्बिएंट सजदा",
+        secondsShort = "से.",
+        discardConfirmTitle = "नमाज़ छोड़ें?",
+        discardConfirmAction = "हाँ, छोड़ें",
+        cancelLabel = "रद्द करें",
+        deleteLocalDataLabel = "स्थानीय डेटा हटाएँ",
+        deleteLocalDataSub = "इतिहास व कैलिब्रेशन",
+        deleteConfirmTitle = "घड़ी का सारा डेटा हटाएँ?",
+        deleteConfirmAction = "हटाएँ",
+        sensorMissingError = "इस घड़ी पर मोशन सेंसर उपलब्ध नहीं है।",
+        debugRecorderTitle = "CSV रिकॉर्ड करें",
+        debugRecorderSub = "50 Hz डायग्नोस्टिक लॉग",
+        savedRecordingsPrefix = "सहेजे",
     )
 
     private val Urdu = WearStrings(
@@ -517,6 +575,20 @@ object WearLocalization {
         postureTransition = "منتقلی",
         postureReady = "تیار",
         religiousAidDisclaimer = "صرف معاون آلہ ہے۔ خود تصدیق کریں اور شرعی شک میں عالمِ دین سے رجوع کریں۔",
+        recBadge = "ریکارڈ 50Hz",
+        ambientSujoodDesc = "ایمبینٹ سجدہ",
+        secondsShort = "س",
+        discardConfirmTitle = "نماز رد کریں؟",
+        discardConfirmAction = "ہاں، رد کریں",
+        cancelLabel = "منسوخ کریں",
+        deleteLocalDataLabel = "مقامی ڈیٹا حذف کریں",
+        deleteLocalDataSub = "تاریخ اور کیلیبریشن",
+        deleteConfirmTitle = "گھڑی کا سارا ڈیٹا حذف کریں؟",
+        deleteConfirmAction = "حذف کریں",
+        sensorMissingError = "اس گھڑی پر موشن سینسر دستیاب نہیں ہے۔",
+        debugRecorderTitle = "CSV ریکارڈ کریں",
+        debugRecorderSub = "50 Hz تشخیصی لاگ",
+        savedRecordingsPrefix = "محفوظ",
     )
 }
 

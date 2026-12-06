@@ -1,6 +1,7 @@
 package com.namazcounter.wear
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +20,7 @@ import com.namazcounter.wear.session.PrayerSelection
 import com.namazcounter.wear.session.WearAmbientState
 import com.namazcounter.wear.session.WearSessionCoordinator
 import com.namazcounter.wear.sync.WearSyncManager
+import com.namazcounter.wear.tile.WearQuickLaunchTileService
 import com.namazcounter.wear.ui.WearAppRoot
 
 /**
@@ -26,7 +28,8 @@ import com.namazcounter.wear.ui.WearAppRoot
  *
  * - Initializes [AppPreferences.init] on create (matching [WearPrayerSensorService.onCreate]).
  * - Registers [AmbientLifecycleObserver] so W3 Active Prayer transitions cleanly into a low-bit
- *   pure `#000000` OLED Ambient Mode face when the screen dims.
+ *   pure `#000000` OLED Ambient Mode face with burn-in pixel shifting when dimmed.
+ * - Handles warm Tile & Phone companion intents via [onNewIntent].
  * - Delegates all continuous wrist IMU sensing to the `specialUse` foreground service.
  */
 class WearMainActivity : ComponentActivity() {
@@ -38,6 +41,7 @@ class WearMainActivity : ComponentActivity() {
                     isAmbient = true,
                     isLowBitAmbient = ambientDetails.deviceHasLowBitAmbient,
                     doBurnInProtection = ambientDetails.burnInProtectionRequired,
+                    burnInTick = 0,
                 ),
             )
         }
@@ -47,7 +51,8 @@ class WearMainActivity : ComponentActivity() {
         }
 
         override fun onUpdateAmbient() {
-            // Compose state already holds the latest rakat & Sujood dots from the foreground service
+            // Advance burn-in protection shift on each ambient tick
+            WearSessionCoordinator.incrementAmbientBurnInTick()
         }
     }
 
@@ -64,7 +69,11 @@ class WearMainActivity : ComponentActivity() {
 
         // Mandatory initialization in BOTH Activity and Service
         AppPreferences.init(applicationContext)
+        WearSessionCoordinator.registerTileRefreshHandler {
+            WearQuickLaunchTileService.requestTileUpdate(applicationContext)
+        }
         WearSessionCoordinator.loadPreferences(filesDir)
+        handleLaunchIntent(intent)
         requestNotificationPermissionIfNeeded()
 
         ambientObserver = AmbientLifecycleObserver(this, ambientCallback)
@@ -122,8 +131,8 @@ class WearMainActivity : ComponentActivity() {
                     if (modal != null) {
                         val cp = modal.checkpoint
                         val prayer = Prayers.all.firstOrNull { it.id == cp.prayerId }
-                            ?.copy(rakats = cp.targetRakats)
-                            ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats)
+                            ?.copy(rakats = cp.targetRakats.coerceIn(1, 20))
+                            ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats.coerceIn(1, 20))
                         val recordCsv = state.debugRecorderEnabled && state.debugRecorderAvailable
                         WearPrayerSensorService.start(
                             context = this,
@@ -181,16 +190,45 @@ class WearMainActivity : ComponentActivity() {
                 onToggleCrown = {
                     WearSessionCoordinator.toggleCrownOrientation()
                 },
+                onCycleHandStyle = {
+                    WearSessionCoordinator.cycleHandStyle()
+                },
                 onToggleDebugRecorder = { enabled ->
                     WearSessionCoordinator.setDebugRecorderEnabled(enabled)
+                },
+                onDeleteAllWatchData = {
+                    WearSessionCoordinator.deleteAllLocalWatchData(filesDir)
                 },
             )
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        WearSessionCoordinator.loadPreferences(filesDir)
+        handleLaunchIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         WearSessionCoordinator.loadPreferences(filesDir)
+    }
+
+    override fun onDestroy() {
+        WearSessionCoordinator.registerTileRefreshHandler(null)
+        super.onDestroy()
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTO_START_QUICK, false) == true) {
+            intent.removeExtra(EXTRA_AUTO_START_QUICK)
+            val current = WearSessionCoordinator.state.value
+            val pending = current.nav.pendingSelection
+            if (!current.isTracking && pending != null) {
+                startPrayerService(pending)
+            }
+        }
     }
 
     private fun startPrayerService(selection: PrayerSelection) {
@@ -215,5 +253,9 @@ class WearMainActivity : ComponentActivity() {
         if (!granted) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    companion object {
+        const val EXTRA_AUTO_START_QUICK = "extra_auto_start_quick"
     }
 }

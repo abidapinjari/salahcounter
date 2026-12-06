@@ -105,6 +105,7 @@ fun SensorHealthBanner(
                 lineHeight = 15.sp,
                 modifier = Modifier.weight(1f)
             )
+            val strings = LocalAppStrings.current
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -113,7 +114,7 @@ fun SensorHealthBanner(
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "Inspect",
+                    text = strings.sensorInspect,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accent
@@ -166,6 +167,7 @@ fun SensorDebugOverlay(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val strings = LocalAppStrings.current
             // Header bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -184,7 +186,7 @@ fun SensorDebugOverlay(
                                 .background(if (snapshot != null) AppTheme.AccentEmerald else AppTheme.AccentAmber)
                         )
                         Text(
-                            text = "LIVE SENSOR FUSION MONITOR",
+                            text = strings.debugTitle,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AppTheme.ElectricBlueTop,
@@ -192,7 +194,7 @@ fun SensorDebugOverlay(
                         )
                     }
                     Text(
-                        text = "${mode.label} • ${posture.name}",
+                        text = "${mode.label} • ${strings.getPostureName(posture)}",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White
@@ -211,7 +213,7 @@ fun SensorDebugOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Clear Log",
+                            text = strings.debugClearLog,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFCBD5E1)
@@ -229,7 +231,7 @@ fun SensorDebugOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Close ✕",
+                            text = strings.debugClose,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White

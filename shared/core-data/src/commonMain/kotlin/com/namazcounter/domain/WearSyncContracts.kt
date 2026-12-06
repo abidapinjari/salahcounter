@@ -156,6 +156,9 @@ data class SyncedSessionPayload(
     val calibrationProfile: CalibrationProfile? = null,
     val schemaVersion: Int = 1,
     val sha256Checksum: String = "",
+    val masbuqOffset: Int = 0,
+    val taraweehSetNumber: Int = 0,
+    val taraweehCumulativeRakats: Int = 0,
 ) {
     /** Canonical payload string excluding [sha256Checksum] for deterministic SHA-256 computation. */
     fun canonicalChecksumInput(): String = buildString {
@@ -172,17 +175,41 @@ data class SyncedSessionPayload(
         append(confidenceKey).append('|')
         append(timestampMillis).append('|')
         append(schemaVersion).append('|')
+        append(masbuqOffset).append('|')
+        append(taraweehSetNumber).append('|')
+        append(taraweehCumulativeRakats).append('|')
         correctionEvents.forEach { ev ->
             append(ev.eventId).append(':')
+                .append(ev.sessionId).append(':')
+                .append(ev.timestampMs).append(':')
                 .append(ev.deltaRakats).append(':')
                 .append(ev.previousCompleted).append(':')
-                .append(ev.newCompleted).append(';')
+                .append(ev.newCompleted).append(':')
+                .append(ev.reason).append(';')
         }
         append('|')
         calibrationProfile?.let { cp ->
             append(cp.profileId).append(':')
                 .append(cp.calibratedAtMs).append(':')
-                .append(cp.captureSourceKey)
+                .append(cp.captureSourceKey).append(':')
+                .append(cp.wristSideKey.orEmpty()).append(':')
+                .append(cp.crownOrientationKey.orEmpty()).append(':')
+                .append(cp.handStyleKey.orEmpty()).append(':')
+                .append(cp.baselineGravityX.canonicalBits()).append(':')
+                .append(cp.baselineGravityY.canonicalBits()).append(':')
+                .append(cp.baselineGravityZ.canonicalBits()).append(':')
+                .append(cp.qiyamX.canonicalBitsOrEmpty()).append(':')
+                .append(cp.qiyamY.canonicalBitsOrEmpty()).append(':')
+                .append(cp.qiyamZ.canonicalBitsOrEmpty()).append(':')
+                .append(cp.rukuX.canonicalBitsOrEmpty()).append(':')
+                .append(cp.rukuY.canonicalBitsOrEmpty()).append(':')
+                .append(cp.rukuZ.canonicalBitsOrEmpty()).append(':')
+                .append(cp.sajdaX.canonicalBitsOrEmpty()).append(':')
+                .append(cp.sajdaY.canonicalBitsOrEmpty()).append(':')
+                .append(cp.sajdaZ.canonicalBitsOrEmpty()).append(':')
+                .append(cp.jalsaX.canonicalBitsOrEmpty()).append(':')
+                .append(cp.jalsaY.canonicalBitsOrEmpty()).append(':')
+                .append(cp.jalsaZ.canonicalBitsOrEmpty())
         }
     }
 
@@ -191,6 +218,9 @@ data class SyncedSessionPayload(
 
     fun hasValidChecksum(): Boolean =
         sha256Checksum.isNotBlank() && sha256Checksum.equals(Sha256.hex(canonicalChecksumInput()), ignoreCase = true)
+
+    private fun Float.canonicalBits(): Int = if (this == 0f) 0 else toBits()
+    private fun Float?.canonicalBitsOrEmpty(): String = this?.canonicalBits()?.toString() ?: ""
 }
 
 /**
@@ -209,6 +239,8 @@ data class LiveMirrorPayload(
     val confidenceKey: String = CounterConfidence.HIGH.name,
     val isActive: Boolean = true,
     val updatedAtMs: Long,
+    val taraweehSetNumber: Int = 0,
+    val taraweehCumulativeRakats: Int = 0,
 )
 
 /**
@@ -254,12 +286,15 @@ class SessionSequenceDeduplicator(
     private val persistToPreferences: Boolean = false,
     private val sequencePrefsKey: String = DEFAULT_SEQUENCES_KEY,
     private val tombstonePrefsKey: String = DEFAULT_TOMBSTONES_KEY,
+    private val maxTombstones: Int = 4096,
 ) {
     private val lock = PlatformLock()
     private val json = Json { ignoreUnknownKeys = true }
     private val highestSequenceBySession = LinkedHashMap<String, Long>()
     private val deletedTombstones = LinkedHashSet<String>()
     private var isLoaded = !persistToPreferences
+
+    private fun normalizeKey(sessionId: String): String = PrayerHistoryRepository.sanitizeId(sessionId)
 
     private fun ensureLoadedLocked() {
         if (isLoaded) return
@@ -270,7 +305,10 @@ class SessionSequenceDeduplicator(
         if (rawSeq.isNotBlank()) {
             try {
                 val decoded = json.decodeFromString<Map<String, Long>>(rawSeq)
-                decoded.forEach { (k, v) -> highestSequenceBySession[k] = v }
+                decoded.forEach { (k, v) ->
+                    val nk = normalizeKey(k)
+                    if (nk.isNotBlank()) highestSequenceBySession[nk] = v
+                }
             } catch (_: Throwable) {
                 // Ignore corrupt legacy entry gracefully
             }
@@ -279,7 +317,10 @@ class SessionSequenceDeduplicator(
         if (rawTombs.isNotBlank()) {
             try {
                 val decoded = json.decodeFromString<List<String>>(rawTombs)
-                decoded.forEach { if (it.isNotBlank()) deletedTombstones.add(it) }
+                decoded.forEach {
+                    val nk = normalizeKey(it)
+                    if (nk.isNotBlank()) deletedTombstones.add(nk)
+                }
             } catch (_: Throwable) {
                 // Ignore corrupt legacy entry gracefully
             }
@@ -294,20 +335,21 @@ class SessionSequenceDeduplicator(
 
     fun evaluate(payload: SyncedSessionPayload): SessionSyncDecision = lock.withLock {
         ensureLoadedLocked()
-        if (payload.sessionId.isBlank() || payload.sequenceNumber < 0L) {
+        val safeId = normalizeKey(payload.sessionId)
+        if (safeId.isBlank() || payload.sequenceNumber < 0L) {
             return@withLock SessionSyncDecision.INVALID_CHECKSUM
         }
         if (!payload.hasValidChecksum()) {
             return@withLock SessionSyncDecision.INVALID_CHECKSUM
         }
-        if (deletedTombstones.contains(payload.sessionId)) {
+        if (deletedTombstones.contains(safeId)) {
             return@withLock SessionSyncDecision.DELETED_TOMBSTONE
         }
-        val prevSeq = highestSequenceBySession[payload.sessionId]
+        val prevSeq = highestSequenceBySession[safeId]
         if (prevSeq != null && payload.sequenceNumber <= prevSeq) {
             return@withLock SessionSyncDecision.DUPLICATE_OR_STALE
         }
-        highestSequenceBySession[payload.sessionId] = payload.sequenceNumber
+        highestSequenceBySession[safeId] = payload.sequenceNumber
         while (highestSequenceBySession.size > maxTrackedSessions) {
             val oldestKey = highestSequenceBySession.keys.firstOrNull() ?: break
             highestSequenceBySession.remove(oldestKey)
@@ -318,10 +360,11 @@ class SessionSequenceDeduplicator(
 
     /** Records a permanent tombstone so future DataClient pulls never resurrect a deleted session. */
     fun recordTombstone(sessionId: String) = lock.withLock {
-        if (sessionId.isBlank()) return@withLock
+        val safeId = normalizeKey(sessionId)
+        if (safeId.isBlank()) return@withLock
         ensureLoadedLocked()
-        deletedTombstones.add(sessionId)
-        while (deletedTombstones.size > maxTrackedSessions) {
+        deletedTombstones.add(safeId)
+        while (deletedTombstones.size > maxTombstones) {
             val oldest = deletedTombstones.firstOrNull() ?: break
             deletedTombstones.remove(oldest)
         }
@@ -333,11 +376,12 @@ class SessionSequenceDeduplicator(
         ensureLoadedLocked()
         var changed = false
         for (id in sessionIds) {
-            if (id.isNotBlank() && deletedTombstones.add(id)) {
+            val safeId = normalizeKey(id)
+            if (safeId.isNotBlank() && deletedTombstones.add(safeId)) {
                 changed = true
             }
         }
-        while (deletedTombstones.size > maxTrackedSessions) {
+        while (deletedTombstones.size > maxTombstones) {
             val oldest = deletedTombstones.firstOrNull() ?: break
             deletedTombstones.remove(oldest)
         }
@@ -348,12 +392,13 @@ class SessionSequenceDeduplicator(
 
     fun isTombstoned(sessionId: String): Boolean = lock.withLock {
         ensureLoadedLocked()
-        deletedTombstones.contains(sessionId)
+        val safeId = normalizeKey(sessionId)
+        safeId.isNotBlank() && deletedTombstones.contains(safeId)
     }
 
     fun highestSequenceFor(sessionId: String): Long? = lock.withLock {
         ensureLoadedLocked()
-        highestSequenceBySession[sessionId]
+        highestSequenceBySession[normalizeKey(sessionId)]
     }
 
     fun reloadFromStorage() = lock.withLock {
@@ -390,6 +435,8 @@ data class SessionAuditMetadata(
     val masbuqOffset: Int = 0,
     val isManualEntry: Boolean = false,
     val correctionEvents: List<CorrectionEvent> = emptyList(),
+    val taraweehSetNumber: Int = 0,
+    val taraweehCumulativeRakats: Int = 0,
 ) {
     fun captureSource(): CaptureSource = CaptureSource.fromStorageKey(captureSourceKey)
 
@@ -449,11 +496,18 @@ object SessionAuditRepository {
     private var isLoaded = false
     private val metadataById = LinkedHashMap<String, SessionAuditMetadata>()
     private val _metadata = MutableStateFlow<Map<String, SessionAuditMetadata>>(emptyMap())
+    private val _syncedCalibrationProfile = MutableStateFlow<CalibrationProfile?>(null)
 
     val metadata: StateFlow<Map<String, SessionAuditMetadata>>
         get() {
             lock.withLock { ensureLoadedLocked() }
             return _metadata.asStateFlow()
+        }
+
+    val syncedCalibrationProfile: StateFlow<CalibrationProfile?>
+        get() {
+            lock.withLock { ensureLoadedLocked() }
+            return _syncedCalibrationProfile.asStateFlow()
         }
 
     private fun ensureLoadedLocked() {
@@ -464,12 +518,28 @@ object SessionAuditRepository {
         if (raw.isNotBlank()) {
             try {
                 val list = json.decodeFromString<List<SessionAuditMetadata>>(raw)
-                list.forEach { metadataById[it.sessionId] = it }
+                list.forEach {
+                    val safeId = PrayerHistoryRepository.sanitizeId(it.sessionId)
+                    if (safeId.isNotBlank()) {
+                        metadataById[safeId] = it.copy(sessionId = safeId)
+                    }
+                }
             } catch (_: Throwable) {
                 // Ignore corrupt legacy entry gracefully
             }
         }
         _metadata.value = metadataById.toMap()
+        _syncedCalibrationProfile.value = decodeCalibrationLocked()
+    }
+
+    private fun decodeCalibrationLocked(): CalibrationProfile? {
+        val raw = AppPreferences.getString(KEY_SYNCED_CALIBRATION, "")
+        if (raw.isBlank()) return null
+        return try {
+            json.decodeFromString<CalibrationProfile>(raw)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun persistLocked() {
@@ -480,13 +550,15 @@ object SessionAuditRepository {
 
     fun upsertAudit(audit: SessionAuditMetadata) = lock.withLock {
         ensureLoadedLocked()
-        metadataById[audit.sessionId] = audit
+        val safeId = PrayerHistoryRepository.sanitizeId(audit.sessionId)
+        if (safeId.isBlank()) return@withLock
+        metadataById[safeId] = audit.copy(sessionId = safeId)
         persistLocked()
     }
 
     fun getAudit(sessionId: String): SessionAuditMetadata? = lock.withLock {
         ensureLoadedLocked()
-        metadataById[sessionId]
+        metadataById[PrayerHistoryRepository.sanitizeId(sessionId)]
     }
 
     /**
@@ -495,12 +567,13 @@ object SessionAuditRepository {
      */
     fun deleteAudit(sessionId: String, recordTombstone: Boolean = true) = lock.withLock {
         ensureLoadedLocked()
-        val removed = metadataById.remove(sessionId) != null
+        val safeId = PrayerHistoryRepository.sanitizeId(sessionId)
+        val removed = metadataById.remove(safeId) != null
         if (removed) {
             persistLocked()
         }
-        if (recordTombstone && sessionId.isNotBlank()) {
-            persistentDeduplicator.recordTombstone(sessionId)
+        if (recordTombstone && safeId.isNotBlank()) {
+            persistentDeduplicator.recordTombstone(safeId)
         }
     }
 
@@ -509,22 +582,22 @@ object SessionAuditRepository {
      * tombstone so `pullExistingDataItems()` on next restart never resurrects it.
      */
     fun deleteSessionWithTombstone(sessionId: String) = lock.withLock {
-        PrayerHistoryRepository.deleteSession(sessionId)
-        deleteAudit(sessionId, recordTombstone = true)
+        val safeId = PrayerHistoryRepository.sanitizeId(sessionId)
+        PrayerHistoryRepository.deleteSession(safeId)
+        deleteAudit(safeId, recordTombstone = true)
     }
 
     fun saveSyncedCalibrationProfile(profile: CalibrationProfile) = lock.withLock {
+        ensureLoadedLocked()
         AppPreferences.setString(KEY_SYNCED_CALIBRATION, json.encodeToString(profile))
+        _syncedCalibrationProfile.value = profile
     }
 
     fun loadSyncedCalibrationProfile(): CalibrationProfile? = lock.withLock {
-        val raw = AppPreferences.getString(KEY_SYNCED_CALIBRATION, "")
-        if (raw.isBlank()) return@withLock null
-        try {
-            json.decodeFromString<CalibrationProfile>(raw)
-        } catch (_: Throwable) {
-            null
-        }
+        ensureLoadedLocked()
+        val decoded = decodeCalibrationLocked()
+        _syncedCalibrationProfile.value = decoded
+        decoded
     }
 
     /** Opt-in diagnostics toggle (STRICTLY OFF by default). */
@@ -547,24 +620,34 @@ object SessionAuditRepository {
         val decision = deduplicator.evaluate(payload)
         if (decision != SessionSyncDecision.ACCEPTED) return@withLock decision
 
-        PrayerHistoryRepository.upsertSession(
-            sessionId = payload.sessionId,
-            prayerName = payload.prayerName,
-            completedRakats = payload.completedRakats,
-            targetRakats = payload.targetRakats,
-            missedRukuCount = payload.missedRukuCount,
-            timestampMillis = payload.timestampMillis,
-        )
-        upsertAudit(
-            SessionAuditMetadata(
-                sessionId = payload.sessionId,
-                captureSourceKey = payload.captureSourceKey,
-                confidenceKey = payload.confidenceKey,
-                rawCompletedRakats = payload.rawCompletedRakats,
-                isManualEntry = false,
-                correctionEvents = payload.correctionEvents,
-            ),
-        )
+        val safeId = PrayerHistoryRepository.sanitizeId(payload.sessionId)
+        if (payload.completedRakats > 0) {
+            PrayerHistoryRepository.upsertSession(
+                sessionId = safeId,
+                prayerName = payload.prayerName,
+                completedRakats = payload.completedRakats,
+                targetRakats = payload.targetRakats,
+                missedRukuCount = payload.missedRukuCount,
+                timestampMillis = payload.timestampMillis,
+            )
+            upsertAudit(
+                SessionAuditMetadata(
+                    sessionId = safeId,
+                    captureSourceKey = payload.captureSourceKey,
+                    confidenceKey = payload.confidenceKey,
+                    rawCompletedRakats = payload.rawCompletedRakats,
+                    masbuqOffset = payload.masbuqOffset,
+                    isManualEntry = false,
+                    correctionEvents = payload.correctionEvents,
+                    taraweehSetNumber = payload.taraweehSetNumber,
+                    taraweehCumulativeRakats = payload.taraweehCumulativeRakats,
+                ),
+            )
+        } else {
+            // Do not leave orphan audit metadata if completedRakats <= 0
+            PrayerHistoryRepository.deleteSession(safeId)
+            deleteAudit(safeId, recordTombstone = false)
+        }
         payload.calibrationProfile?.let { saveSyncedCalibrationProfile(it) }
         SessionSyncDecision.ACCEPTED
     }
@@ -593,7 +676,7 @@ object SessionAuditRepository {
         json.encodeToString(HistoryExportBundle(exportedAtMs = nowMs, sessions = rows))
     }
 
-    /** Exports all local prayer history + audit metadata as RFC-4180 CSV. */
+    /** Exports all local prayer history + audit metadata as RFC-4180 CSV with formula-injection neutralization. */
     fun exportHistoryAsCsv(): String = lock.withLock {
         ensureLoadedLocked()
         val sb = StringBuilder()
@@ -618,11 +701,10 @@ object SessionAuditRepository {
     }
 
     /**
-     * Deletes ALL local prayer history, audit metadata, and synced profiles.
-     * Records tombstones for all cleared session IDs before wiping so Watch DataClient items
-     * cannot resurrect deleted sessions on the next app launch.
+     * Deletes local prayer history and audit metadata ONLY (recording Watch tombstones so cleared
+     * sessions are not resurrected), while preserving Watch calibration profile and diagnostics settings.
      */
-    fun clearAllLocalData() = lock.withLock {
+    fun clearHistoryOnly() = lock.withLock {
         ensureLoadedLocked()
         val idsToTombstone = LinkedHashSet<String>()
         PrayerHistoryRepository.getAll().forEach { idsToTombstone.add(it.id) }
@@ -633,9 +715,19 @@ object SessionAuditRepository {
         PrayerHistoryRepository.clearAll()
         metadataById.clear()
         AppPreferences.setString(KEY_AUDIT_MAP, "")
+        _metadata.value = emptyMap()
+    }
+
+    /**
+     * Deletes ALL local prayer history, audit metadata, synced profiles, and opt-in diagnostics toggle.
+     * Records tombstones for all cleared session IDs before wiping so Watch DataClient items
+     * cannot resurrect deleted sessions on the next app launch.
+     */
+    fun clearAllLocalData() = lock.withLock {
+        clearHistoryOnly()
         AppPreferences.setString(KEY_SYNCED_CALIBRATION, "")
         AppPreferences.setBoolean(KEY_OPT_IN_DIAGNOSTICS, false)
-        _metadata.value = emptyMap()
+        _syncedCalibrationProfile.value = null
     }
 
     /** Clears persistent deduplicator & tombstones (for deterministic unit test isolation only). */
@@ -649,8 +741,16 @@ object SessionAuditRepository {
         persistentDeduplicator.reloadFromStorage()
     }
 
-    private fun csvEscape(value: String): String {
-        val needsQuotes = value.contains(',') || value.contains('"') || value.contains('\n')
-        return if (needsQuotes) "\"${value.replace("\"", "\"\"")}\"" else value
+    internal fun csvEscape(value: String): String {
+        val neutralized = if (value.isNotEmpty() && value[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+            "'$value"
+        } else {
+            value
+        }
+        val needsQuotes = neutralized.contains(',') ||
+            neutralized.contains('"') ||
+            neutralized.contains('\n') ||
+            neutralized.contains('\r')
+        return if (needsQuotes) "\"${neutralized.replace("\"", "\"\"")}\"" else neutralized
     }
 }

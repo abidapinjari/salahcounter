@@ -263,9 +263,9 @@ class RakatCounterSafetyTest {
         feedStill(
             vec = midRise,
             durationMs = 700L,
-            ax = -midRise.x * 1.2f,
-            ay = -midRise.y * 1.2f,
-            az = -midRise.z * 1.2f,
+            ax = midRise.x * 1.2f,
+            ay = midRise.y * 1.2f,
+            az = midRise.z * 1.2f,
             wx = 0.6f,
         )
         assertTrue(engine.currentSnapshot.counter.riseRearmArmed, "Watch engine must arm Sajda 2 via upward rise")
@@ -291,5 +291,89 @@ class RakatCounterSafetyTest {
         val result = engine.stopSession(t + 100L)
         assertEquals(1, result.completedRakats)
         assertEquals(CounterConfidence.UNCERTAIN, result.confidence)
+    }
+
+    @Test
+    fun directSajda2ToQiyamPreservesQiyamSeenForNextRakatWithZeroMissedRuku() {
+        val c = RakatCounter(target = 20)
+        assertEquals(20, c.state.target)
+        c.setTarget(20)
+        assertEquals(20, c.state.target)
+
+        // Rakat 1 finishes directly SAJDA -> QIYAM (standing straight up for Rakat 2)
+        c.onPosture(Posture.QIYAM, 1_000L)
+        c.onPosture(Posture.RUKU, 3_000L)
+        c.onPosture(Posture.QIYAM, 5_000L)
+        c.onPosture(Posture.SAJDA, 7_000L)
+        c.onPosture(Posture.JALSA, 9_000L)
+        c.onPosture(Posture.SAJDA, 11_000L)
+        val afterRakat1 = c.onPosture(Posture.QIYAM, 13_000L)
+        assertEquals(1, afterRakat1.completed)
+        assertTrue(afterRakat1.qiyamSeenInCurrent, "Direct SAJDA->QIYAM must keep qiyamSeenInCurrent=true for Rakat 2")
+
+        // Rakat 2 immediately proceeds to RUKU -> QIYAM -> SAJDA -> JALSA -> SAJDA -> JALSA
+        c.onPosture(Posture.RUKU, 15_000L)
+        assertTrue(c.state.rukuSeenInCurrent, "Rakat 2 RUKU must be recognized immediately after direct SAJDA->QIYAM")
+        c.onPosture(Posture.QIYAM, 17_000L)
+        c.onPosture(Posture.SAJDA, 19_000L)
+        c.onPosture(Posture.JALSA, 21_000L)
+        c.onPosture(Posture.SAJDA, 23_000L)
+        val afterRakat2 = c.onPosture(Posture.JALSA, 25_000L)
+
+        assertEquals(2, afterRakat2.completed)
+        assertEquals(0, afterRakat2.rakatsWithoutRuku)
+    }
+
+    @Test
+    fun guardBlockingStillFreezesCounterOnSensorGapAndBriefJalsaPreservesRiseRearm() {
+        val fajr = Prayers.all.first { it.id == "fajr_fard" }
+
+        // 1. DefaultPrayerRecognitionEngine: gap + guardBlocking == true still marks UNCERTAIN
+        val phoneEngine = DefaultPrayerRecognitionEngine(
+            SessionConfig(prayer = fajr, captureSource = CaptureSource.CAMERA, maxSensorGapMs = 1_000L),
+        )
+        phoneEngine.stepPosture(PostureLabel.QIYAM, 1_000L)
+        val gapBlocked = phoneEngine.stepPosture(PostureLabel.QIYAM, 2_500L, guardBlocking = true)
+        assertTrue(gapBlocked.snapshot.gapDetected)
+        assertTrue(gapBlocked.snapshot.guardBlocking)
+        assertEquals(CounterConfidence.UNCERTAIN, gapBlocked.snapshot.counter.confidence)
+
+        // 2. WatchPrayerRecognitionEngine: respects config.maxSensorGapMs & preserves riseRearm across <400ms transition + <600ms Jalsa dip
+        val watchEngine = WatchPrayerRecognitionEngine(
+            config = SessionConfig(
+                prayer = fajr,
+                captureSource = CaptureSource.WATCH_WRIST,
+                minHoldMs = 600L,
+                graceMs = 1_200L,
+                maxSensorGapMs = 2_000L,
+            ),
+        )
+        var t = 1_000L
+        fun holdStep(label: PostureLabel, durationMs: Long, stepMs: Long = 100L) {
+            val end = t + durationMs
+            while (t <= end) {
+                watchEngine.stepPosture(label, t)
+                t += stepMs
+            }
+        }
+        holdStep(PostureLabel.QIYAM, 700L)
+        holdStep(PostureLabel.RUKU, 700L)
+        holdStep(PostureLabel.QIYAM, 700L)
+        holdStep(PostureLabel.SAJDA, 700L)
+        assertEquals(1, watchEngine.currentSnapshot.counter.sajdasInCurrent)
+
+        // 250ms upward TRANSITION + 250ms raw JALSA (< 600ms hold) = 500ms >= 400ms -> must arm riseRearm!
+        holdStep(PostureLabel.TRANSITION, 250L, stepMs = 50L)
+        holdStep(PostureLabel.JALSA, 250L, stepMs = 50L)
+        assertTrue(watchEngine.currentSnapshot.counter.riseRearmArmed, "Short transition + brief Jalsa dip must still arm riseRearm")
+
+        // 1.5s delta < config.maxSensorGapMs (2.0s) must NOT trigger gap
+        t += 1_400L
+        assertFalse(watchEngine.stepPosture(PostureLabel.SAJDA, t).snapshot.gapDetected)
+        // 2.5s delta > config.maxSensorGapMs (2.0s) even with guardBlocking=true MUST freeze to UNCERTAIN
+        t += 2_500L
+        val watchGapBlocked = watchEngine.stepPosture(PostureLabel.SAJDA, t, guardBlocking = true)
+        assertTrue(watchGapBlocked.snapshot.gapDetected)
+        assertEquals(CounterConfidence.UNCERTAIN, watchGapBlocked.snapshot.counter.confidence)
     }
 }

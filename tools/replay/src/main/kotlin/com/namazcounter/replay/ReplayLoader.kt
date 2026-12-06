@@ -66,16 +66,26 @@ object ReplayLoader {
                 }
                 return fallback
             }
-            val ts = cols.getOrNull(idx(listOf("timestamp_ms", "ts_ms", "timestamp", "time_ms"), 0))?.toLongOrNull() ?: continue
-            val gx = cols.getOrNull(idx(listOf("gx"), 1))?.toFloatOrNull() ?: continue
-            val gy = cols.getOrNull(idx(listOf("gy"), 2))?.toFloatOrNull() ?: continue
-            val gz = cols.getOrNull(idx(listOf("gz"), 3))?.toFloatOrNull() ?: continue
-            val ax = cols.getOrNull(idx(listOf("ax"), 4))?.toFloatOrNull() ?: 0f
-            val ay = cols.getOrNull(idx(listOf("ay"), 5))?.toFloatOrNull() ?: 0f
-            val az = cols.getOrNull(idx(listOf("az"), 6))?.toFloatOrNull() ?: 0f
-            val wx = cols.getOrNull(idx(listOf("wx"), 7))?.toFloatOrNull() ?: 0f
-            val wy = cols.getOrNull(idx(listOf("wy"), 8))?.toFloatOrNull() ?: 0f
-            val wz = cols.getOrNull(idx(listOf("wz"), 9))?.toFloatOrNull() ?: 0f
+            val map = headerIndex
+            val isNanosTs = map != null &&
+                (map.containsKey("ts_ns") || map.containsKey("timestamp_ns") || map.containsKey("elapsed_realtime_ns")) &&
+                !map.containsKey("timestamp_ms") && !map.containsKey("ts_ms")
+            val rawTs = cols.getOrNull(
+                idx(
+                    listOf("timestamp_ms", "ts_ms", "timestamp", "time_ms", "ts_ns", "timestamp_ns", "elapsed_realtime_ns"),
+                    0,
+                )
+            )?.toLongOrNull() ?: continue
+            val ts = if (isNanosTs) rawTs / 1_000_000L else rawTs
+            val gx = cols.getOrNull(idx(listOf("gx", "grav_x", "gravity_x"), 1))?.toFloatOrNull() ?: continue
+            val gy = cols.getOrNull(idx(listOf("gy", "grav_y", "gravity_y"), 2))?.toFloatOrNull() ?: continue
+            val gz = cols.getOrNull(idx(listOf("gz", "grav_z", "gravity_z"), 3))?.toFloatOrNull() ?: continue
+            val ax = cols.getOrNull(idx(listOf("ax", "lin_ax", "linear_ax", "lin_accel_x", "accel_x"), 4))?.toFloatOrNull() ?: 0f
+            val ay = cols.getOrNull(idx(listOf("ay", "lin_ay", "linear_ay", "lin_accel_y", "accel_y"), 5))?.toFloatOrNull() ?: 0f
+            val az = cols.getOrNull(idx(listOf("az", "lin_az", "linear_az", "lin_accel_z", "accel_z"), 6))?.toFloatOrNull() ?: 0f
+            val wx = cols.getOrNull(idx(listOf("wx", "gyro_x", "gyr_x"), 7))?.toFloatOrNull() ?: 0f
+            val wy = cols.getOrNull(idx(listOf("wy", "gyro_y", "gyr_y"), 8))?.toFloatOrNull() ?: 0f
+            val wz = cols.getOrNull(idx(listOf("wz", "gyro_z", "gyr_z"), 9))?.toFloatOrNull() ?: 0f
 
             out.add(ReplaySample(ts, gx, gy, gz, ax, ay, az, wx, wy, wz))
         }

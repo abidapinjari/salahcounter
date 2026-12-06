@@ -6,7 +6,9 @@ import com.namazcounter.domain.CrownOrientation
 import com.namazcounter.domain.PostureLabel
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHandStyle
+import com.namazcounter.domain.PrayerHistoryRepository
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.SessionCheckpoint
 import com.namazcounter.domain.WristSide
 import com.namazcounter.platform.AppPreferences
@@ -27,6 +29,7 @@ data class WearAmbientState(
     val isAmbient: Boolean = false,
     val isLowBitAmbient: Boolean = false,
     val doBurnInProtection: Boolean = false,
+    val burnInTick: Int = 0,
 )
 
 /**
@@ -88,7 +91,14 @@ object WearSessionCoordinator {
     private var adjustHandler: ((Int) -> Unit)? = null
 
     @Volatile
+    private var tileRefreshHandler: (() -> Unit)? = null
+
+    @Volatile
     private var initializedOnColdStart = false
+
+    fun registerTileRefreshHandler(handler: (() -> Unit)?) {
+        tileRefreshHandler = handler
+    }
 
     fun loadPreferences(filesDir: File, nowMs: Long = System.currentTimeMillis()) {
         val loadedSettings = WearSettingsStore.load()
@@ -122,20 +132,34 @@ object WearSessionCoordinator {
         _state.update { it.copy(ambient = ambient) }
     }
 
+    fun incrementAmbientBurnInTick() {
+        _state.update { current ->
+            if (!current.ambient.isAmbient) {
+                current
+            } else {
+                current.copy(
+                    ambient = current.ambient.copy(
+                        burnInTick = (current.ambient.burnInTick + 1) % 8,
+                    ),
+                )
+            }
+        }
+    }
+
     fun cycleMasbuqOffset() {
         _state.update { it.copy(masbuqOffset = (it.masbuqOffset + 1) % 4) }
     }
 
     fun cycleWitrRakats() {
-        updateSettings { it.copy(witrRakats = if (it.witrRakats == 3) 1 else 3) }
+        updateSettings(refreshTile = true) { it.copy(witrRakats = if (it.witrRakats == 3) 1 else 3) }
     }
 
     fun cycleTaraweehSetSize() {
-        updateSettings { it.copy(taraweehSetSize = if (it.taraweehSetSize == 2) 4 else 2) }
+        updateSettings(refreshTile = true) { it.copy(taraweehSetSize = if (it.taraweehSetSize == 2) 4 else 2) }
     }
 
     fun adjustCustomRakats(delta: Int) {
-        updateSettings { it.copy(customRakats = (it.customRakats + delta).coerceIn(1, 12)) }
+        updateSettings(refreshTile = true) { it.copy(customRakats = (it.customRakats + delta).coerceIn(1, 12)) }
     }
 
     fun setHapticMode(mode: WearHapticMode) {
@@ -155,11 +179,11 @@ object WearSessionCoordinator {
     }
 
     fun setLanguage(language: WearLanguage) {
-        updateSettings { it.copy(language = language) }
+        updateSettings(refreshTile = true) { it.copy(language = language) }
     }
 
     fun cycleLanguage() {
-        updateSettings { it.copy(language = it.language.next()) }
+        updateSettings(refreshTile = true) { it.copy(language = it.language.next()) }
     }
 
     fun setWristSide(wristSide: WristSide) {
@@ -172,6 +196,17 @@ object WearSessionCoordinator {
 
     fun setHandStyle(handStyle: PrayerHandStyle) {
         updateSettings { it.copy(handStyle = handStyle) }
+    }
+
+    fun cycleHandStyle() {
+        updateSettings {
+            val next = when (it.handStyle) {
+                PrayerHandStyle.FOLDED_CHEST -> PrayerHandStyle.FOLDED_NAVEL
+                PrayerHandStyle.FOLDED_NAVEL -> PrayerHandStyle.HANDS_AT_SIDES
+                PrayerHandStyle.HANDS_AT_SIDES -> PrayerHandStyle.FOLDED_CHEST
+            }
+            it.copy(handStyle = next)
+        }
     }
 
     fun toggleWristSide() {
@@ -198,10 +233,46 @@ object WearSessionCoordinator {
         _state.update { it.copy(debugRecorderEnabled = enabled) }
     }
 
-    private fun updateSettings(transform: (WearUserSettings) -> WearUserSettings) {
+    /**
+     * Permanently deletes local Watch prayer history, audit logs, correction events, checkpoints,
+     * calibration anchors, and any recorded Stage 1 debug CSV traces.
+     */
+    fun deleteAllLocalWatchData(filesDir: File) {
+        PrayerHistoryRepository.clearAll()
+        SessionAuditRepository.clearAllLocalData()
+        WearCorrectionStore.clearAll()
+        WearCheckpointStore.clear()
+        WearCalibrationStore.clear()
+        try {
+            val recDir = DebugCsvRecorder(filesDir).recordingsDir()
+            if (recDir.isDirectory) {
+                recDir.listFiles()?.forEach { file ->
+                    if (file.isFile) file.delete()
+                }
+            }
+        } catch (_: Throwable) {
+            // Best-effort file cleanup
+        }
+        _state.update {
+            it.copy(
+                calibrationRecord = null,
+                masbuqOffset = 0,
+                lastRecordingUuid = null,
+                savedRecordingsCount = 0,
+            )
+        }
+    }
+
+    private fun updateSettings(
+        refreshTile: Boolean = false,
+        transform: (WearUserSettings) -> WearUserSettings,
+    ) {
         val next = transform(_state.value.settings)
         WearSettingsStore.save(next)
         _state.update { it.copy(settings = next) }
+        if (refreshTile) {
+            tileRefreshHandler?.invoke()
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -209,13 +280,16 @@ object WearSessionCoordinator {
     // -------------------------------------------------------------------------
 
     /**
-     * Selects a prayer from W1. Returns `true` if 1-Tap Quick Start is enabled and caller should
-     * immediately start the Foreground Service on W3 without pausing on W2.
+     * Selects a prayer from W1. Clamps Masbuq offset strictly below target rakats
+     * (e.g., Fajr max +1, Witr-1 max +0, Witr-3 max +2). Returns `true` if 1-Tap Quick Start
+     * is enabled and caller should immediately start the Foreground Service on W3.
      */
     fun onSelectPrayerFromW1(selection: PrayerSelection): Boolean {
-        updateSettings { it.copy(lastPrayerId = selection.prayer.id) }
+        val clampedMasbuq = selection.masbuqOffset.coerceIn(0, (selection.prayer.rakats - 1).coerceAtLeast(0))
+        val normalizedSelection = selection.copy(masbuqOffset = clampedMasbuq)
+        updateSettings(refreshTile = true) { it.copy(lastPrayerId = normalizedSelection.prayer.id) }
         val startImmediately = navController.selectPrayer(
-            selection = selection,
+            selection = normalizedSelection,
             quickStartEnabled = _state.value.settings.quickStartEnabled,
         )
         syncNav()
@@ -275,7 +349,7 @@ object WearSessionCoordinator {
 
     fun onDiscardFromW7() {
         navController.onDiscardFromW7()
-        syncNav()
+        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
     }
 
     fun onAdjustReviewRakats(delta: Int) {
@@ -290,18 +364,18 @@ object WearSessionCoordinator {
 
     fun onSaveReview(): ReviewDraft? {
         val saved = navController.saveReview()
-        syncNav()
+        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
         return saved
     }
 
     fun onDiscardReview() {
         navController.discardReview()
-        syncNav()
+        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
     }
 
     fun onSavedAutoReturn() {
         navController.onSavedAutoReturn()
-        syncNav()
+        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
     }
 
     // -------------------------------------------------------------------------
@@ -328,10 +402,11 @@ object WearSessionCoordinator {
         initialConfidence: CounterConfidence = CounterConfidence.HIGH,
         taraweehPriorCompletedRakats: Int = 0,
     ) {
+        val clampedMasbuq = masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0))
         navController.enterActiveSession(
             PrayerSelection(
                 prayer = prayer,
-                masbuqOffset = masbuqOffset,
+                masbuqOffset = clampedMasbuq,
                 isTaraweeh = isTaraweeh,
                 taraweehSetSize = prayer.rakats,
                 taraweehSetIndex = taraweehSetIndex,
@@ -343,7 +418,7 @@ object WearSessionCoordinator {
                 isTracking = true,
                 activeSessionId = sessionId,
                 activePrayer = prayer,
-                masbuqOffset = masbuqOffset,
+                masbuqOffset = clampedMasbuq,
                 isTaraweehSession = isTaraweeh,
                 taraweehSetIndex = taraweehSetIndex,
                 taraweehPriorCompletedRakats = if (isTaraweeh) taraweehPriorCompletedRakats.coerceAtLeast(0) else 0,
@@ -402,6 +477,7 @@ object WearSessionCoordinator {
                 activeSessionId = newSessionId,
                 taraweehSetIndex = newSetIndex,
                 taraweehPriorCompletedRakats = taraweehPriorCompletedRakats.coerceAtLeast(0),
+                masbuqOffset = 0,
                 completedRakats = 0,
                 targetRakats = targetRakats,
                 sajdasInCurrent = 0,
@@ -439,9 +515,25 @@ object WearSessionCoordinator {
         lastRecordingUuid: String?,
         savedRecordingsCount: Int,
         routeToReview: Boolean,
+        isReplacingSession: Boolean = false,
     ) {
         if (routeToReview && reviewDraft != null) {
             navController.onStopPrayerToReview(reviewDraft)
+        } else if (!routeToReview && !isReplacingSession && navController.state.currentRoute == WearRoute.W3_ACTIVE) {
+            // Prevent W3 soft-lock if service stops or is destroyed externally without routing to W4
+            val recoverable = WearCheckpointStore.loadRecoverable()
+            if (recoverable != null && recoverable.checkpoint.completedRakats > 0) {
+                navController.onSessionInterrupted(
+                    reason = InterruptionReason.INTERRUPTED,
+                    checkpoint = recoverable.checkpoint,
+                    masbuqOffset = recoverable.masbuqOffset,
+                    taraweehSetIndex = recoverable.taraweehSetIndex,
+                    taraweehPriorCompletedRakats = recoverable.taraweehPriorCompletedRakats,
+                )
+            } else {
+                WearCheckpointStore.clear()
+                navController.resetToPicker()
+            }
         }
         _state.update {
             it.copy(

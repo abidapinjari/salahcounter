@@ -15,7 +15,7 @@ class WatchPrayerRecognitionEngine(
     anchors: WatchPostureAnchors = WatchPostureAnchors.defaultFor(config.handStyle),
     entryThresholdDeg: Float = 25f,
     exitThresholdDeg: Float = 32f,
-    gapMaxMs: Long = 1_000L,
+    gapMaxMs: Long = config.maxSensorGapMs,
     minSampleRateHz: Float = 10f,
     lowRateDurationMs: Long = 2_000L,
     initialConfidence: CounterConfidence = CounterConfidence.HIGH,
@@ -197,15 +197,20 @@ class WatchPrayerRecognitionEngine(
         }
         if (guardBlocking) {
             stabilizer.reset()
-            counter.clearLastPosture()
             upwardTransitionStartMs = -1L
+            val nextCounter = if (gapStatus.hasGap) {
+                counter.freezeOnGap()
+            } else {
+                counter.clearLastPosture()
+                counter.state
+            }
             val blocked = RecognitionSnapshot(
                 timestampMs = nowMs,
                 rawLabel = rawLabel,
                 stableLabel = PostureLabel.UNKNOWN,
                 uiPosture = Posture.UNKNOWN,
-                counter = counter.state,
-                confidence = confidence.coerceIn(0f, 1f),
+                counter = nextCounter,
+                confidence = if (gapStatus.hasGap) 0f else confidence.coerceIn(0f, 1f),
                 gapDetected = gapStatus.hasGap,
                 guardBlocking = true,
             )
@@ -214,7 +219,7 @@ class WatchPrayerRecognitionEngine(
                 snapshot = blocked,
                 postureChanged = false,
                 rakatCompleted = false,
-                reachedTarget = counter.state.completed >= counter.state.target,
+                reachedTarget = nextCounter.completed >= nextCounter.target,
             )
         }
         if (gapStatus.hasGap) {
@@ -259,8 +264,13 @@ class WatchPrayerRecognitionEngine(
         val prevUiPosture = lastSnapshot.uiPosture
         val prevCompleted = counter.state.completed
 
-        // Track verified upward-rise TRANSITION >= 400ms after Sajda 1 for opt-in rise re-arming
-        if (rawLabel == PostureLabel.TRANSITION && isUpwardRise && counter.state.sajdasInCurrent == 1) {
+        // Track verified upward-rise TRANSITION >= 400ms after Sajda 1 for opt-in rise re-arming.
+        // Preserve timing across brief (<600ms) unstabilized JALSA dips so short transitions + brief
+        // sitting between Sajda 1 and Sajda 2 never lose riseRearm.
+        val inSajda1WaitingForRise = counter.state.sajdasInCurrent == 1 && !counter.state.jalsaSeenInCurrent
+        val isRisingOrBriefJalsa = (rawLabel == PostureLabel.TRANSITION && isUpwardRise) ||
+            rawLabel == PostureLabel.JALSA || rawLabel == PostureLabel.TASHAHHUD
+        if (inSajda1WaitingForRise && isRisingOrBriefJalsa) {
             if (upwardTransitionStartMs < 0L) {
                 upwardTransitionStartMs = nowMs
             }
@@ -275,7 +285,13 @@ class WatchPrayerRecognitionEngine(
                 // Reset stabilizer so Sajda 2 requires a genuine fresh hold after rise re-arming
                 stabilizer.reset()
             }
-        } else {
+        } else if (!inSajda1WaitingForRise ||
+            rawLabel == PostureLabel.SAJDA ||
+            rawLabel == PostureLabel.QIYAM ||
+            rawLabel == PostureLabel.ITIDAL ||
+            rawLabel == PostureLabel.RUKU ||
+            rawLabel == PostureLabel.UNKNOWN
+        ) {
             upwardTransitionStartMs = -1L
         }
 

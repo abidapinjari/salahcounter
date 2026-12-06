@@ -23,7 +23,9 @@ import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
+import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
 import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
 
 /**
@@ -110,6 +112,26 @@ actual object PhoneWatchSyncBridge {
             if (ok) safeName else null
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    actual fun exportTextToLocalFileAsync(
+        filename: String,
+        content: String,
+        mimeType: String,
+        shareViaSheet: Boolean,
+        onComplete: (String?) -> Unit,
+    ) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0u)) {
+            val saved = exportTextToLocalFile(
+                filename = filename,
+                content = content,
+                mimeType = mimeType,
+                shareViaSheet = shareViaSheet,
+            )
+            dispatch_async(dispatch_get_main_queue()) {
+                onComplete(saved)
+            }
         }
     }
 

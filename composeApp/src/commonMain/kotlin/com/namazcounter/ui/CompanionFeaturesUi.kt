@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,9 +39,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.namazcounter.domain.CaptureSource
@@ -53,11 +56,14 @@ import com.namazcounter.domain.Prayers
 import com.namazcounter.domain.SessionAuditMetadata
 import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.TrackingMode
+import com.namazcounter.platform.FeedbackMode
+import com.namazcounter.platform.PhoneFeedbackPreferences
 import com.namazcounter.platform.PhoneWatchSyncBridge
 import com.namazcounter.platform.PlatformStoreActions
 import com.namazcounter.platform.WatchConnectionState
 import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.formatHistoryDateTime
+import kotlinx.coroutines.delay
 
 internal fun TrackingMode.toCaptureSource(): CaptureSource = when (this) {
     TrackingMode.CAMERA -> CaptureSource.CAMERA
@@ -66,15 +72,18 @@ internal fun TrackingMode.toCaptureSource(): CaptureSource = when (this) {
     TrackingMode.PRAYER_MAT -> CaptureSource.PRAYER_MAT
 }
 
-internal fun captureSourceBadgeLabel(audit: SessionAuditMetadata?): String {
-    if (audit == null) return "📷 Camera"
-    if (audit.isManualEntry) return "✍️ Manual"
+internal fun captureSourceBadgeLabel(
+    audit: SessionAuditMetadata?,
+    strings: AppStrings = EnglishStrings,
+): String {
+    if (audit == null) return strings.sourceCamera
+    if (audit.isManualEntry) return strings.sourceManual
     return when (audit.captureSource()) {
-        CaptureSource.WATCH_WRIST -> "⌚ Watch"
-        CaptureSource.CAMERA -> "📷 Camera"
-        CaptureSource.POCKET_CHEST -> "👔 Chest"
-        CaptureSource.POCKET_TROUSER -> "👖 Trouser"
-        CaptureSource.PRAYER_MAT -> "🕌 Mat"
+        CaptureSource.WATCH_WRIST -> strings.sourceWatch
+        CaptureSource.CAMERA -> strings.sourceCamera
+        CaptureSource.POCKET_CHEST -> strings.sourceChest
+        CaptureSource.POCKET_TROUSER -> strings.sourceTrouser
+        CaptureSource.PRAYER_MAT -> strings.sourceMat
     }
 }
 
@@ -94,6 +103,11 @@ fun WatchCompanionCard(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val syncedProfile by SessionAuditRepository.syncedCalibrationProfile.collectAsState()
+    val auditMap by SessionAuditRepository.metadata.collectAsState()
+    val syncedWatchCount = remember(auditMap) {
+        auditMap.values.count { it.captureSource() == CaptureSource.WATCH_WRIST }
+    }
     val controlsEnabled = watchState.isSupported
     val statusColor = when {
         !watchState.isSupported -> AppTheme.TextSecondary
@@ -101,9 +115,12 @@ fun WatchCompanionCard(
         else -> AppTheme.AccentAmber
     }
     val statusLabel = when {
-        !watchState.isSupported -> "Apple Watch • Phase 8 Planned"
-        watchState.isConnected -> "Connected • ${watchState.connectedNodeName ?: "Wear OS Watch"}"
-        else -> "Watch Offline • Standalone Ready"
+        !watchState.isSupported -> strings.watchIosPhase8
+        watchState.isConnected -> strings.watchConnectedPrefix.replace(
+            "%1",
+            watchState.connectedNodeName ?: strings.modeWatchShort,
+        )
+        else -> strings.watchOfflineReady
     }
     val displayedStatusMessage = when {
         !watchState.isSupported -> strings.watchSyncIosPlanned
@@ -142,7 +159,7 @@ fun WatchCompanionCard(
                     )
                     Column {
                         Text(
-                            text = if (watchState.isSupported) "⌚ Wear OS Watch" else "⌚ Watch Companion",
+                            text = if (watchState.isSupported) strings.watchTitle else strings.watchCompanionTitle,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AppTheme.TextPrimary,
@@ -177,6 +194,39 @@ fun WatchCompanionCard(
                 }
             }
 
+            if (watchState.isSupported) {
+                val calibSummary = if (syncedProfile != null) {
+                    val wrist = syncedProfile!!.wristSideKey ?: "left"
+                    val hand = syncedProfile!!.handStyleKey ?: "folded"
+                    strings.settingsSyncedWatchCalibration
+                        .replace("%1", wrist)
+                        .replace("%2", hand)
+                } else {
+                    strings.watchNotCalibrated
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = calibSummary,
+                        fontSize = 11.sp,
+                        color = if (syncedProfile != null) AppTheme.AccentEmerald else AppTheme.TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (syncedWatchCount > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.watchSyncedSessionsCount.replace("%d", syncedWatchCount.toString()),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppTheme.ElectricBlueTop,
+                        )
+                    }
+                }
+            }
+
             if (!displayedStatusMessage.isNullOrBlank()) {
                 Text(
                     text = displayedStatusMessage,
@@ -189,7 +239,7 @@ fun WatchCompanionCard(
             // Live Read-Only Mirror card (populated via best-effort /rakaat/live_mirror MessageClient)
             val mirror = watchState.liveMirror
             if (mirror != null && mirror.isActive) {
-                LiveWatchMirrorBanner(mirror = mirror)
+                LiveWatchMirrorBanner(mirror = mirror, watchState = watchState)
             }
 
             Row(
@@ -209,8 +259,9 @@ fun WatchCompanionCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     val masbuqTag = if (masbuqOffset > 0) " (+$masbuqOffset)" else ""
+                    val localizedPrayerName = strings.getPrayerName(launchPrayer.id, launchPrayer.name)
                     Text(
-                        text = "▶ Launch ${launchPrayer.name}$masbuqTag",
+                        text = strings.watchLaunchPrefix.replace("%1", "$localizedPrayerName$masbuqTag"),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -232,7 +283,7 @@ fun WatchCompanionCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "🎙 Calibration Coach",
+                        text = strings.watchCalibrationCoachButton,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.ElectricBlueTop,
@@ -245,15 +296,33 @@ fun WatchCompanionCard(
 }
 
 @Composable
-private fun LiveWatchMirrorBanner(mirror: LiveMirrorPayload) {
+private fun LiveWatchMirrorBanner(
+    mirror: LiveMirrorPayload,
+    watchState: WatchConnectionState,
+) {
+    val strings = LocalAppStrings.current
     val isUncertain = mirror.confidenceKey == CounterConfidence.UNCERTAIN.name
+    var nowMs by remember { mutableStateOf(currentTimeMillis()) }
+    LaunchedEffect(mirror.isActive) {
+        while (mirror.isActive) {
+            delay(5_000L)
+            nowMs = currentTimeMillis()
+        }
+    }
+    val lastRx = watchState.lastMirrorReceivedAtMs
+    val isStale = !watchState.isConnected || (lastRx != null && (nowMs - lastRx) > 15_000L)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("watch_live_mirror_card")
             .clip(RoundedCornerShape(16.dp))
             .background(if (AppTheme.isDark) Color(0xFF071B26) else Color(0xFFE0F2FE))
-            .border(1.2.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+            .border(
+                1.2.dp,
+                if (isStale) AppTheme.AccentAmber.copy(alpha = 0.72f) else AppTheme.ElectricBlueTop.copy(alpha = 0.65f),
+                RoundedCornerShape(16.dp),
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -263,14 +332,14 @@ private fun LiveWatchMirrorBanner(mirror: LiveMirrorPayload) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "LIVE MIRROR (READ-ONLY)",
+                text = strings.watchLiveMirrorHeader,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = AppTheme.ElectricBlueTop,
                 letterSpacing = 0.9.sp,
             )
             Text(
-                text = if (isUncertain) "⚠️ Uncertain" else "✓ Confirmed",
+                text = if (isUncertain) strings.reviewUncertainBadge else strings.reviewConfirmedBadge,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isUncertain) AppTheme.AccentAmber else AppTheme.AccentEmerald,
@@ -281,18 +350,28 @@ private fun LiveWatchMirrorBanner(mirror: LiveMirrorPayload) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = mirror.prayerName,
+                    text = strings.getPrayerName(mirror.prayerName, mirror.prayerName),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.TextPrimary,
                 )
                 Text(
-                    text = "Posture: ${mirror.postureLabel}",
+                    text = strings.watchPosturePrefix.replace("%1", mirror.postureLabel),
                     fontSize = 11.5.sp,
                     color = AppTheme.TextSecondary,
                 )
+                if (mirror.taraweehSetNumber > 0) {
+                    Text(
+                        text = strings.taraweehSetBadge
+                            .replace("%1", mirror.taraweehSetNumber.toString())
+                            .replace("%2", (mirror.taraweehCumulativeRakats + mirror.completedRakats).toString()),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.SanctuaryGold,
+                    )
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -318,6 +397,16 @@ private fun LiveWatchMirrorBanner(mirror: LiveMirrorPayload) {
                     }
                 }
             }
+        }
+        if (isStale) {
+            Text(
+                text = strings.watchMirrorCountingIndependently,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppTheme.AccentAmber,
+                lineHeight = 15.sp,
+                modifier = Modifier.testTag("watch_mirror_independent_banner"),
+            )
         }
     }
 }
@@ -434,10 +523,11 @@ fun PhonePostSessionReviewModal(
     captureSource: CaptureSource,
     initialAdjustedRakats: Int = rawCompletedRakats,
     initialCorrections: List<CorrectionEvent> = emptyList(),
-    onResume: () -> Unit = {},
+    onResume: (editedRakats: Int, editedCorrections: List<CorrectionEvent>) -> Unit = { _, _ -> },
     onSave: (finalRakats: Int, corrections: List<CorrectionEvent>) -> Unit,
     onDiscard: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var adjustedRakats by remember(sessionId, initialAdjustedRakats) {
         mutableStateOf(initialAdjustedRakats.coerceIn(0, 20))
     }
@@ -461,7 +551,7 @@ fun PhonePostSessionReviewModal(
         corrections = corrections + ev
     }
 
-    ModalOverlayContainer(onDismiss = onResume) {
+    ModalOverlayContainer(onDismiss = { onResume(adjustedRakats, corrections) }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -471,19 +561,18 @@ fun PhonePostSessionReviewModal(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Review Prayer Session",
+                text = strings.reviewModalTitle,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = AppTheme.TextPrimary,
             )
             Text(
-                text = "$prayerName • ${captureSourceBadgeLabel(SessionAuditMetadata(sessionId = sessionId, captureSourceKey = captureSource.storageKey))}",
+                text = "$prayerName • ${captureSourceBadgeLabel(SessionAuditMetadata(sessionId = sessionId, captureSourceKey = captureSource.storageKey), strings)}",
                 fontSize = 12.5.sp,
                 color = AppTheme.TextSecondary,
             )
 
             // Confidence badge
-            val strings = LocalAppStrings.current
             val isUncertain = confidence == CounterConfidence.UNCERTAIN
             Box(
                 modifier = Modifier
@@ -542,14 +631,16 @@ fun PhonePostSessionReviewModal(
                     )
                     if (adjustedRakats != rawCompletedRakats || corrections.isNotEmpty()) {
                         Text(
-                            text = "Detected: $rawCompletedRakats (${corrections.size} edit${if (corrections.size == 1) "" else "s"})",
+                            text = strings.reviewDetectedEdits
+                                .replace("%1", rawCompletedRakats.toString())
+                                .replace("%2", corrections.size.toString()),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = AppTheme.SanctuaryGold,
                         )
                     } else {
                         Text(
-                            text = "Raw detected count unchanged",
+                            text = strings.reviewRawUnchanged,
                             fontSize = 11.sp,
                             color = AppTheme.TextSecondary,
                         )
@@ -591,7 +682,7 @@ fun PhonePostSessionReviewModal(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Discard",
+                        text = strings.reviewDiscard,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.AccentRose,
@@ -609,7 +700,7 @@ fun PhonePostSessionReviewModal(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Save Session",
+                        text = strings.reviewSaveSession,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -625,11 +716,11 @@ fun PhonePostSessionReviewModal(
                     .clip(RoundedCornerShape(14.dp))
                     .background(AppTheme.PillBackground)
                     .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onResume),
+                    .clickable { onResume(adjustedRakats, corrections) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Resume Prayer",
+                    text = strings.reviewResumePrayer,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.TextPrimary,
@@ -646,34 +737,36 @@ fun PhonePostSessionReviewModal(
 @Composable
 fun HistoryDailyWeeklyChart(
     records: List<PrayerHistoryRecord>,
-    nowMs: Long = currentTimeMillis(),
+    nowMs: Long? = null,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
+    val layoutDirection = LocalLayoutDirection.current
     var weeklyMode by remember { mutableStateOf(false) }
+    val effectiveNowMs = nowMs ?: remember(records) { currentTimeMillis() }
 
-    val buckets = remember(records, weeklyMode, nowMs) {
+    val buckets = remember(records, weeklyMode, effectiveNowMs, strings) {
         val dayMs = 86_400_000L
         if (!weeklyMode) {
             // Last 7 days (oldest -> today)
-            val labels = List(7) { offset ->
-                val ts = nowMs - (6 - offset) * dayMs
+            List(7) { offset ->
+                val ts = effectiveNowMs - (6 - offset) * dayMs
                 val dateLabel = formatHistoryDateTime(ts).first
                 val shortLabel = if (offset == 6) {
-                    "Today"
+                    strings.dateToday
                 } else {
                     shortChartDayLabel(dateLabel, fallback = "D${offset + 1}")
                 }
                 val total = records.filter { it.dateLabel == dateLabel }.sumOf { it.completedRakats }
                 shortLabel to total
             }
-            labels
         } else {
             // Last 4 weeks (W-3 -> This Wk)
             val weekMs = 7 * dayMs
             List(4) { idx ->
-                val endTs = nowMs - (3 - idx) * weekMs
+                val endTs = effectiveNowMs - (3 - idx) * weekMs
                 val startTs = endTs - weekMs
-                val label = if (idx == 3) "This Wk" else "W-${3 - idx}"
+                val label = if (idx == 3) strings.historyThisWeek else "W-${3 - idx}"
                 val total = records
                     .filter { it.timestampMillis in (startTs + 1)..endTs }
                     .sumOf { it.completedRakats }
@@ -705,20 +798,20 @@ fun HistoryDailyWeeklyChart(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (weeklyMode) "Weekly Rakats (4w)" else "Daily Rakats (7d)",
+                    text = if (weeklyMode) strings.historyWeeklyChartTitle else strings.historyDailyChartTitle,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = AppTheme.TextPrimary,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChartToggleChip(
-                        label = "Daily",
+                        label = strings.historyDailyChip,
                         active = !weeklyMode,
                         testTag = "chart_toggle_daily",
                         onClick = { weeklyMode = false },
                     )
                     ChartToggleChip(
-                        label = "Weekly",
+                        label = strings.historyWeeklyChip,
                         active = weeklyMode,
                         testTag = "chart_toggle_weekly",
                         onClick = { weeklyMode = true },
@@ -735,9 +828,12 @@ fun HistoryDailyWeeklyChart(
                 val slotWidth = size.width / count
                 val barWidth = (slotWidth * 0.48f).coerceAtMost(28.dp.toPx())
                 val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                val isRtl = layoutDirection == LayoutDirection.Rtl
 
                 buckets.forEachIndexed { idx, (_, value) ->
-                    val left = idx * slotWidth + (slotWidth - barWidth) / 2f
+                    // Mirror bar horizontal slot in RTL so Canvas aligns with RTL Row labels underneath
+                    val visualIdx = if (isRtl) (count - 1 - idx) else idx
+                    val left = visualIdx * slotWidth + (slotWidth - barWidth) / 2f
                     drawRoundRect(
                         color = trackColor,
                         topLeft = Offset(left, 0f),
@@ -827,27 +923,33 @@ private fun ChartToggleChip(
 fun HistoryDetailAuditModal(
     record: PrayerHistoryRecord,
     audit: SessionAuditMetadata?,
+    onEditCount: ((newRakats: Int) -> Unit)? = null,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    var editedRakats by remember(record.id, record.completedRakats) {
+        mutableStateOf(record.completedRakats.coerceIn(1, 20))
+    }
+
     ModalOverlayContainer(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 520.dp)
+                .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())
                 .testTag("history_detail_audit_modal")
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = record.prayerName,
+                text = strings.getPrayerName(record.prayerName, record.prayerName),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = AppTheme.TextPrimary,
             )
             Text(
-                text = "${record.dateLabel} • ${record.timeLabel}",
+                text = "${strings.getDateLabel(record.dateLabel)} • ${record.timeLabel}",
                 fontSize = 12.sp,
                 color = AppTheme.TextSecondary,
             )
@@ -857,13 +959,13 @@ fun HistoryDetailAuditModal(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 AuditMetricBox(
-                    title = "Final Count",
+                    title = strings.historyDetailFinalCount,
                     value = "${record.completedRakats}/${record.targetRakats}",
                     accent = if (record.reachedTarget) AppTheme.AccentEmerald else AppTheme.ElectricBlueTop,
                     modifier = Modifier.weight(1f),
                 )
                 AuditMetricBox(
-                    title = "Raw Detected",
+                    title = strings.historyDetailRawDetected,
                     value = "${audit?.rawCompletedRakats ?: record.completedRakats}",
                     accent = AppTheme.TextPrimary,
                     modifier = Modifier.weight(1f),
@@ -875,15 +977,15 @@ fun HistoryDetailAuditModal(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 AuditMetricBox(
-                    title = "Source",
-                    value = captureSourceBadgeLabel(audit),
+                    title = strings.historyDetailSource,
+                    value = captureSourceBadgeLabel(audit, strings),
                     accent = AppTheme.ElectricBlueTop,
                     modifier = Modifier.weight(1f),
                 )
                 val conf = audit?.confidence() ?: CounterConfidence.HIGH
                 AuditMetricBox(
-                    title = "Confidence",
-                    value = if (conf == CounterConfidence.UNCERTAIN) "⚠️ Uncertain" else "✓ Confirmed",
+                    title = strings.historyDetailConfidence,
+                    value = if (conf == CounterConfidence.UNCERTAIN) strings.reviewUncertainBadge else strings.reviewConfirmedBadge,
                     accent = if (conf == CounterConfidence.UNCERTAIN) AppTheme.AccentAmber else AppTheme.AccentEmerald,
                     modifier = Modifier.weight(1f),
                 )
@@ -891,23 +993,114 @@ fun HistoryDetailAuditModal(
 
             if ((audit?.masbuqOffset ?: 0) > 0) {
                 Text(
-                    text = "Masbuq Starting Offset: +${audit?.masbuqOffset} rakat(s)",
+                    text = strings.historyDetailMasbuqOffset.replace("%d", (audit?.masbuqOffset ?: 0).toString()),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = AppTheme.SanctuaryGold,
                 )
             }
 
+            if ((audit?.taraweehSetNumber ?: 0) > 0) {
+                Text(
+                    text = strings.taraweehSetBadge
+                        .replace("%1", (audit?.taraweehSetNumber ?: 1).toString())
+                        .replace("%2", (audit?.taraweehCumulativeRakats ?: record.completedRakats).toString()),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppTheme.ElectricBlueTop,
+                )
+            }
+
+            if (onEditCount != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppTheme.PillBackground)
+                        .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = strings.historyDetailEditCount,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("history_detail_edit_minus")
+                                    .clip(CircleShape)
+                                    .background(AppTheme.NeoGlassBackground)
+                                    .border(1.dp, AppTheme.PillBorder, CircleShape)
+                                    .clickable { if (editedRakats > 1) editedRakats-- },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(text = "−", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AppTheme.TextPrimary)
+                            }
+                            Text(
+                                text = "$editedRakats",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.ElectricBlueTop,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("history_detail_edit_plus")
+                                    .clip(CircleShape)
+                                    .background(AppTheme.ElectricBlueTop.copy(alpha = 0.2f))
+                                    .border(1.dp, AppTheme.ElectricBlueTop, CircleShape)
+                                    .clickable { if (editedRakats < 20) editedRakats++ },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(text = "+", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
+                            }
+                        }
+
+                        val hasChanges = editedRakats != record.completedRakats
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("history_detail_save_edit_button")
+                                .alpha(if (hasChanges) 1f else 0.45f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppTheme.ElectricBlueGradient)
+                                .clickable(enabled = hasChanges) { onEditCount(editedRakats) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.historyDetailSaveEdit,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+
             val events = audit?.correctionEvents.orEmpty()
             Text(
-                text = "Non-Destructive Correction Audit (${events.size})",
+                text = strings.historyDetailAuditTitle.replace("%d", events.size.toString()),
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = AppTheme.TextPrimary,
             )
             if (events.isEmpty()) {
                 Text(
-                    text = "No manual edits recorded — raw count matches saved total.",
+                    text = strings.historyDetailNoEdits,
                     fontSize = 11.5.sp,
                     color = AppTheme.TextSecondary,
                 )
@@ -955,7 +1148,7 @@ fun HistoryDetailAuditModal(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Delete",
+                        text = strings.historyDetailDelete,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.AccentRose,
@@ -972,7 +1165,7 @@ fun HistoryDetailAuditModal(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Close",
+                        text = strings.historyDetailClose,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -1010,7 +1203,8 @@ fun ManualPrayerEntryModal(
     onSave: (prayer: Prayer, completedRakats: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val choices = remember { Prayers.all.take(8) }
+    val strings = LocalAppStrings.current
+    val choices = remember { Prayers.all }
     var selectedPrayer by remember { mutableStateOf(choices.first()) }
     var completedRakats by remember { mutableStateOf(selectedPrayer.rakats) }
 
@@ -1023,48 +1217,60 @@ fun ManualPrayerEntryModal(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Log Prayer Manually",
+                text = strings.manualEntryTitle,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = AppTheme.TextPrimary,
             )
 
-            // 2-row quick prayer selector
-            choices.chunked(4).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    rowItems.forEach { p ->
-                        val active = p.id == selectedPrayer.id
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (active) AppTheme.ElectricBlueTop.copy(alpha = 0.22f)
-                                    else AppTheme.PillBackground,
+            // Full scrollable prayer selector (Fard, Witr, Sunnah, Nafl, Taraweeh)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 200.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                choices.chunked(3).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rowItems.forEach { p ->
+                            val active = p.id == selectedPrayer.id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("manual_entry_prayer_${p.id}")
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (active) AppTheme.ElectricBlueTop.copy(alpha = 0.22f)
+                                        else AppTheme.PillBackground,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (active) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable {
+                                        selectedPrayer = p
+                                        completedRakats = p.rakats.coerceIn(1, 20)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = strings.getPrayerName(p.id, p.name),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = if (active) AppTheme.ElectricBlueTop else AppTheme.TextPrimary,
+                                    maxLines = 1,
                                 )
-                                .border(
-                                    1.dp,
-                                    if (active) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
-                                    RoundedCornerShape(10.dp),
-                                )
-                                .clickable {
-                                    selectedPrayer = p
-                                    completedRakats = p.rakats
-                                }
-                                .padding(horizontal = 4.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = p.name,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = if (active) AppTheme.ElectricBlueTop else AppTheme.TextPrimary,
-                                maxLines = 1,
-                            )
+                            }
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -1088,7 +1294,7 @@ fun ManualPrayerEntryModal(
                     Text(text = "−", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = AppTheme.TextPrimary)
                 }
                 Text(
-                    text = "$completedRakats Rakats",
+                    text = "$completedRakats ${strings.rakatsLabel}",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = AppTheme.TextPrimary,
@@ -1101,7 +1307,7 @@ fun ManualPrayerEntryModal(
                         .clip(CircleShape)
                         .background(AppTheme.ElectricBlueTop.copy(alpha = 0.22f))
                         .border(1.2.dp, AppTheme.ElectricBlueTop, CircleShape)
-                        .clickable { if (completedRakats < 12) completedRakats++ },
+                        .clickable { if (completedRakats < 20) completedRakats++ },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(text = "+", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
@@ -1122,7 +1328,7 @@ fun ManualPrayerEntryModal(
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "Cancel", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.TextSecondary)
+                    Text(text = strings.manualEntryCancel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.TextSecondary)
                 }
                 Box(
                     modifier = Modifier
@@ -1134,7 +1340,7 @@ fun ManualPrayerEntryModal(
                         .clickable { onSave(selectedPrayer, completedRakats) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "Save Entry", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Text(text = strings.manualEntrySave, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 }
             }
         }
@@ -1147,46 +1353,28 @@ private data class CoachStep(
     val holdSeconds: String,
 )
 
-private val CALIBRATION_COACH_STEPS = listOf(
-    CoachStep(
-        title = "1. Standing (Qiyam)",
-        prompt = "Stand upright in your natural Qiyam posture with hands folded or at your sides. Hold still for 7 seconds while your Watch captures Qiyam.",
-        holdSeconds = "Hold 6–8s",
-    ),
-    CoachStep(
-        title = "2. Bowing (Ruku)",
-        prompt = "Bow smoothly into Ruku with your hands resting on your knees. Hold still for 7 seconds.",
-        holdSeconds = "Hold 6–8s",
-    ),
-    CoachStep(
-        title = "3. Prostration (Sajda)",
-        prompt = "Prostrate into Sajda with palms on the prayer mat. Keep your wrist steady for 7 seconds.",
-        holdSeconds = "Hold 6–8s",
-    ),
-    CoachStep(
-        title = "4. Sitting (Jalsa)",
-        prompt = "Sit upright in Jalsa with hands resting on your thighs. Hold still for 7 seconds.",
-        holdSeconds = "Hold 6–8s",
-    ),
-    CoachStep(
-        title = "5. Guided 2-Rakaah Check",
-        prompt = "Calibration anchors saved. Perform two practice rakats on your Watch to confirm separation and accuracy.",
-        holdSeconds = "2 Rakats",
-    ),
-)
-
 /**
  * Watch & Calibration Audio Coach modal: displays and speaks posture prompts aloud using offline
- * on-device TTS while Watch screen W6 captures wrist anchors.
+ * on-device TTS in the active app locale (EN / AR / HI / UR) while Watch screen W6 captures wrist anchors.
  */
 @Composable
 fun CalibrationCoachModal(
     onOpenOnWatch: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val steps = remember(strings) {
+        listOf(
+            CoachStep(strings.coachStep1Title, strings.coachStep1Prompt, strings.coachHoldSeconds),
+            CoachStep(strings.coachStep2Title, strings.coachStep2Prompt, strings.coachHoldSeconds),
+            CoachStep(strings.coachStep3Title, strings.coachStep3Prompt, strings.coachHoldSeconds),
+            CoachStep(strings.coachStep4Title, strings.coachStep4Prompt, strings.coachHoldSeconds),
+            CoachStep(strings.coachStep5Title, strings.coachStep5Prompt, strings.coachTwoRakats),
+        )
+    }
     var stepIndex by remember { mutableStateOf(0) }
     var autoSpeak by remember { mutableStateOf(true) }
-    val step = CALIBRATION_COACH_STEPS[stepIndex]
+    val step = steps[stepIndex.coerceIn(0, steps.lastIndex)]
 
     val currentLangCode = AppLocale.currentLanguage.code
 
@@ -1217,13 +1405,13 @@ fun CalibrationCoachModal(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "🎙 Watch Calibration Coach",
+                    text = strings.coachModalTitle,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = AppTheme.TextPrimary,
                 )
                 Text(
-                    text = "${stepIndex + 1}/${CALIBRATION_COACH_STEPS.size}",
+                    text = "${stepIndex + 1}/${steps.size}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.ElectricBlueTop,
@@ -1249,7 +1437,9 @@ fun CalibrationCoachModal(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = AppTheme.ElectricBlueTop,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = step.holdSeconds,
                         fontSize = 11.5.sp,
@@ -1285,7 +1475,7 @@ fun CalibrationCoachModal(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "🔊 Speak Prompt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
+                    Text(text = strings.coachSpeakPrompt, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
                 }
                 Box(
                     modifier = Modifier
@@ -1298,7 +1488,7 @@ fun CalibrationCoachModal(
                         .clickable(onClick = onOpenOnWatch),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "⌚ Open on Watch", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.AccentEmerald)
+                    Text(text = strings.coachOpenOnWatch, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.AccentEmerald)
                 }
             }
 
@@ -1307,7 +1497,7 @@ fun CalibrationCoachModal(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = "Auto-speak prompts aloud", fontSize = 12.5.sp, color = AppTheme.TextSecondary)
+                Text(text = strings.coachAutoSpeak, fontSize = 12.5.sp, color = AppTheme.TextSecondary)
                 Switch(checked = autoSpeak, onCheckedChange = { autoSpeak = it })
             }
 
@@ -1328,7 +1518,7 @@ fun CalibrationCoachModal(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (stepIndex > 0) "‹ Back" else "Close",
+                        text = if (stepIndex > 0) strings.backButton else strings.coachClose,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.TextPrimary,
@@ -1342,12 +1532,12 @@ fun CalibrationCoachModal(
                         .clip(RoundedCornerShape(14.dp))
                         .background(AppTheme.ElectricBlueGradient)
                         .clickable {
-                            if (stepIndex < CALIBRATION_COACH_STEPS.lastIndex) stepIndex++ else onDismiss()
+                            if (stepIndex < steps.lastIndex) stepIndex++ else onDismiss()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (stepIndex < CALIBRATION_COACH_STEPS.lastIndex) "Next Posture ›" else "Done",
+                        text = if (stepIndex < steps.lastIndex) strings.coachNextPosture else strings.settingsDone,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -1374,7 +1564,9 @@ fun PrivacyAndSettingsModal(
     var diagnosticsEnabled by remember { mutableStateOf(SessionAuditRepository.isOptInDiagnosticsEnabled()) }
     var exportStatus by remember { mutableStateOf<String?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
-    val syncedProfile = remember { SessionAuditRepository.loadSyncedCalibrationProfile() }
+    val syncedProfile by SessionAuditRepository.syncedCalibrationProfile.collectAsState()
+    val feedbackMode by PhoneFeedbackPreferences.mode.collectAsState()
+    val isUpdateDownloaded by PlatformStoreActions.isUpdateDownloaded.collectAsState()
 
     ModalOverlayContainer(onDismiss = onDismiss) {
         Column(
@@ -1433,6 +1625,66 @@ fun PrivacyAndSettingsModal(
                     onCheckedChange = { AppTheme.toggleTheme() },
                     modifier = Modifier.testTag("settings_theme_switch"),
                 )
+            }
+
+            // Phone Feedback Mode Selector (Vibrate + Chime / Vibrate Only / Silent)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_feedback_mode_row")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTheme.PillBackground)
+                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = strings.settingsFeedbackModeTitle,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.TextPrimary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val modes = listOf(
+                        Triple(FeedbackMode.VIBRATE_AND_CHIME, strings.settingsFeedbackVibrateChime, "settings_feedback_vibrate_chime"),
+                        Triple(FeedbackMode.VIBRATE_ONLY, strings.settingsFeedbackVibrateOnly, "settings_feedback_vibrate_only"),
+                        Triple(FeedbackMode.SILENT, strings.settingsFeedbackSilent, "settings_feedback_silent"),
+                    )
+                    modes.forEach { (mode, label, tag) ->
+                        val active = feedbackMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .testTag(tag)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (active) AppTheme.ElectricBlueTop.copy(alpha = 0.22f)
+                                    else AppTheme.NeoGlassBackground,
+                                )
+                                .border(
+                                    width = if (active) 1.3.dp else 1.dp,
+                                    color = if (active) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .clickable { PhoneFeedbackPreferences.setMode(mode) }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (active) AppTheme.ElectricBlueTop else AppTheme.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
 
             // Language Selector Row
@@ -1516,7 +1768,7 @@ fun PrivacyAndSettingsModal(
                 )
             }
 
-            // Rate App Row (StoreKit 2 AppStore.requestReview on iOS 16+; Play Store intent on Android)
+            // Rate App Row (StoreKit 2 AppStore.requestReview on iOS 16+; Play In-App Review on Android)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1551,6 +1803,36 @@ fun PrivacyAndSettingsModal(
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.TextSecondary,
                 )
+            }
+
+            // Quiet Flexible Update Ready Pill (Android Play In-App Updates)
+            if (isUpdateDownloaded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .testTag("settings_complete_update_button")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppTheme.AccentEmerald.copy(alpha = 0.16f))
+                        .border(1.2.dp, AppTheme.AccentEmerald, RoundedCornerShape(14.dp))
+                        .clickable { PlatformStoreActions.completeFlexibleUpdate() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = strings.updateDownloadedPill,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.AccentEmerald,
+                    )
+                    Text(
+                        text = strings.updateRestartAction,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AppTheme.TextPrimary,
+                    )
+                }
             }
 
             // iOS Zero-Network Update Check Row (explicit App Store link, zero background HTTP)
@@ -1601,8 +1883,8 @@ fun PrivacyAndSettingsModal(
             )
 
             if (syncedProfile != null) {
-                val wrist = syncedProfile.wristSideKey ?: "left"
-                val hand = syncedProfile.handStyleKey ?: "folded"
+                val wrist = syncedProfile!!.wristSideKey ?: "left"
+                val hand = syncedProfile!!.handStyleKey ?: "folded"
                 Text(
                     text = strings.settingsSyncedWatchCalibration
                         .replace("%1", wrist)
@@ -1612,7 +1894,7 @@ fun PrivacyAndSettingsModal(
                 )
             }
 
-            // Export History (JSON / CSV) with native Android share sheet
+            // Export History (JSON / CSV) with async background file write & native share sheet
             Text(
                 text = strings.settingsExportHistoryTitle,
                 fontSize = 13.sp,
@@ -1634,21 +1916,22 @@ fun PrivacyAndSettingsModal(
                         .clickable {
                             val now = currentTimeMillis()
                             val jsonText = SessionAuditRepository.exportHistoryAsJson(now)
-                            val savedPath = PhoneWatchSyncBridge.exportTextToLocalFile(
+                            PhoneWatchSyncBridge.exportTextToLocalFileAsync(
                                 filename = "namaz_history_$now.json",
                                 content = jsonText,
                                 mimeType = "application/json",
                                 shareViaSheet = true,
-                            )
-                            exportStatus = if (savedPath != null) {
-                                strings.settingsExportReady
-                                    .replace("%1", "JSON")
-                                    .replace("%2", jsonText.length.toString())
-                                    .replace("%3", savedPath)
-                            } else {
-                                strings.settingsExportGenerated
-                                    .replace("%1", "JSON")
-                                    .replace("%2", jsonText.length.toString())
+                            ) { savedPath ->
+                                exportStatus = if (savedPath != null) {
+                                    strings.settingsExportReady
+                                        .replace("%1", "JSON")
+                                        .replace("%2", jsonText.length.toString())
+                                        .replace("%3", savedPath)
+                                } else {
+                                    strings.settingsExportGenerated
+                                        .replace("%1", "JSON")
+                                        .replace("%2", jsonText.length.toString())
+                                }
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -1667,21 +1950,22 @@ fun PrivacyAndSettingsModal(
                         .clickable {
                             val now = currentTimeMillis()
                             val csvText = SessionAuditRepository.exportHistoryAsCsv()
-                            val savedPath = PhoneWatchSyncBridge.exportTextToLocalFile(
+                            PhoneWatchSyncBridge.exportTextToLocalFileAsync(
                                 filename = "namaz_history_$now.csv",
                                 content = csvText,
                                 mimeType = "text/csv",
                                 shareViaSheet = true,
-                            )
-                            exportStatus = if (savedPath != null) {
-                                strings.settingsExportReady
-                                    .replace("%1", "CSV")
-                                    .replace("%2", csvText.length.toString())
-                                    .replace("%3", savedPath)
-                            } else {
-                                strings.settingsExportGenerated
-                                    .replace("%1", "CSV")
-                                    .replace("%2", csvText.length.toString())
+                            ) { savedPath ->
+                                exportStatus = if (savedPath != null) {
+                                    strings.settingsExportReady
+                                        .replace("%1", "CSV")
+                                        .replace("%2", csvText.length.toString())
+                                        .replace("%3", savedPath)
+                                } else {
+                                    strings.settingsExportGenerated
+                                        .replace("%1", "CSV")
+                                        .replace("%2", csvText.length.toString())
+                                }
                             }
                         },
                     contentAlignment = Alignment.Center,

@@ -55,7 +55,7 @@ data class ReplayTuningConfig(
     val entryThresholdDeg: Float = 25f,
     val exitThresholdDeg: Float = 32f,
     val minHoldMs: Long = 600L,
-    val graceMs: Long = 350L,
+    val graceMs: Long = 1200L,
 ) {
     init {
         require(entryThresholdDeg > 0f && exitThresholdDeg > entryThresholdDeg) {
@@ -79,6 +79,7 @@ data class SessionReplayOutcome(
     val missedSujoodWarnings: Int,
     val gapEvents: Int,
     val processedSamples: Int,
+    val exitSujud2LatenciesMs: List<Long> = emptyList(),
 )
 
 data class ReplayMetrics(
@@ -90,6 +91,8 @@ data class ReplayMetrics(
     val sessionsWithMisses: Int,
     val totalMisses: Int,
     val outcomes: List<SessionReplayOutcome>,
+    val exitSujud2LatencyP50Ms: Long = 0L,
+    val exitSujud2LatencyP95Ms: Long = 0L,
 )
 
 /** Side-by-side 50 Hz full-rate vs 25 Hz downsampled ablation metrics. */

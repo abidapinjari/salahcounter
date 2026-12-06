@@ -61,6 +61,8 @@ object PrayerHistoryRepository {
     private fun sanitize(value: String): String =
         value.replace(DELIMITER, " ").replace("\n", " ").replace("\r", " ").trim()
 
+    internal fun sanitizeId(value: String): String = sanitize(value)
+
     private fun ensureLoadedLocked() {
         if (isLoaded) return
         isLoaded = true
@@ -90,6 +92,12 @@ object PrayerHistoryRepository {
                         }
                     } catch (_: Throwable) {}
                 }
+            }
+        }
+        for (rec in records) {
+            val suffix = rec.id.substringAfterLast('_', "").toIntOrNull()
+            if (suffix != null && suffix > nextSequence) {
+                nextSequence = suffix
             }
         }
         _history.value = records.toList().reversed()
@@ -170,9 +178,13 @@ object PrayerHistoryRepository {
     ) = lock.withLock {
         if (completedRakats <= 0) return@withLock
         ensureLoadedLocked()
-        nextSequence += 1
+        var candidateId: String
+        do {
+            nextSequence += 1
+            candidateId = "${timestampMillis}_$nextSequence"
+        } while (records.any { it.id == candidateId })
         upsertSession(
-            sessionId = "${timestampMillis}_$nextSequence",
+            sessionId = candidateId,
             prayerName = prayerName,
             completedRakats = completedRakats,
             targetRakats = targetRakats,
@@ -210,7 +222,8 @@ object PrayerHistoryRepository {
 
     fun deleteSession(id: String) = lock.withLock {
         ensureLoadedLocked()
-        val removed = records.removeAll { it.id == id }
+        val safeId = sanitize(id)
+        val removed = records.removeAll { it.id == safeId || it.id == id }
         if (removed) {
             persistLocked()
         }

@@ -37,8 +37,13 @@ enum class CaptureSource(
             TrackingMode.PRAYER_MAT -> PRAYER_MAT
         }
 
-        fun fromStorageKey(key: String?): CaptureSource =
-            entries.firstOrNull { it.storageKey == key } ?: CAMERA
+        fun fromStorageKey(key: String?): CaptureSource {
+            val normalized = key?.trim() ?: return CAMERA
+            return entries.firstOrNull {
+                it.storageKey.equals(normalized, ignoreCase = true) ||
+                    it.name.equals(normalized, ignoreCase = true)
+            } ?: CAMERA
+        }
     }
 }
 
@@ -48,8 +53,13 @@ enum class WristSide(val storageKey: String) {
     RIGHT("right");
 
     companion object {
-        fun fromStorageKey(key: String?): WristSide =
-            entries.firstOrNull { it.storageKey == key } ?: LEFT
+        fun fromStorageKey(key: String?): WristSide {
+            val normalized = key?.trim() ?: return LEFT
+            return entries.firstOrNull {
+                it.storageKey.equals(normalized, ignoreCase = true) ||
+                    it.name.equals(normalized, ignoreCase = true)
+            } ?: LEFT
+        }
     }
 }
 
@@ -59,8 +69,13 @@ enum class CrownOrientation(val storageKey: String) {
     CROWN_RIGHT("crown_right");
 
     companion object {
-        fun fromStorageKey(key: String?): CrownOrientation =
-            entries.firstOrNull { it.storageKey == key } ?: CROWN_RIGHT
+        fun fromStorageKey(key: String?): CrownOrientation {
+            val normalized = key?.trim() ?: return CROWN_RIGHT
+            return entries.firstOrNull {
+                it.storageKey.equals(normalized, ignoreCase = true) ||
+                    it.name.equals(normalized, ignoreCase = true)
+            } ?: CROWN_RIGHT
+        }
     }
 }
 
@@ -93,8 +108,13 @@ enum class PrayerHandStyle(val storageKey: String) {
     HANDS_AT_SIDES("hands_at_sides");
 
     companion object {
-        fun fromStorageKey(key: String?): PrayerHandStyle =
-            entries.firstOrNull { it.storageKey == key } ?: FOLDED_CHEST
+        fun fromStorageKey(key: String?): PrayerHandStyle {
+            val normalized = key?.trim() ?: return FOLDED_CHEST
+            return entries.firstOrNull {
+                it.storageKey.equals(normalized, ignoreCase = true) ||
+                    it.name.equals(normalized, ignoreCase = true)
+            } ?: FOLDED_CHEST
+        }
     }
 }
 
@@ -326,22 +346,25 @@ class SensorGapDetector(
     private var head = 0
     private var count = 0
 
-    private var lastTimestampMs: Long = -1L
-    private var streamStartMs: Long = -1L
-    private var lowRateSinceMs: Long = -1L
+    private var hasSample: Boolean = false
+    private var lastTimestampMs: Long = 0L
+    private var streamStartMs: Long = 0L
+    private var hasLowRateSince: Boolean = false
+    private var lowRateSinceMs: Long = 0L
     private var inLowRateState: Boolean = false
 
     var totalGapsDetected: Int = 0
         private set
 
     fun onSample(timestampMs: Long): SensorGapStatus {
-        val prev = lastTimestampMs
-        if (prev < 0L) {
+        if (!hasSample) {
+            hasSample = true
             lastTimestampMs = timestampMs
             streamStartMs = timestampMs
             pushTs(timestampMs)
             return SensorGapStatus()
         }
+        val prev = lastTimestampMs
         val delta = timestampMs - prev
         if (delta < 0L) {
             return SensorGapStatus(hasGap = false, gapDurationMs = 0L, isOutOfOrder = true)
@@ -376,8 +399,9 @@ class SensorGapDetector(
         var isLowRateNow = false
         if (enforceMinRate && (timestampMs - streamStartMs) >= rateWindowMs) {
             if (effectiveHz < minRateHz) {
-                if (lowRateSinceMs < 0L) {
+                if (!hasLowRateSince) {
                     // Anchor start of low-rate episode to the start of the degraded window
+                    hasLowRateSince = true
                     lowRateSinceMs = oldestTs
                 }
                 val lowElapsed = timestampMs - lowRateSinceMs
@@ -389,7 +413,8 @@ class SensorGapDetector(
                     }
                 }
             } else {
-                lowRateSinceMs = -1L
+                hasLowRateSince = false
+                lowRateSinceMs = 0L
                 inLowRateState = false
             }
         }
@@ -406,9 +431,11 @@ class SensorGapDetector(
     fun reset() {
         head = 0
         count = 0
-        lastTimestampMs = -1L
-        streamStartMs = -1L
-        lowRateSinceMs = -1L
+        hasSample = false
+        lastTimestampMs = 0L
+        streamStartMs = 0L
+        hasLowRateSince = false
+        lowRateSinceMs = 0L
         inLowRateState = false
         totalGapsDetected = 0
     }
@@ -417,7 +444,8 @@ class SensorGapDetector(
         head = 0
         count = 0
         streamStartMs = timestampMs
-        lowRateSinceMs = -1L
+        hasLowRateSince = false
+        lowRateSinceMs = 0L
         inLowRateState = false
         pushTs(timestampMs)
     }

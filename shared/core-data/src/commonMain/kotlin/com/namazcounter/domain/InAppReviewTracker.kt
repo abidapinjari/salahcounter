@@ -29,11 +29,14 @@ object InAppReviewTracker {
     fun recordCompletedSession(
         reachedTarget: Boolean,
         nowMs: Long,
+        isUncertain: Boolean = false,
+        missedSujoodWarnings: Int = 0,
     ): Boolean = lock.withLock {
         val nextCount = readCompletedCountLocked() + 1
         AppPreferences.setString(PREF_COMPLETED_SESSIONS, nextCount.toString())
 
         if (!reachedTarget) return@withLock false
+        if (isUncertain || missedSujoodWarnings > 0) return@withLock false
         if (!isEligibleLocked(nextCount, nowMs)) return@withLock false
 
         AppPreferences.setString(PREF_LAST_PROMPT_MS, nowMs.toString())

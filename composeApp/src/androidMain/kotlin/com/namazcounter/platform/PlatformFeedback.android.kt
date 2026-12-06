@@ -12,9 +12,8 @@ import com.namazcounter.domain.Posture
 
 /**
  * Android haptic & gentle audio feedback implementation.
- * Uses distinct, silent tactile signatures per posture so worshippers praying with
- * the phone locked in their pocket feel immediate, unambiguous non-visual confirmation
- * without breaking Khushu.
+ * Honors [PhoneFeedbackPreferences] (`VIBRATE_AND_CHIME`, `VIBRATE_ONLY`, `SILENT`) so
+ * worshippers praying in congregation can mute audio tones or disable all cues cleanly.
  */
 actual object PlatformFeedback {
     private var vibrator: Vibrator? = null
@@ -22,6 +21,7 @@ actual object PlatformFeedback {
 
     fun init(context: Context) {
         val appContext = context.applicationContext
+        PhoneFeedbackPreferences.reloadFromStorage()
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
             vm?.defaultVibrator
@@ -35,6 +35,8 @@ actual object PlatformFeedback {
     }
 
     actual fun postureTransition(posture: Posture) {
+        val mode = PhoneFeedbackPreferences.current()
+        if (!mode.allowsHaptics) return
         when (posture) {
             Posture.QIYAM -> vibrateOneShot(durationMs = 30L, amplitude = 85)
             Posture.RUKU -> vibrateOneShot(durationMs = 45L, amplitude = 115)
@@ -45,6 +47,8 @@ actual object PlatformFeedback {
     }
 
     actual fun calibrated() {
+        val mode = PhoneFeedbackPreferences.current()
+        if (!mode.allowsHaptics) return
         vibrateWaveform(
             timings = longArrayOf(0L, 45L, 65L, 45L),
             amplitudes = intArrayOf(0, 120, 0, 140),
@@ -52,23 +56,33 @@ actual object PlatformFeedback {
     }
 
     actual fun rakatCounted() {
-        vibrateWaveform(
-            timings = longArrayOf(0L, 95L, 75L, 130L),
-            amplitudes = intArrayOf(0, 180, 0, 235),
-        )
-        try {
-            toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
-        } catch (_: Throwable) {}
+        val mode = PhoneFeedbackPreferences.current()
+        if (mode.allowsHaptics) {
+            vibrateWaveform(
+                timings = longArrayOf(0L, 95L, 75L, 130L),
+                amplitudes = intArrayOf(0, 180, 0, 235),
+            )
+        }
+        if (mode.allowsAudio) {
+            try {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
+            } catch (_: Throwable) {}
+        }
     }
 
     actual fun prayerCompleted() {
-        vibrateWaveform(
-            timings = longArrayOf(0L, 120L, 80L, 120L, 80L, 260L),
-            amplitudes = intArrayOf(0, 190, 0, 210, 0, 255),
-        )
-        try {
-            toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 320)
-        } catch (_: Throwable) {}
+        val mode = PhoneFeedbackPreferences.current()
+        if (mode.allowsHaptics) {
+            vibrateWaveform(
+                timings = longArrayOf(0L, 120L, 80L, 120L, 80L, 260L),
+                amplitudes = intArrayOf(0, 190, 0, 210, 0, 255),
+            )
+        }
+        if (mode.allowsAudio) {
+            try {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 320)
+            } catch (_: Throwable) {}
+        }
     }
 
     private fun vibrateOneShot(durationMs: Long, amplitude: Int) {

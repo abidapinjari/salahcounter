@@ -1,19 +1,23 @@
 package com.namazcounter.platform
 
+import kotlinx.coroutines.flow.StateFlow
+
 /**
  * Platform-native App Store / Google Play actions (zero background network calls).
  *
  * - In-app review uses StoreKit 2 `AppStore.requestReview(in:)` on iOS 16+ (with
- *   `SKStoreReviewController.requestReview(in:)` fallback on iOS 15) and native Play Store
- *   intent on Android without requesting any `INTERNET` permission.
- * - Update checking on iOS strictly honors the Zero-Network policy: no background HTTP calls
- *   to iTunes/App Store endpoints; instead the user can explicitly tap "Check App Store for
- *   Updates" in Settings to open the native App Store app via `itms-apps://`.
+ *   `SKStoreReviewController.requestReview(in:)` fallback on iOS 15) and Google Play
+ *   In-App Review API on Android via Play Store IPC without requesting any `INTERNET` permission.
+ * - Update checking uses Google Play Flexible In-App Updates via Play Store IPC on Android
+ *   (surface restart banner when downloaded) and hands off to `itms-apps://` on iOS when tapped.
  */
 expect object PlatformStoreActions {
     val isIosPlatform: Boolean
+    val isUpdateDownloaded: StateFlow<Boolean>
     fun requestInAppReview(userInitiated: Boolean)
     fun openStoreForUpdates()
+    fun checkForFlexibleUpdate()
+    fun completeFlexibleUpdate()
 }
 
 /**

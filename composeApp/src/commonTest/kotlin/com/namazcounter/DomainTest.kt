@@ -1199,6 +1199,141 @@ class SettingsLocalizationParityTest {
                 "settingsCheckAppStoreSubtitle" to strings.settingsCheckAppStoreSubtitle,
                 "religiousAidTitle" to strings.religiousAidTitle,
                 "religiousAidDisclaimer" to strings.religiousAidDisclaimer,
+                // Dynamic Witr / Taraweeh & Multi-Set
+                "witrDetailDynamic" to strings.witrDetailDynamic,
+                "taraweehDetailDynamic" to strings.taraweehDetailDynamic,
+                "taraweehSetBadge" to strings.taraweehSetBadge,
+                "taraweehNextSetButton" to strings.taraweehNextSetButton,
+                // Feedback Mode & Play Flexible Update
+                "settingsFeedbackModeTitle" to strings.settingsFeedbackModeTitle,
+                "settingsFeedbackVibrateChime" to strings.settingsFeedbackVibrateChime,
+                "settingsFeedbackVibrateOnly" to strings.settingsFeedbackVibrateOnly,
+                "settingsFeedbackSilent" to strings.settingsFeedbackSilent,
+                "updateDownloadedPill" to strings.updateDownloadedPill,
+                "updateRestartAction" to strings.updateRestartAction,
+                // Onboarding Primary Mode Preference
+                "onboardingPrimaryModeLabel" to strings.onboardingPrimaryModeLabel,
+                "onboardingPrimaryWatch" to strings.onboardingPrimaryWatch,
+                "onboardingPrimaryPhone" to strings.onboardingPrimaryPhone,
+                // Watch Companion & Live Mirror
+                "watchTitle" to strings.watchTitle,
+                "watchCompanionTitle" to strings.watchCompanionTitle,
+                "watchConnectedPrefix" to strings.watchConnectedPrefix,
+                "watchOfflineReady" to strings.watchOfflineReady,
+                "watchIosPhase8" to strings.watchIosPhase8,
+                "watchLaunchPrefix" to strings.watchLaunchPrefix,
+                "watchCalibrationCoachButton" to strings.watchCalibrationCoachButton,
+                "watchLiveMirrorHeader" to strings.watchLiveMirrorHeader,
+                "watchMirrorCountingIndependently" to strings.watchMirrorCountingIndependently,
+                "watchPosturePrefix" to strings.watchPosturePrefix,
+                "watchNotCalibrated" to strings.watchNotCalibrated,
+                "watchSyncedSessionsCount" to strings.watchSyncedSessionsCount,
+                // Review Modal
+                "reviewModalTitle" to strings.reviewModalTitle,
+                "reviewDetectedEdits" to strings.reviewDetectedEdits,
+                "reviewRawUnchanged" to strings.reviewRawUnchanged,
+                "reviewDiscard" to strings.reviewDiscard,
+                "reviewSaveSession" to strings.reviewSaveSession,
+                "reviewResumePrayer" to strings.reviewResumePrayer,
+                // History Tab, Chart, Detail & Manual Entry
+                "historySessionsStat" to strings.historySessionsStat,
+                "historyTodayStat" to strings.historyTodayStat,
+                "historyCompletedStat" to strings.historyCompletedStat,
+                "historyAvgPerSession" to strings.historyAvgPerSession,
+                "historyOfflineLog" to strings.historyOfflineLog,
+                "historyLogButton" to strings.historyLogButton,
+                "historyClearAll" to strings.historyClearAll,
+                "historyConfirmClear" to strings.historyConfirmClear,
+                "historyEmptyMessage" to strings.historyEmptyMessage,
+                "historyDailyChartTitle" to strings.historyDailyChartTitle,
+                "historyWeeklyChartTitle" to strings.historyWeeklyChartTitle,
+                "historyDailyChip" to strings.historyDailyChip,
+                "historyWeeklyChip" to strings.historyWeeklyChip,
+                "historyThisWeek" to strings.historyThisWeek,
+                "historyBadgeUncertain" to strings.historyBadgeUncertain,
+                "historyBadgeAdjusted" to strings.historyBadgeAdjusted,
+                "historyDetailFinalCount" to strings.historyDetailFinalCount,
+                "historyDetailRawDetected" to strings.historyDetailRawDetected,
+                "historyDetailSource" to strings.historyDetailSource,
+                "historyDetailConfidence" to strings.historyDetailConfidence,
+                "historyDetailMasbuqOffset" to strings.historyDetailMasbuqOffset,
+                "historyDetailAuditTitle" to strings.historyDetailAuditTitle,
+                "historyDetailNoEdits" to strings.historyDetailNoEdits,
+                "historyDetailDelete" to strings.historyDetailDelete,
+                "historyDetailClose" to strings.historyDetailClose,
+                "historyDetailEditCount" to strings.historyDetailEditCount,
+                "historyDetailSaveEdit" to strings.historyDetailSaveEdit,
+                "manualEntryTitle" to strings.manualEntryTitle,
+                "manualEntryCancel" to strings.manualEntryCancel,
+                "manualEntrySave" to strings.manualEntrySave,
+                "sourceManual" to strings.sourceManual,
+                "sourceWatch" to strings.sourceWatch,
+                "sourceCamera" to strings.sourceCamera,
+                "sourceChest" to strings.sourceChest,
+                "sourceTrouser" to strings.sourceTrouser,
+                "sourceMat" to strings.sourceMat,
+                // Calibration Coach
+                "coachModalTitle" to strings.coachModalTitle,
+                "coachSpeakPrompt" to strings.coachSpeakPrompt,
+                "coachOpenOnWatch" to strings.coachOpenOnWatch,
+                "coachAutoSpeak" to strings.coachAutoSpeak,
+                "coachClose" to strings.coachClose,
+                "coachNextPosture" to strings.coachNextPosture,
+                "coachStep1Title" to strings.coachStep1Title,
+                "coachStep1Prompt" to strings.coachStep1Prompt,
+                "coachStep2Title" to strings.coachStep2Title,
+                "coachStep2Prompt" to strings.coachStep2Prompt,
+                "coachStep3Title" to strings.coachStep3Title,
+                "coachStep3Prompt" to strings.coachStep3Prompt,
+                "coachStep4Title" to strings.coachStep4Title,
+                "coachStep4Prompt" to strings.coachStep4Prompt,
+                "coachStep5Title" to strings.coachStep5Title,
+                "coachStep5Prompt" to strings.coachStep5Prompt,
+                "coachHoldSeconds" to strings.coachHoldSeconds,
+                "coachTwoRakats" to strings.coachTwoRakats,
+                // Sensor Mode Components, Debug Overlay & Camera Error
+                "modeCameraShort" to strings.modeCameraShort,
+                "modeChestShort" to strings.modeChestShort,
+                "modeTrouserShort" to strings.modeTrouserShort,
+                "modeMatShort" to strings.modeMatShort,
+                "modeWatchShort" to strings.modeWatchShort,
+                "modeHintWatch" to strings.modeHintWatch,
+                "modeHintCamera" to strings.modeHintCamera,
+                "modeHintChest" to strings.modeHintChest,
+                "modeHintTrouser" to strings.modeHintTrouser,
+                "modeHintMat" to strings.modeHintMat,
+                "guardSwitchPocket" to strings.guardSwitchPocket,
+                "sensorMatReady" to strings.sensorMatReady,
+                "sensorPlaceFlat" to strings.sensorPlaceFlat,
+                "sensorCalibrating" to strings.sensorCalibrating,
+                "sensorMatDefaultHint" to strings.sensorMatDefaultHint,
+                "sensorPocketDefaultHint" to strings.sensorPocketDefaultHint,
+                "sensorActiveCount" to strings.sensorActiveCount,
+                "sensorInPocketPct" to strings.sensorInPocketPct,
+                "sensorPocketPct" to strings.sensorPocketPct,
+                "sensorLockReady" to strings.sensorLockReady,
+                "sensorFlatOk" to strings.sensorFlatOk,
+                "sensorTiltFlat" to strings.sensorTiltFlat,
+                "sensorRecalibrate" to strings.sensorRecalibrate,
+                "sensorDebug" to strings.sensorDebug,
+                "sensorShield" to strings.sensorShield,
+                "pocketShieldActive" to strings.pocketShieldActive,
+                "pocketHoldToUnlock" to strings.pocketHoldToUnlock,
+                "pocketUnlocking" to strings.pocketUnlocking,
+                "pocketToUnlock" to strings.pocketToUnlock,
+                "sensorInspect" to strings.sensorInspect,
+                "debugTitle" to strings.debugTitle,
+                "debugClearLog" to strings.debugClearLog,
+                "debugClose" to strings.debugClose,
+                "cameraErrorTitle" to strings.cameraErrorTitle,
+                "cameraErrorRetry" to strings.cameraErrorRetry,
+                "sessionStatusScreenCheck" to strings.sessionStatusScreenCheck,
+                "sessionStatusPhoneMoving" to strings.sessionStatusPhoneMoving,
+                "sessionStatusPropUpright" to strings.sessionStatusPropUpright,
+                "sessionStatusCovered" to strings.sessionStatusCovered,
+                "sessionStatusMoving" to strings.sessionStatusMoving,
+                "sessionStatusSensorsLive" to strings.sessionStatusSensorsLive,
+                "sessionStatusCalibrating" to strings.sessionStatusCalibrating,
             )
 
             fields.forEach { (key, value) ->
@@ -1222,8 +1357,30 @@ class SettingsLocalizationParityTest {
                     strings.settingsExportGenerated.contains("%2"),
                 "Locale '$code' settingsExportGenerated missing %1/%2 placeholders",
             )
+            assertTrue(
+                strings.witrDetailDynamic.contains("%d"),
+                "Locale '$code' witrDetailDynamic missing %d placeholder",
+            )
+            assertTrue(
+                strings.taraweehDetailDynamic.contains("%d"),
+                "Locale '$code' taraweehDetailDynamic missing %d placeholder",
+            )
+            assertTrue(
+                strings.taraweehSetBadge.contains("%1") &&
+                    strings.taraweehSetBadge.contains("%2"),
+                "Locale '$code' taraweehSetBadge missing %1/%2 placeholders",
+            )
+            assertTrue(
+                strings.reviewDetectedEdits.contains("%1") &&
+                    strings.reviewDetectedEdits.contains("%2"),
+                "Locale '$code' reviewDetectedEdits missing %1/%2 placeholders",
+            )
+            assertTrue(
+                strings.watchSyncedSessionsCount.contains("%d"),
+                "Locale '$code' watchSyncedSessionsCount missing %d placeholder",
+            )
 
-            // Ensure non-English locales actually localized core Settings & iOS recovery labels
+            // Ensure non-English locales actually localized core Settings, Companion, Coach & Error labels
             if (code != "en") {
                 assertTrue(strings.settingsTitle != com.namazcounter.ui.EnglishStrings.settingsTitle, "Locale '$code' settingsTitle not translated")
                 assertTrue(strings.settingsLanguageTitle != com.namazcounter.ui.EnglishStrings.settingsLanguageTitle, "Locale '$code' settingsLanguageTitle not translated")
@@ -1233,7 +1390,46 @@ class SettingsLocalizationParityTest {
                 assertTrue(strings.openSettings != com.namazcounter.ui.EnglishStrings.openSettings, "Locale '$code' openSettings not translated")
                 assertTrue(strings.settingsRateApp != com.namazcounter.ui.EnglishStrings.settingsRateApp, "Locale '$code' settingsRateApp not translated")
                 assertTrue(strings.settingsCheckAppStoreUpdates != com.namazcounter.ui.EnglishStrings.settingsCheckAppStoreUpdates, "Locale '$code' settingsCheckAppStoreUpdates not translated")
+                assertTrue(strings.settingsFeedbackModeTitle != com.namazcounter.ui.EnglishStrings.settingsFeedbackModeTitle, "Locale '$code' settingsFeedbackModeTitle not translated")
+                assertTrue(strings.reviewModalTitle != com.namazcounter.ui.EnglishStrings.reviewModalTitle, "Locale '$code' reviewModalTitle not translated")
+                assertTrue(strings.coachModalTitle != com.namazcounter.ui.EnglishStrings.coachModalTitle, "Locale '$code' coachModalTitle not translated")
+                assertTrue(strings.cameraErrorTitle != com.namazcounter.ui.EnglishStrings.cameraErrorTitle, "Locale '$code' cameraErrorTitle not translated")
+                assertTrue(strings.taraweehNextSetButton != com.namazcounter.ui.EnglishStrings.taraweehNextSetButton, "Locale '$code' taraweehNextSetButton not translated")
             }
+        }
+    }
+}
+
+class PhoneFeedbackPreferencesTest {
+    @Test fun feedbackModePersistsAcrossReload() {
+        val original = com.namazcounter.platform.PhoneFeedbackPreferences.mode.value
+        try {
+            com.namazcounter.platform.AppPreferences.setString("phone_feedback_mode_v1", "")
+            com.namazcounter.platform.PhoneFeedbackPreferences.reloadFromStorage()
+            assertEquals(
+                com.namazcounter.platform.FeedbackMode.VIBRATE_AND_CHIME,
+                com.namazcounter.platform.PhoneFeedbackPreferences.mode.value,
+            )
+
+            com.namazcounter.platform.PhoneFeedbackPreferences.setMode(
+                com.namazcounter.platform.FeedbackMode.VIBRATE_ONLY,
+            )
+            com.namazcounter.platform.PhoneFeedbackPreferences.reloadFromStorage()
+            assertEquals(
+                com.namazcounter.platform.FeedbackMode.VIBRATE_ONLY,
+                com.namazcounter.platform.PhoneFeedbackPreferences.mode.value,
+            )
+
+            com.namazcounter.platform.PhoneFeedbackPreferences.setMode(
+                com.namazcounter.platform.FeedbackMode.SILENT,
+            )
+            com.namazcounter.platform.PhoneFeedbackPreferences.reloadFromStorage()
+            assertEquals(
+                com.namazcounter.platform.FeedbackMode.SILENT,
+                com.namazcounter.platform.PhoneFeedbackPreferences.mode.value,
+            )
+        } finally {
+            com.namazcounter.platform.PhoneFeedbackPreferences.setMode(original)
         }
     }
 }

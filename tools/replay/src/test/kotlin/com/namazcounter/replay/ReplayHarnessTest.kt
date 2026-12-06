@@ -96,7 +96,16 @@ class ReplayHarnessTest {
                     anchors.sajda.y * 0.35f + anchors.jalsa.y * 0.65f,
                     anchors.sajda.z * 0.35f + anchors.jalsa.z * 0.65f,
                 ).normalized()
-                appendHold(midRise, 900L, ax = 0.45f, ay = -0.55f, az = 0.35f, wx = 0.6f, wy = 0.2f, wz = 0.1f)
+                appendHold(
+                    midRise,
+                    900L,
+                    ax = midRise.x * 0.9f,
+                    ay = midRise.y * 0.9f,
+                    az = midRise.z * 0.9f,
+                    wx = 0.6f,
+                    wy = 0.2f,
+                    wz = 0.1f,
+                )
             } else {
                 appendHold(anchors.jalsa, 1_200L)
             }
@@ -454,5 +463,56 @@ class ReplayHarnessTest {
         assertEquals(1, metrics.totalFalseExtras)
         assertEquals(1, metrics.sessionsWithMisses)
         assertEquals(2, metrics.totalMisses)
+    }
+
+    @Test
+    fun parsesTrpNanosecondHeadersCaseInsensitiveEnumsAndComputesExitSujud2Latency() {
+        assertEquals(1200L, ReplayTuningConfig().graceMs)
+        val anchors = WatchPostureAnchors.defaultFor(PrayerHandStyle.FOLDED_CHEST)
+        val trpCsv = buildString {
+            appendLine("ts_ns,grav_x,grav_y,grav_z,lin_ax,lin_ay,lin_az,gyro_x,gyro_y,gyro_z")
+            val debugLines = buildSynthetic50HzSessionCsv(rakats = 2, anchors = anchors).lines().drop(1)
+            for (line in debugLines) {
+                if (line.isBlank()) continue
+                val parts = line.split(",")
+                val tsNs = parts[0].toLong() * 1_000_000L
+                appendLine("$tsNs,${parts.drop(1).joinToString(",")}")
+            }
+        }
+        val meta = ReplayLoader.parseMetaJson(
+            """
+            {
+              "session_id": "trp_case_test",
+              "wrist_side": "RIGHT",
+              "crown_orientation": "CROWN_LEFT",
+              "hand_style": "HANDS_AT_SIDES",
+              "target_rakats": 2,
+              "expected_rakats": 2
+            }
+            """.trimIndent(),
+        )
+        assertEquals(WristSide.RIGHT, meta.wristSide)
+        assertEquals(CrownOrientation.CROWN_LEFT, meta.crownOrientation)
+        assertEquals(PrayerHandStyle.HANDS_AT_SIDES, meta.handStyle)
+
+        val samples = ReplayLoader.parseCsv(trpCsv)
+        assertTrue(samples.isNotEmpty())
+        val metrics = ReplayRunner.evaluateBatch(
+            listOf(
+                RecordedSession(
+                    metadata = ReplayMetadata(
+                        sessionId = "latency_test",
+                        targetRakats = 2,
+                        expectedRakats = 2,
+                        anchors = anchors,
+                    ),
+                    samples = samples,
+                ),
+            ),
+        )
+        assertEquals(1, metrics.exactMatches)
+        assertTrue(metrics.outcomes.first().exitSujud2LatenciesMs.size == 2)
+        assertTrue(metrics.exitSujud2LatencyP50Ms > 0L)
+        assertTrue(metrics.exitSujud2LatencyP95Ms >= metrics.exitSujud2LatencyP50Ms)
     }
 }

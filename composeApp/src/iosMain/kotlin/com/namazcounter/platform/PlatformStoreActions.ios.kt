@@ -1,6 +1,9 @@
 package com.namazcounter.platform
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import platform.Foundation.NSLocale
 import platform.Foundation.NSThread
 import platform.Foundation.NSURL
@@ -45,7 +48,18 @@ actual object PlatformStoreActions {
      */
     private const val APP_STORE_UPDATE_URL = "itms-apps://apps.apple.com/search?term=Namaz%20Counter"
 
+    private val _isUpdateDownloaded = MutableStateFlow(false)
+    actual val isUpdateDownloaded: StateFlow<Boolean> = _isUpdateDownloaded.asStateFlow()
+
     actual val isIosPlatform: Boolean = true
+
+    actual fun checkForFlexibleUpdate() {
+        // iOS strictly honors Zero-Network policy; users check updates via native App Store link.
+    }
+
+    actual fun completeFlexibleUpdate() {
+        // No-op on iOS.
+    }
 
     @OptIn(ExperimentalForeignApi::class)
     actual fun requestInAppReview(userInitiated: Boolean) {

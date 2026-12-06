@@ -35,8 +35,16 @@ class WearQuickLaunchTileService : TileService() {
         AppPreferences.init(applicationContext)
         val settings = WearSettingsStore.load()
         val strings = WearLocalization.forLanguage(settings.language)
-        val lastPrayer = Prayers.all.firstOrNull { it.id == settings.lastPrayerId }
-            ?: Prayers.all.first()
+        val lastPrayer = when {
+            settings.lastPrayerId == "witr" ->
+                Prayers.all.first { it.id == "witr" }.copy(rakats = settings.witrRakats)
+            settings.lastPrayerId == "taraweeh" ->
+                Prayers.all.first { it.id == "taraweeh" }.copy(rakats = settings.taraweehSetSize)
+            settings.lastPrayerId.startsWith("custom_") ->
+                Prayers.custom(settings.customRakats)
+            else -> Prayers.all.firstOrNull { it.id == settings.lastPrayerId }
+                ?: Prayers.all.first()
+        }
         val lastPrayerLabel = strings.prayerName(lastPrayer.id, lastPrayer.name)
 
         val launchW1Action = ActionBuilders.LaunchAction.Builder()
@@ -186,5 +194,13 @@ class WearQuickLaunchTileService : TileService() {
         private const val OLED_BLACK: Int = 0xFF000000.toInt()
         private const val CYAN_PRIMARY: Int = 0xFF38BDF8.toInt()
         private const val TEXT_SECONDARY: Int = 0xFF94A3B8.toInt()
+
+        fun requestTileUpdate(context: android.content.Context) {
+            try {
+                getUpdater(context.applicationContext).requestUpdate(WearQuickLaunchTileService::class.java)
+            } catch (_: Throwable) {
+                // Safe no-op if Wear Tiles service is unavailable
+            }
+        }
     }
 }

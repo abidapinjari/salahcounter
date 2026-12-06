@@ -56,4 +56,34 @@ class InAppReviewTrackerTest {
         // Next completed target session prompts cleanly
         assertTrue(InAppReviewTracker.recordCompletedSession(reachedTarget = true, nowMs = baseTimeMs + 20_000L))
     }
+
+    @Test
+    fun uncertainAndMissedSujoodSessionsDoNotTriggerAutomaticPrompt() {
+        InAppReviewTracker.recordCompletedSession(reachedTarget = true, nowMs = baseTimeMs)
+        InAppReviewTracker.recordCompletedSession(reachedTarget = true, nowMs = baseTimeMs + 5_000L)
+
+        assertFalse(
+            InAppReviewTracker.recordCompletedSession(
+                reachedTarget = true,
+                nowMs = baseTimeMs + 10_000L,
+                isUncertain = true,
+            ),
+        )
+        assertFalse(
+            InAppReviewTracker.recordCompletedSession(
+                reachedTarget = true,
+                nowMs = baseTimeMs + 15_000L,
+                missedSujoodWarnings = 1,
+            ),
+        )
+        assertEquals(0L, InAppReviewTracker.lastPromptTimestampMs())
+        assertTrue(
+            InAppReviewTracker.recordCompletedSession(
+                reachedTarget = true,
+                nowMs = baseTimeMs + 20_000L,
+                isUncertain = false,
+                missedSujoodWarnings = 0,
+            ),
+        )
+    }
 }

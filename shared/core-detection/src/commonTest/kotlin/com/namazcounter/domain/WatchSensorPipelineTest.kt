@@ -281,4 +281,106 @@ class WatchSensorPipelineTest {
         assertNotNull(rejectedGate.collidingPair)
         assertEquals(Posture.QIYAM to Posture.RUKU, rejectedGate.collidingPair)
     }
+
+    @Test
+    fun upwardLinearAccelAlongPositiveGravityProducesPositiveVerticalAccelMean() {
+        val features = WindowedMotionFeatures(capacity = 16, windowDurationMs = 200L)
+        // Android TYPE_GRAVITY points UP (+9.81 m/s² on Y); rising upward yields +Y TYPE_LINEAR_ACCELERATION
+        val view = features.push(
+            gx = 0f, gy = 9.81f, gz = 0f,
+            ax = 0f, ay = 1.5f, az = 0f,
+            wx = 0f, wy = 0f, wz = 0f,
+            timestampMs = 100L,
+        )
+        assertTrue(view.verticalAccelMean > 1.0f, "Expected positive verticalAccelMean for upward rise, got ${view.verticalAccelMean}")
+
+        features.reset()
+        val downView = features.push(
+            gx = 0f, gy = 9.81f, gz = 0f,
+            ax = 0f, ay = -1.5f, az = 0f,
+            wx = 0f, wy = 0f, wz = 0f,
+            timestampMs = 200L,
+        )
+        assertTrue(downView.verticalAccelMean < -1.0f, "Expected negative verticalAccelMean for downward motion, got ${downView.verticalAccelMean}")
+    }
+
+    @Test
+    fun closeCalibratedAnchors22DegApartDoNotTrapHysteresisClassifier() {
+        val base = WatchPostureAnchors.defaultFor(PrayerHandStyle.FOLDED_CHEST)
+        val closeRuku = rotateFromTowards(base.qiyam, base.ruku, 22f)
+        val anchors = base.copy(ruku = closeRuku)
+        assertTrue(anchors.minPairwiseSeparationDeg() >= 20f)
+
+        val features = WindowedMotionFeatures(capacity = 16, windowDurationMs = 120L)
+        val classifier = CalibratedAngularClassifier(anchors = anchors, entryThresholdDeg = 25f, exitThresholdDeg = 32f)
+
+        var t = 1_000L
+        fun feed(vec: Vec3): PostureLabel {
+            var label = PostureLabel.UNKNOWN
+            repeat(5) {
+                val view = features.push(
+                    gx = vec.x * 9.81f, gy = vec.y * 9.81f, gz = vec.z * 9.81f,
+                    ax = 0f, ay = 0f, az = 0f,
+                    wx = 0f, wy = 0f, wz = 0f,
+                    timestampMs = t,
+                )
+                label = classifier.classify(view)
+                t += 40L
+            }
+            return label
+        }
+
+        assertEquals(PostureLabel.QIYAM, feed(anchors.qiyam))
+        // Moving directly onto closeRuku (22 deg from Qiyam <= 32 deg exit threshold) must switch cleanly to RUKU
+        assertEquals(PostureLabel.RUKU, feed(closeRuku))
+    }
+
+    @Test
+    fun calibrationSessionRejectsNaNZeroGravityAndShortPostTrimSpan() {
+        val anchors = WatchPostureAnchors.defaultFor(PrayerHandStyle.FOLDED_CHEST)
+
+        // 1. NaN and zero-gravity samples rejected
+        val nanSession = CalibrationSession()
+        nanSession.startPosture(Posture.QIYAM, 0L)
+        var t = 0L
+        while (t <= 6_500L) {
+            if (t >= 2_000L) {
+                nanSession.addSample(gx = Float.NaN, gy = 9.81f, gz = 0f, nowMs = t)
+                nanSession.addSample(gx = 0f, gy = 0.02f, gz = 0f, nowMs = t + 10L)
+            } else {
+                nanSession.addSample(gx = anchors.qiyam.x * 9.81f, gy = anchors.qiyam.y * 9.81f, gz = anchors.qiyam.z * 9.81f, nowMs = t)
+            }
+            t += 50L
+        }
+        assertIs<PostureCalibrationResult.Rejected>(nanSession.finishPosture(t))
+
+        // 2. Burst of 20 samples inside only 500ms (< 2000ms valid post-trim span) rejected even if elapsed >= 6s
+        val shortSpanSession = CalibrationSession()
+        shortSpanSession.startPosture(Posture.QIYAM, 0L)
+        var st = 2_100L
+        repeat(20) {
+            shortSpanSession.addSample(
+                gx = anchors.qiyam.x * 9.81f,
+                gy = anchors.qiyam.y * 9.81f,
+                gz = anchors.qiyam.z * 9.81f,
+                nowMs = st,
+            )
+            st += 25L // 475ms total span
+        }
+        val rejectedSpan = assertIs<PostureCalibrationResult.Rejected>(shortSpanSession.finishPosture(6_500L))
+        assertTrue(rejectedSpan.reason.contains("span", ignoreCase = true))
+    }
+
+    @Test
+    fun sensorGapDetectorHandlesZeroAndNegativeTimestampsExplicitly() {
+        val detector = SensorGapDetector(maxGapMs = 1_000L, enforceMinRate = false)
+        assertFalse(detector.onSample(0L).hasGap)
+        assertFalse(detector.onSample(40L).hasGap)
+        assertTrue(detector.onSample(1_200L).hasGap)
+
+        detector.reset()
+        assertFalse(detector.onSample(-500L).hasGap)
+        assertFalse(detector.onSample(-460L).hasGap)
+        assertTrue(detector.onSample(700L).hasGap)
+    }
 }

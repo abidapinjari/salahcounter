@@ -200,31 +200,55 @@ private fun PrayerPickerScreen(
     onOpenTutorial: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
+    val watchState by PhoneWatchSyncBridge.state.collectAsState()
+    val auditMap by SessionAuditRepository.metadata.collectAsState()
+    val isUpdateDownloaded by PlatformStoreActions.isUpdateDownloaded.collectAsState()
+
+    LaunchedEffect(Unit) {
+        PlatformStoreActions.checkForFlexibleUpdate()
+    }
+
     var selectedTab by remember { mutableStateOf(0) } // 0 = Fard, 1 = Sunnah & Nafl, 2 = History
     var customRakats by remember { mutableStateOf(2) }
     var masbuqOffset by remember { mutableStateOf(0) }
-    var witrRakats by remember { mutableStateOf(3) }
-    var taraweehSetSize by remember { mutableStateOf(2) }
-    var isWatchSelected by remember { mutableStateOf(false) }
+    var witrRakats by remember {
+        mutableStateOf(
+            AppPreferences.getString("picker_witr_rakats", "3").toIntOrNull()?.takeIf { it == 1 || it == 3 } ?: 3
+        )
+    }
+    var taraweehSetSize by remember {
+        mutableStateOf(
+            AppPreferences.getString("picker_taraweeh_set_size", "2").toIntOrNull()?.takeIf { it == 2 || it == 4 } ?: 2
+        )
+    }
+    var isWatchSelected by remember {
+        mutableStateOf(
+            watchState.isSupported && AppPreferences.getBoolean("picker_watch_selected", false)
+        )
+    }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showCalibrationCoach by remember { mutableStateOf(false) }
     var showPrivacySettings by remember { mutableStateOf(false) }
     var showManualEntry by remember { mutableStateOf(false) }
     var selectedHistoryRecord by remember { mutableStateOf<PrayerHistoryRecord?>(null) }
 
-    val watchState by PhoneWatchSyncBridge.state.collectAsState()
-    val auditMap by SessionAuditRepository.metadata.collectAsState()
+    LaunchedEffect(watchState.isSupported) {
+        if (!watchState.isSupported && isWatchSelected) {
+            isWatchSelected = false
+        }
+    }
 
     val launchPrayer: (Prayer) -> Unit = { chosen ->
-        if (isWatchSelected) {
+        val safeMasbuq = masbuqOffset.coerceIn(0, (chosen.rakats - 1).coerceIn(0, 3))
+        if (isWatchSelected && watchState.isSupported) {
             PhoneWatchSyncBridge.launchPrayerOnWatch(
                 prayerId = chosen.id,
                 prayerName = chosen.name,
                 targetRakats = chosen.rakats,
-                masbuqOffset = masbuqOffset,
+                masbuqOffset = safeMasbuq,
             )
         } else {
-            onPick(chosen, masbuqOffset)
+            onPick(chosen, safeMasbuq)
         }
     }
 
@@ -345,6 +369,36 @@ private fun PrayerPickerScreen(
                     )
                 }
             }
+            }
+
+            if (isUpdateDownloaded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("picker_update_ready_pill")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppTheme.AccentEmerald.copy(alpha = 0.16f))
+                        .border(1.2.dp, AppTheme.AccentEmerald, RoundedCornerShape(14.dp))
+                        .clickable { PlatformStoreActions.completeFlexibleUpdate() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.updateDownloadedPill,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.AccentEmerald,
+                    )
+                    Text(
+                        text = strings.updateRestartAction,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AppTheme.TextPrimary,
+                    )
+                }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -514,19 +568,19 @@ private fun PrayerPickerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             SummaryStatTile(
-                                label = "Sessions",
+                                label = strings.historySessionsStat,
                                 value = historySummary.totalSessions,
                                 accentColor = AppTheme.ElectricBlueTop,
                                 modifier = Modifier.weight(1f)
                             )
                             SummaryStatTile(
-                                label = "Today",
+                                label = strings.historyTodayStat,
                                 value = historySummary.todayRakats,
                                 accentColor = AppTheme.SanctuaryGold,
                                 modifier = Modifier.weight(1f)
                             )
                             SummaryStatTile(
-                                label = "Completed",
+                                label = strings.historyCompletedStat,
                                 value = historySummary.completedTargetSessions,
                                 accentColor = AppTheme.AccentEmerald,
                                 modifier = Modifier.weight(1f)
@@ -546,14 +600,16 @@ private fun PrayerPickerScreen(
                                     "${avgTenths / 10}.${avgTenths % 10}"
                                 }
                                 Text(
-                                    text = "Avg $avgText ${strings.rakatsLabel}/session",
+                                    text = strings.historyAvgPerSession
+                                        .replace("%1", avgText)
+                                        .replace("%2", strings.rakatsLabel),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = AppTheme.TextSecondary
                                 )
                             } else {
                                 Text(
-                                    text = "Offline local prayer log",
+                                    text = strings.historyOfflineLog,
                                     fontSize = 11.5.sp,
                                     color = AppTheme.TextSecondary
                                 )
@@ -573,7 +629,7 @@ private fun PrayerPickerScreen(
                                         .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
                                     Text(
-                                        text = "+ Log",
+                                        text = strings.historyLogButton,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = AppTheme.ElectricBlueTop
@@ -583,6 +639,7 @@ private fun PrayerPickerScreen(
                                 if (historyRecords.isNotEmpty()) {
                                     Box(
                                         modifier = Modifier
+                                            .testTag("history_clear_all_button")
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
                                                 if (confirmClearHistory) AppTheme.AccentRose.copy(alpha = 0.22f) else AppTheme.PillBackground
@@ -594,8 +651,7 @@ private fun PrayerPickerScreen(
                                             )
                                             .clickable {
                                                 if (confirmClearHistory) {
-                                                    SessionAuditRepository.clearAllLocalData()
-                                                    PhoneWatchSyncBridge.clearSyncedStateAndFiles()
+                                                    SessionAuditRepository.clearHistoryOnly()
                                                     confirmClearHistory = false
                                                 } else {
                                                     confirmClearHistory = true
@@ -604,7 +660,7 @@ private fun PrayerPickerScreen(
                                             .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
                                         Text(
-                                            text = if (confirmClearHistory) "Confirm Clear" else "Clear All",
+                                            text = if (confirmClearHistory) strings.historyConfirmClear else strings.historyClearAll,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (confirmClearHistory) AppTheme.AccentRose else AppTheme.TextSecondary
@@ -654,7 +710,7 @@ private fun PrayerPickerScreen(
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "No prayers recorded yet.\nComplete your first prayer to see your saved history here.",
+                                    text = strings.historyEmptyMessage,
                                     fontSize = 13.sp,
                                     color = AppTheme.TextSecondary,
                                     textAlign = TextAlign.Center,
@@ -738,7 +794,7 @@ private fun PrayerPickerScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = captureSourceBadgeLabel(audit),
+                                                    text = captureSourceBadgeLabel(audit, strings),
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = AppTheme.ElectricBlueTop
@@ -746,14 +802,14 @@ private fun PrayerPickerScreen(
                                                 val conf = audit?.confidence() ?: CounterConfidence.HIGH
                                                 if (conf == CounterConfidence.UNCERTAIN) {
                                                     Text(
-                                                        text = "• ⚠️ Uncertain",
+                                                        text = strings.historyBadgeUncertain,
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = AppTheme.AccentAmber
                                                     )
                                                 } else if ((audit?.correctionEvents?.size ?: 0) > 0) {
                                                     Text(
-                                                        text = "• ✎ Adjusted",
+                                                        text = strings.historyBadgeAdjusted,
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = AppTheme.SanctuaryGold
@@ -834,8 +890,14 @@ private fun PrayerPickerScreen(
                 val tabList = if (tab == 0) fardPrayers else otherPrayers
                 val rawHero = tabList.firstOrNull() ?: Prayers.all.first()
                 val heroPrayer = when (rawHero.id) {
-                    "witr" -> rawHero.copy(rakats = witrRakats)
-                    "taraweeh" -> rawHero.copy(rakats = taraweehSetSize, detail = "$taraweehSetSize-rakat sets • Ramadan night")
+                    "witr" -> rawHero.copy(
+                        rakats = witrRakats,
+                        detail = strings.witrDetailDynamic.replace("%d", witrRakats.toString()),
+                    )
+                    "taraweeh" -> rawHero.copy(
+                        rakats = taraweehSetSize,
+                        detail = strings.taraweehDetailDynamic.replace("%d", taraweehSetSize.toString()),
+                    )
                     else -> rawHero
                 }
 
@@ -848,6 +910,7 @@ private fun PrayerPickerScreen(
                         selectedMode = selectedTrackingMode,
                         onSelect = { mode ->
                             isWatchSelected = false
+                            AppPreferences.setBoolean("picker_watch_selected", false)
                             onSelectTrackingMode(mode)
                         },
                         sensorHealth = pickerSnapshot?.health ?: initialSensorHealth,
@@ -855,6 +918,7 @@ private fun PrayerPickerScreen(
                         isWatchSelected = isWatchSelected,
                         onSelectWatch = {
                             isWatchSelected = true
+                            AppPreferences.setBoolean("picker_watch_selected", true)
                             PhoneWatchSyncBridge.refreshConnection()
                         }
                     )
@@ -927,8 +991,13 @@ private fun PrayerPickerScreen(
                                 color = AppTheme.TextPrimary,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
+                            val heroDetail = if (heroPrayer.id == "witr" || heroPrayer.id == "taraweeh") {
+                                heroPrayer.detail
+                            } else {
+                                strings.getPrayerDetail(heroPrayer.id, heroPrayer.detail)
+                            }
                             Text(
-                                text = "${heroPrayer.rakats} ${strings.rakatsLabel} • ${strings.getPrayerDetail(heroPrayer.id, heroPrayer.detail)}",
+                                text = "${heroPrayer.rakats} ${strings.rakatsLabel} • $heroDetail",
                                 fontSize = 12.5.sp,
                                 color = AppTheme.TextSecondary
                             )
@@ -955,6 +1024,7 @@ private fun PrayerPickerScreen(
                     exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
                         shrinkVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
                 ) {
+                    val chevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "‹" else "›"
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -975,16 +1045,15 @@ private fun PrayerPickerScreen(
                                     .background(AppTheme.AccentEmerald)
                             )
                             Spacer(Modifier.width(8.dp))
-                            val sessionWord = if (historySummary.totalSessions == 1) "session" else "sessions"
                             Text(
-                                text = "${historySummary.totalRakats} ${strings.rakatsPrayedSuffix} • ${historySummary.totalSessions} $sessionWord",
+                                text = "${historySummary.totalRakats} ${strings.rakatsPrayedSuffix} • ${historySummary.totalSessions} ${strings.historySessionsStat}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.TextPrimary
                             )
                         }
                         Text(
-                            text = "${strings.historyTab} ›",
+                            text = "${strings.historyTab} $chevron",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppTheme.ElectricBlueTop
@@ -1002,8 +1071,14 @@ private fun PrayerPickerScreen(
                 ) {
                     itemsIndexed(tabList) { index, p ->
                         val effectivePrayer = when (p.id) {
-                            "witr" -> p.copy(rakats = witrRakats)
-                            "taraweeh" -> p.copy(rakats = taraweehSetSize, detail = "$taraweehSetSize-rakat sets • Ramadan night")
+                            "witr" -> p.copy(
+                                rakats = witrRakats,
+                                detail = strings.witrDetailDynamic.replace("%d", witrRakats.toString()),
+                            )
+                            "taraweeh" -> p.copy(
+                                rakats = taraweehSetSize,
+                                detail = strings.taraweehDetailDynamic.replace("%d", taraweehSetSize.toString()),
+                            )
                             else -> p
                         }
                         SmoothEntrance(
@@ -1056,7 +1131,11 @@ private fun PrayerPickerScreen(
                                         fontSize = 16.5.sp,
                                         color = AppTheme.TextPrimary
                                     )
-                                    val detailStr = if (p.id == "taraweeh") effectivePrayer.detail else strings.getPrayerDetail(p.id, p.detail)
+                                    val detailStr = if (p.id == "witr" || p.id == "taraweeh") {
+                                        effectivePrayer.detail
+                                    } else {
+                                        strings.getPrayerDetail(p.id, p.detail)
+                                    }
                                     if (detailStr.isNotEmpty()) {
                                         Text(
                                             text = detailStr,
@@ -1086,7 +1165,13 @@ private fun PrayerPickerScreen(
                                                         RoundedCornerShape(10.dp)
                                                     )
                                                     .clickable {
-                                                        if (p.id == "witr") witrRakats = opt else taraweehSetSize = opt
+                                                        if (p.id == "witr") {
+                                                            witrRakats = opt
+                                                            AppPreferences.setString("picker_witr_rakats", opt.toString())
+                                                        } else {
+                                                            taraweehSetSize = opt
+                                                            AppPreferences.setString("picker_taraweeh_set_size", opt.toString())
+                                                        }
                                                     }
                                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                                             ) {
@@ -1183,7 +1268,7 @@ private fun PrayerPickerScreen(
                         }
 
                         NeoTactileIconButton(
-                            onClick = { if (customRakats < 12) customRakats++ },
+                            onClick = { if (customRakats < 20) customRakats++ },
                             modifier = Modifier.size(38.dp),
                             isElectric = false
                         ) {
@@ -1285,11 +1370,48 @@ private fun PrayerPickerScreen(
 
     val detailRecord = selectedHistoryRecord
     if (detailRecord != null) {
+        val currentRecord = historyRecords.firstOrNull { it.id == detailRecord.id } ?: detailRecord
+        val currentAudit = auditMap[currentRecord.id]
         HistoryDetailAuditModal(
-            record = detailRecord,
-            audit = auditMap[detailRecord.id],
+            record = currentRecord,
+            audit = currentAudit,
+            onEditCount = { newRakats ->
+                val clamped = newRakats.coerceIn(1, 20)
+                if (clamped != currentRecord.completedRakats) {
+                    val now = currentTimeMillis()
+                    val existingEvents = currentAudit?.correctionEvents.orEmpty()
+                    val newEvent = CorrectionEvent(
+                        eventId = "${currentRecord.id}_hist_${existingEvents.size + 1}_$now",
+                        sessionId = currentRecord.id,
+                        timestampMs = now,
+                        deltaRakats = clamped - currentRecord.completedRakats,
+                        previousCompleted = currentRecord.completedRakats,
+                        newCompleted = clamped,
+                        reason = "history_detail_edit",
+                    )
+                    PrayerHistoryRepository.upsertSession(
+                        sessionId = currentRecord.id,
+                        prayerName = currentRecord.prayerName,
+                        completedRakats = clamped,
+                        targetRakats = currentRecord.targetRakats,
+                        missedRukuCount = currentRecord.missedRukuCount,
+                        timestampMillis = currentRecord.timestampMillis,
+                    )
+                    val updatedAudit = (currentAudit ?: SessionAuditMetadata(
+                        sessionId = currentRecord.id,
+                        captureSourceKey = CaptureSource.CAMERA.storageKey,
+                        confidenceKey = CounterConfidence.HIGH.name,
+                        rawCompletedRakats = currentRecord.completedRakats,
+                    )).copy(
+                        correctionEvents = existingEvents + newEvent,
+                    )
+                    SessionAuditRepository.upsertAudit(updatedAudit)
+                    selectedHistoryRecord = PrayerHistoryRepository.history.value.firstOrNull { it.id == currentRecord.id }
+                        ?: currentRecord.copy(completedRakats = clamped)
+                }
+            },
             onDelete = {
-                SessionAuditRepository.deleteSessionWithTombstone(detailRecord.id)
+                SessionAuditRepository.deleteSessionWithTombstone(currentRecord.id)
                 selectedHistoryRecord = null
             },
             onDismiss = { selectedHistoryRecord = null }
@@ -1307,10 +1429,12 @@ private fun SessionScreen(
     onBack: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
-    val session = remember(prayer, masbuqOffset) {
+    val initialMasbuq = masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0))
+    val isTaraweeh = prayer.id == "taraweeh"
+    val session = remember(prayer, initialMasbuq) {
         PrayerSession(prayer).apply {
-            if (masbuqOffset > 0) {
-                startFrom(masbuqOffset + 1)
+            if (initialMasbuq > 0) {
+                startFrom(initialMasbuq + 1)
             }
         }
     }
@@ -1320,6 +1444,10 @@ private fun SessionScreen(
     var showReviewModal by remember(session) { mutableStateOf(false) }
     var sessionDiscarded by remember(session) { mutableStateOf(false) }
     var sessionReviewedAndFinalized by remember(session) { mutableStateOf(false) }
+    var activeMasbuqOffset by remember(session) { mutableStateOf(initialMasbuq) }
+    var hasPerformedProgress by remember(session) { mutableStateOf(false) }
+    var taraweehSetNumber by remember(session) { mutableStateOf(1) }
+    var taraweehCumulativeRakats by remember(session) { mutableStateOf(0) }
 
     val initialSensorHealth = remember { probeDeviceSensorHealth() }
     val cameraGuard = remember(session) { CameraContextGuard() }
@@ -1351,11 +1479,18 @@ private fun SessionScreen(
     var manuallyUnlockedAt by remember(session, trackingMode) { mutableStateOf(0L) }
     var wasCalibrated by remember(session, trackingMode) { mutableStateOf(false) }
 
-    // Block hardware back while touch-locked inside a pocket; otherwise open Post-Session Review if rakats > 0
+    fun hasUnsavedMeaningfulWork(): Boolean {
+        val currentCompleted = session.state.value.counter.completed
+        return currentCompleted > activeMasbuqOffset ||
+            hasPerformedProgress ||
+            (isTaraweeh && taraweehCumulativeRakats > 0)
+    }
+
+    // Block hardware back while touch-locked inside a pocket; otherwise open Post-Session Review if real progress happened
     BackHandler(enabled = !showSensorDebug && !showReviewModal) {
         if (pocketShieldActive && trackingMode.isPocket) {
             // Intentionally consumed; require deliberate 1.5s hold-to-unlock
-        } else if (session.state.value.counter.completed > 0) {
+        } else if (hasUnsavedMeaningfulWork()) {
             session.pause()
             showReviewModal = true
         } else {
@@ -1372,7 +1507,7 @@ private fun SessionScreen(
     }
     // Track true sensor/AI-detected rakats separately from live HUD +1/-1 manual adjustments
     var autoDetectedRakats by remember(session) {
-        mutableStateOf(masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0)))
+        mutableStateOf(initialMasbuq)
     }
     var liveCorrectionEvents by remember(session) {
         mutableStateOf<List<CorrectionEvent>>(emptyList())
@@ -1400,6 +1535,7 @@ private fun SessionScreen(
                     }
                 }
                 is SessionEvent.RakatCompleted -> {
+                    hasPerformedProgress = true
                     autoDetectedRakats += 1
                     if (event.reachedTarget) {
                         PlatformFeedback.prayerCompleted()
@@ -1440,10 +1576,28 @@ private fun SessionScreen(
         }
     }
 
-    // Automatically persist rakats performed in this session to local storage on manual +/- adjustments too
-    LaunchedEffect(activeSessionId, c.completed, c.rakatsWithoutRuku, autoDetectedRakats, liveCorrectionEvents) {
+    // Automatically persist performed rakats to local storage; clean up orphan drafts when count hits 0
+    // and never auto-persist an unprayed Masbuq starting offset before real progress occurs.
+    LaunchedEffect(
+        activeSessionId,
+        c.completed,
+        c.rakatsWithoutRuku,
+        autoDetectedRakats,
+        liveCorrectionEvents,
+        hasPerformedProgress,
+        taraweehSetNumber,
+        taraweehCumulativeRakats,
+    ) {
         if (sessionDiscarded || sessionReviewedAndFinalized) return@LaunchedEffect
         val latest = session.state.value.counter
+        if (latest.completed <= 0) {
+            PrayerHistoryRepository.deleteSession(activeSessionId)
+            SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
+            return@LaunchedEffect
+        }
+        if (latest.completed <= activeMasbuqOffset && !hasPerformedProgress) {
+            return@LaunchedEffect
+        }
         PrayerHistoryRepository.upsertSession(
             sessionId = activeSessionId,
             prayerName = prayer.name,
@@ -1452,19 +1606,19 @@ private fun SessionScreen(
             missedRukuCount = latest.rakatsWithoutRuku,
             timestampMillis = activeSessionTimestamp
         )
-        if (latest.completed > 0) {
-            SessionAuditRepository.upsertAudit(
-                SessionAuditMetadata(
-                    sessionId = activeSessionId,
-                    captureSourceKey = trackingMode.toCaptureSource().storageKey,
-                    confidenceKey = latest.confidence.name,
-                    rawCompletedRakats = autoDetectedRakats,
-                    masbuqOffset = masbuqOffset,
-                    isManualEntry = false,
-                    correctionEvents = liveCorrectionEvents,
-                )
+        SessionAuditRepository.upsertAudit(
+            SessionAuditMetadata(
+                sessionId = activeSessionId,
+                captureSourceKey = trackingMode.toCaptureSource().storageKey,
+                confidenceKey = latest.confidence.name,
+                rawCompletedRakats = autoDetectedRakats,
+                masbuqOffset = activeMasbuqOffset,
+                isManualEntry = false,
+                correctionEvents = liveCorrectionEvents,
+                taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
+                taraweehCumulativeRakats = if (isTaraweeh) taraweehCumulativeRakats + latest.completed else 0,
             )
-        }
+        )
     }
 
     // Ensure the latest performed rakats are flushed even if the user navigates back instantaneously
@@ -1472,7 +1626,7 @@ private fun SessionScreen(
         onDispose {
             if (sessionDiscarded || sessionReviewedAndFinalized) return@onDispose
             val latest = session.state.value.counter
-            if (latest.completed > 0) {
+            if (latest.completed > activeMasbuqOffset || (hasPerformedProgress && latest.completed > 0)) {
                 PrayerHistoryRepository.upsertSession(
                     sessionId = activeSessionId,
                     prayerName = prayer.name,
@@ -1506,6 +1660,11 @@ private fun SessionScreen(
     var pausedByCamera by remember(session) { mutableStateOf(false) }
 
     fun syncPauseState() {
+        // Never unpause the engine while the Post-Session Review modal is open!
+        if (showReviewModal) {
+            session.pause()
+            return
+        }
         // Only pause on ON_STOP (screen lock / background) when Camera Mode is active.
         // Pocket & Prayer Mat modes intentionally continue running via Foreground Service while locked!
         val blockedByBg = trackingMode.usesCamera && pausedByBackground
@@ -1541,10 +1700,11 @@ private fun SessionScreen(
         }
     )
 
-    // Keep screen awake during active Camera & Prayer Mat sessions while letting Pocket mode
-    // lock safely for battery conservation.
+    // Keep screen awake ONLY during active, unshielded Camera & Prayer Mat sessions while letting
+    // Pocket mode and dim shield release keep-screen-on cleanly for battery conservation.
     KeepScreenAwakeEffect(
-        enabled = !state.paused && (trackingMode == TrackingMode.CAMERA || trackingMode == TrackingMode.PRAYER_MAT)
+        enabled = !state.paused && !pocketShieldActive &&
+            (trackingMode == TrackingMode.CAMERA || trackingMode == TrackingMode.PRAYER_MAT)
     )
 
     // Real-time hardware multi-sensor stream (Foreground Service + WakeLock in Pocket / Prayer Mat modes)
@@ -1732,7 +1892,7 @@ private fun SessionScreen(
                             .background(AppTheme.PillBackground)
                             .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
                             .clickable {
-                                if (c.completed > 0) {
+                                if (hasUnsavedMeaningfulWork()) {
                                     session.pause()
                                     showReviewModal = true
                                 } else {
@@ -1767,17 +1927,17 @@ private fun SessionScreen(
                     val statusLabel = when {
                         state.paused -> strings.sessionPaused
                         trackingMode.usesCamera && guardState.isBlockingCounting -> when (guardState.reason) {
-                            CameraGuardReason.CHECKING_SCREEN -> "Screen Check"
-                            CameraGuardReason.PHONE_MOVING -> "Phone Moving"
-                            CameraGuardReason.PHONE_FLAT -> "Prop Upright"
-                            CameraGuardReason.SENSOR_COVERED -> "Covered"
+                            CameraGuardReason.CHECKING_SCREEN -> strings.sessionStatusScreenCheck
+                            CameraGuardReason.PHONE_MOVING -> strings.sessionStatusPhoneMoving
+                            CameraGuardReason.PHONE_FLAT -> strings.sessionStatusPropUpright
+                            CameraGuardReason.SENSOR_COVERED -> strings.sessionStatusCovered
                             CameraGuardReason.CLEAR -> strings.inFrame
                         }
                         trackingMode.usesCamera && state.personVisible -> strings.inFrame
                         trackingMode.usesCamera -> strings.stepBack
-                        sensorStatus.isWalkingRejected -> "Moving…"
-                        sensorStatus.isCalibrated -> "Sensors Live"
-                        else -> "Calibrating…"
+                        sensorStatus.isWalkingRejected -> strings.sessionStatusMoving
+                        sensorStatus.isCalibrated -> strings.sessionStatusSensorsLive
+                        else -> strings.sessionStatusCalibrating
                     }
 
                     Row(
@@ -1785,7 +1945,7 @@ private fun SessionScreen(
                         modifier = if (state.paused) Modifier.clickable {
                             pausedByBackground = false
                             pausedByCamera = false
-                            session.resume()
+                            syncPauseState()
                         } else Modifier
                     ) {
                         NeoConcentricRing(
@@ -1852,6 +2012,12 @@ private fun SessionScreen(
                             TrackingMode.PRAYER_MAT -> TrackingMode.CAMERA
                             TrackingMode.CAMERA -> TrackingMode.POCKET_CHEST
                         }
+                        val currentModeShort = when (trackingMode) {
+                            TrackingMode.CAMERA -> strings.modeCameraShort
+                            TrackingMode.POCKET_CHEST -> strings.modeChestShort
+                            TrackingMode.POCKET_TROUSER -> strings.modeTrouserShort
+                            TrackingMode.PRAYER_MAT -> strings.modeMatShort
+                        }
                         Box(
                             modifier = Modifier
                                 .testTag("session_mode_cycle_button")
@@ -1865,7 +2031,7 @@ private fun SessionScreen(
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "${trackingMode.shortLabel} ⇄",
+                                text = "$currentModeShort ⇄",
                                 color = AppTheme.TextPrimary,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -1925,12 +2091,25 @@ private fun SessionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${strings.getPrayerName(prayer.id, prayer.name)} • ${prayer.rakats} ${strings.rakatsLabel}",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AppTheme.TextSecondary
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${strings.getPrayerName(prayer.id, prayer.name)} • ${prayer.rakats} ${strings.rakatsLabel}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AppTheme.TextSecondary
+                                )
+                                if (isTaraweeh) {
+                                    Text(
+                                        text = strings.taraweehSetBadge
+                                            .replace("%1", taraweehSetNumber.toString())
+                                            .replace("%2", (taraweehCumulativeRakats + c.completed).toString()),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AppTheme.SanctuaryGold,
+                                        modifier = Modifier.testTag("session_taraweeh_set_badge")
+                                    )
+                                }
+                            }
 
                             val postureAvatarColor by animateColorAsState(
                                 targetValue = if (state.personVisible) AppTheme.ElectricBlueTop else AppTheme.AccentAmber,
@@ -2059,7 +2238,11 @@ private fun SessionScreen(
                                 if (trackingMode.usesCamera) {
                                     guardState = cameraGuard.onUserInteracted(currentTimeMillis())
                                 }
+                                val before = session.state.value.counter.completed
                                 session.simulatePosture(it.posture)
+                                if (session.state.value.counter.completed != before) {
+                                    hasPerformedProgress = true
+                                }
                             }
                         )
 
@@ -2098,6 +2281,63 @@ private fun SessionScreen(
                                 fontSize = 12.5.sp,
                                 textAlign = TextAlign.Center
                             )
+                        }
+
+                        if (isTaraweeh && c.completed >= c.target) {
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("session_taraweeh_next_set_button")
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(AppTheme.ElectricBlueGradient)
+                                    .clickable {
+                                        val latest = session.state.value.counter
+                                        val now = currentTimeMillis()
+                                        val nextTotal = taraweehCumulativeRakats + latest.completed
+                                        PrayerHistoryRepository.upsertSession(
+                                            sessionId = activeSessionId,
+                                            prayerName = prayer.name,
+                                            completedRakats = latest.completed,
+                                            targetRakats = latest.target,
+                                            missedRukuCount = latest.rakatsWithoutRuku,
+                                            timestampMillis = activeSessionTimestamp
+                                        )
+                                        SessionAuditRepository.upsertAudit(
+                                            SessionAuditMetadata(
+                                                sessionId = activeSessionId,
+                                                captureSourceKey = trackingMode.toCaptureSource().storageKey,
+                                                confidenceKey = latest.confidence.name,
+                                                rawCompletedRakats = autoDetectedRakats,
+                                                masbuqOffset = activeMasbuqOffset,
+                                                isManualEntry = false,
+                                                correctionEvents = liveCorrectionEvents,
+                                                taraweehSetNumber = taraweehSetNumber,
+                                                taraweehCumulativeRakats = nextTotal,
+                                            )
+                                        )
+                                        taraweehCumulativeRakats = nextTotal
+                                        taraweehSetNumber += 1
+                                        activeMasbuqOffset = 0
+                                        resetSequence += 1
+                                        activeSessionTimestamp = now
+                                        activeSessionId = "${now}_${prayer.id}_$resetSequence"
+                                        autoDetectedRakats = 0
+                                        liveCorrectionEvents = emptyList()
+                                        hasPerformedProgress = false
+                                        session.reset()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = strings.taraweehNextSetButton,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                )
+                            }
                         }
 
                         AnimatedVisibility(
@@ -2149,6 +2389,7 @@ private fun SessionScreen(
                                 session.adjust(-1)
                                 val next = session.state.value.counter.completed
                                 if (next != prev) {
+                                    hasPerformedProgress = next > 0
                                     liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                         eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
                                         sessionId = activeSessionId,
@@ -2203,6 +2444,7 @@ private fun SessionScreen(
                                 session.adjust(+1)
                                 val updated = session.state.value.counter
                                 if (updated.completed != prev) {
+                                    hasPerformedProgress = true
                                     liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                         eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
                                         sessionId = activeSessionId,
@@ -2239,9 +2481,9 @@ private fun SessionScreen(
                             .background(if (AppTheme.isDark) Color(0xFF7F1D1D).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.85f))
                             .border(1.2.dp, AppTheme.AccentRose.copy(alpha = 0.50f), RoundedCornerShape(22.dp))
                             .clickable {
-                                // Flush & preserve any performed rakats as a saved session before starting fresh
+                                // Only save to History if real rakats were performed beyond the initial Masbuq offset
                                 val latest = session.state.value.counter
-                                if (latest.completed > 0) {
+                                if (latest.completed > activeMasbuqOffset || (hasPerformedProgress && latest.completed > 0)) {
                                     PrayerHistoryRepository.upsertSession(
                                         sessionId = activeSessionId,
                                         prayerName = prayer.name,
@@ -2254,14 +2496,29 @@ private fun SessionScreen(
                                     resetSequence += 1
                                     activeSessionTimestamp = now
                                     activeSessionId = "${now}_${prayer.id}_$resetSequence"
+                                } else {
+                                    PrayerHistoryRepository.deleteSession(activeSessionId)
+                                    SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
                                 }
-                                autoDetectedRakats = 0
+                                autoDetectedRakats = activeMasbuqOffset
+                                hasPerformedProgress = false
                                 liveCorrectionEvents = emptyList()
                                 cameraGuard.reset()
                                 guardState = CameraGuardState()
                                 sensorClassifier.reset()
-                                sensorStatus = SensorEngineStatus(mode = trackingMode)
+                                wasCalibrated = false
+                                val currentHealth = latestSnapshot?.health ?: initialSensorHealth
+                                sensorStatus = SensorEngineStatus(
+                                    mode = trackingMode,
+                                    activeSensorCount = currentHealth.usableCount,
+                                    sensorHealth = currentHealth,
+                                    healthWarning = currentHealth.warningForMode(trackingMode),
+                                    isModeBlocked = currentHealth.isModeBlocked(trackingMode),
+                                )
                                 session.reset()
+                                if (activeMasbuqOffset > 0) {
+                                    session.startFrom(activeMasbuqOffset + 1)
+                                }
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2326,14 +2583,21 @@ private fun SessionScreen(
                 captureSource = trackingMode.toCaptureSource(),
                 initialAdjustedRakats = c.completed,
                 initialCorrections = liveCorrectionEvents,
-                onResume = {
+                onResume = { editedRakats, editedCorrections ->
+                    val delta = editedRakats - session.state.value.counter.completed
+                    if (delta != 0) {
+                        session.adjust(delta)
+                        hasPerformedProgress = editedRakats > 0
+                    }
+                    liveCorrectionEvents = editedCorrections
                     showReviewModal = false
-                    session.resume()
+                    syncPauseState()
                 },
                 onSave = { finalRakats, corrections ->
                     sessionDiscarded = false
                     sessionReviewedAndFinalized = true
                     if (finalRakats > 0) {
+                        val cumulative = if (isTaraweeh) taraweehCumulativeRakats + finalRakats else 0
                         PrayerHistoryRepository.upsertSession(
                             sessionId = activeSessionId,
                             prayerName = prayer.name,
@@ -2348,15 +2612,19 @@ private fun SessionScreen(
                                 captureSourceKey = trackingMode.toCaptureSource().storageKey,
                                 confidenceKey = c.confidence.name,
                                 rawCompletedRakats = autoDetectedRakats,
-                                masbuqOffset = masbuqOffset,
+                                masbuqOffset = activeMasbuqOffset,
                                 isManualEntry = false,
                                 correctionEvents = corrections,
+                                taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
+                                taraweehCumulativeRakats = cumulative,
                             )
                         )
                         if (
                             InAppReviewTracker.recordCompletedSession(
                                 reachedTarget = finalRakats >= c.target,
                                 nowMs = currentTimeMillis(),
+                                isUncertain = c.confidence == CounterConfidence.UNCERTAIN,
+                                missedSujoodWarnings = c.rakatsWithoutRuku,
                             )
                         ) {
                             PlatformStoreActions.requestInAppReview(userInitiated = false)

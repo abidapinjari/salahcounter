@@ -48,6 +48,22 @@ actual object PhoneWatchSyncBridge {
         shareViaSheet = shareViaSheet,
     )
 
+    actual fun exportTextToLocalFileAsync(
+        filename: String,
+        content: String,
+        mimeType: String,
+        shareViaSheet: Boolean,
+        onComplete: (String?) -> Unit,
+    ) {
+        AndroidPhoneWatchSyncAdapter.exportTextToLocalFileAsync(
+            filename = filename,
+            content = content,
+            mimeType = mimeType,
+            shareViaSheet = shareViaSheet,
+            onComplete = onComplete,
+        )
+    }
+
     actual fun clearSyncedStateAndFiles() {
         AndroidPhoneWatchSyncAdapter.clearAllSyncedStateAndFiles()
     }

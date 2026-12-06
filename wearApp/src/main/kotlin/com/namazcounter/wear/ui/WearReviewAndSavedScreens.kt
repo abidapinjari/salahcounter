@@ -76,9 +76,78 @@ fun WearReviewScreen(
     val context = LocalContext.current
     val listState = rememberScalingLazyListState()
     val focusRequester = rememberActiveFocusRequester()
+    var showDiscardConfirm by remember { mutableStateOf(false) }
 
     val isUncertain = draft.confidence == CounterConfidence.UNCERTAIN || draft.missedSujoodWarnings > 0
     val prayerLabel = strings.prayerName(draft.prayer.id, draft.prayer.name)
+
+    if (showDiscardConfirm) {
+        Scaffold(
+            timeText = { TimeText() },
+            modifier = Modifier
+                .fillMaxSize()
+                .background(WearPalette.OledBlack),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 20.dp)
+                    .testTag("w4_discard_confirm_dialog"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            ) {
+                Text(
+                    text = strings.discardConfirmTitle,
+                    style = MaterialTheme.typography.title3,
+                    color = WearPalette.WarningAmber,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("w4_discard_confirm_yes"),
+                    onClick = {
+                        showDiscardConfirm = false
+                        onDiscard()
+                    },
+                    colors = ChipDefaults.primaryChipColors(
+                        backgroundColor = WearPalette.RecordingRed,
+                        contentColor = WearPalette.TextPrimary,
+                    ),
+                    label = {
+                        Text(
+                            text = strings.discardConfirmAction,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                )
+                Chip(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("w4_discard_confirm_cancel"),
+                    onClick = { showDiscardConfirm = false },
+                    colors = ChipDefaults.secondaryChipColors(
+                        backgroundColor = WearPalette.SurfaceDark,
+                        contentColor = WearPalette.TextPrimary,
+                    ),
+                    label = {
+                        Text(
+                            text = strings.cancelLabel,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                )
+            }
+        }
+        return
+    }
 
     Scaffold(
         timeText = { TimeText() },
@@ -151,7 +220,7 @@ fun WearReviewScreen(
                         }
 
                         Text(
-                            text = "${draft.adjustedCompletedRakats}/${draft.targetRakats}",
+                            text = strings.ltrToken("${draft.adjustedCompletedRakats}/${draft.targetRakats}"),
                             fontSize = 30.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = WearPalette.TextPrimary,
@@ -261,7 +330,7 @@ fun WearReviewScreen(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("w4_discard_button"),
-                    onClick = onDiscard,
+                    onClick = { showDiscardConfirm = true },
                     colors = ChipDefaults.secondaryChipColors(
                         backgroundColor = WearPalette.SurfaceDark,
                         contentColor = WearPalette.RecordingRed,

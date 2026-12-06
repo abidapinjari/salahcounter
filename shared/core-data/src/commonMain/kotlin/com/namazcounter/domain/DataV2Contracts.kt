@@ -20,19 +20,59 @@ data class CalibrationProfile(
     val baselineRoomLux: Float? = null,
     val calibratedAtMs: Long = 0L,
     val schemaVersion: Int = 1,
+    val qiyamX: Float? = null,
+    val qiyamY: Float? = null,
+    val qiyamZ: Float? = null,
+    val rukuX: Float? = null,
+    val rukuY: Float? = null,
+    val rukuZ: Float? = null,
+    val sajdaX: Float? = null,
+    val sajdaY: Float? = null,
+    val sajdaZ: Float? = null,
+    val jalsaX: Float? = null,
+    val jalsaY: Float? = null,
+    val jalsaZ: Float? = null,
 ) {
     fun captureSource(): CaptureSource = CaptureSource.fromStorageKey(captureSourceKey)
 
     fun wristSideOrNull(): WristSide? =
-        wristSideKey?.let { key -> WristSide.entries.firstOrNull { it.storageKey == key } }
+        wristSideKey?.let { key ->
+            WristSide.entries.firstOrNull { it.storageKey.equals(key.trim(), ignoreCase = true) }
+        }
 
     fun crownOrientationOrNull(): CrownOrientation? =
-        crownOrientationKey?.let { key -> CrownOrientation.entries.firstOrNull { it.storageKey == key } }
+        crownOrientationKey?.let { key ->
+            CrownOrientation.entries.firstOrNull { it.storageKey.equals(key.trim(), ignoreCase = true) }
+        }
 
     fun handStyleOrNull(): PrayerHandStyle? =
-        handStyleKey?.let { key -> PrayerHandStyle.entries.firstOrNull { it.storageKey == key } }
+        handStyleKey?.let { key ->
+            PrayerHandStyle.entries.firstOrNull { it.storageKey.equals(key.trim(), ignoreCase = true) }
+        }
 
     fun baselineGravity(): Vec3 = Vec3(baselineGravityX, baselineGravityY, baselineGravityZ)
+
+    fun watchAnchorsOrNull(): WatchPostureAnchors? {
+        val qx = qiyamX ?: return null
+        val qy = qiyamY ?: return null
+        val qz = qiyamZ ?: return null
+        val rx = rukuX ?: return null
+        val ry = rukuY ?: return null
+        val rz = rukuZ ?: return null
+        val sx = sajdaX ?: return null
+        val sy = sajdaY ?: return null
+        val sz = sajdaZ ?: return null
+        val jx = jalsaX ?: return null
+        val jy = jalsaY ?: return null
+        val jz = jalsaZ ?: return null
+        return WatchPostureAnchors(
+            qiyam = Vec3(qx, qy, qz).normalized(),
+            ruku = Vec3(rx, ry, rz).normalized(),
+            sajda = Vec3(sx, sy, sz).normalized(),
+            jalsa = Vec3(jx, jy, jz).normalized(),
+            handStyle = handStyleOrNull() ?: PrayerHandStyle.FOLDED_CHEST,
+        )
+    }
 
     companion object {
         fun fromCalibration(
@@ -45,6 +85,7 @@ data class CalibrationProfile(
             handStyle: PrayerHandStyle? = null,
             baselinePressureHpa: Float? = null,
             baselineRoomLux: Float? = null,
+            anchors: WatchPostureAnchors? = null,
         ): CalibrationProfile = CalibrationProfile(
             profileId = profileId,
             captureSourceKey = source.storageKey,
@@ -57,6 +98,18 @@ data class CalibrationProfile(
             baselinePressureHpa = baselinePressureHpa,
             baselineRoomLux = baselineRoomLux,
             calibratedAtMs = calibratedAtMs,
+            qiyamX = anchors?.qiyam?.x,
+            qiyamY = anchors?.qiyam?.y,
+            qiyamZ = anchors?.qiyam?.z,
+            rukuX = anchors?.ruku?.x,
+            rukuY = anchors?.ruku?.y,
+            rukuZ = anchors?.ruku?.z,
+            sajdaX = anchors?.sajda?.x,
+            sajdaY = anchors?.sajda?.y,
+            sajdaZ = anchors?.sajda?.z,
+            jalsaX = anchors?.jalsa?.x,
+            jalsaY = anchors?.jalsa?.y,
+            jalsaZ = anchors?.jalsa?.z,
         )
     }
 }

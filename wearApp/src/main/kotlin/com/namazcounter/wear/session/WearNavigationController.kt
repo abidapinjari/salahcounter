@@ -1,10 +1,13 @@
 package com.namazcounter.wear.session
 
+import com.namazcounter.domain.CaptureSource
 import com.namazcounter.domain.CorrectionEvent
 import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHistoryRepository
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SessionAuditMetadata
+import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.SessionCheckpoint
 import java.util.UUID
 
@@ -81,7 +84,7 @@ data class ReviewDraft(
         nowMs: Long = System.currentTimeMillis(),
         eventId: String = UUID.randomUUID().toString(),
     ): ReviewDraft {
-        val next = (adjustedCompletedRakats + delta).coerceIn(0, 12)
+        val next = (adjustedCompletedRakats + delta).coerceIn(0, 20)
         val actualDelta = next - adjustedCompletedRakats
         if (actualDelta == 0) return this
         val event = CorrectionEvent(
@@ -128,21 +131,30 @@ data class WearNavState(
     val currentRoute: WearRoute
         get() = backStack.lastOrNull() ?: WearRoute.W1_PICKER
 
+    /**
+     * Hardware Back & Swipe-to-Dismiss are strictly locked on W3 Active Prayer, W4 Review,
+     * and W7 Interruption so accidental taps or Back presses cannot bypass review or lose checkpoints.
+     */
     val isBackLocked: Boolean
-        get() = currentRoute == WearRoute.W3_ACTIVE
+        get() = currentRoute == WearRoute.W3_ACTIVE ||
+            currentRoute == WearRoute.W4_REVIEW ||
+            currentRoute == WearRoute.W7_INTERRUPTION
 }
 
 /**
- * Pure-Kotlin deterministic navigation controller enforcing Wear OS UX invariants:
+ * Thread-safe, pure-Kotlin deterministic navigation controller enforcing Wear OS UX invariants:
  * - Auto-redirects cold start W1 -> W7 when a `< 2h` [SessionCheckpoint] exists.
  * - Clears entire back-stack when entering W3 Active Prayer (from W2 START or 1-Tap Quick Start).
- * - Strictly blocks Back button and Swipe-to-Dismiss while on W3 Active Prayer.
+ * - Strictly blocks Back button and Swipe-to-Dismiss while on W3 Active Prayer, W4 Review, and W7 Interruption.
  * - Creates non-destructive [CorrectionEvent] audit entries on W4 Review `[ - ]` / `[ + ]`.
- * - Persists final prayer & corrections on W4 Save and transitions to W5 Saved Confirmation.
+ * - Persists final prayer, audit metadata & corrections on W4 Save and transitions to W5 Saved Confirmation.
  */
 class WearNavigationController(
     private val initialNowMs: Long = System.currentTimeMillis(),
 ) {
+    private val lock = Any()
+
+    @Volatile
     var state: WearNavState = WearNavState()
         private set
 
@@ -153,7 +165,7 @@ class WearNavigationController(
     /**
      * Checks persisted `< 2h` checkpoint on cold start and routes to W7 if recoverable, else W1.
      */
-    fun initialize(nowMs: Long = System.currentTimeMillis()): WearNavState {
+    fun initialize(nowMs: Long = System.currentTimeMillis()): WearNavState = synchronized(lock) {
         val recoverable = WearCheckpointStore.loadRecoverable(nowMs)
         state = if (recoverable != null) {
             WearNavState(
@@ -169,7 +181,7 @@ class WearNavigationController(
         } else {
             WearNavState(backStack = listOf(WearRoute.W1_PICKER))
         }
-        return state
+        state
     }
 
     /**
@@ -181,8 +193,8 @@ class WearNavigationController(
     fun selectPrayer(
         selection: PrayerSelection,
         quickStartEnabled: Boolean,
-    ): Boolean {
-        return if (quickStartEnabled) {
+    ): Boolean = synchronized(lock) {
+        if (quickStartEnabled) {
             state = state.copy(
                 backStack = listOf(WearRoute.W3_ACTIVE),
                 pendingSelection = selection,
@@ -203,20 +215,20 @@ class WearNavigationController(
     /**
      * Confirmed START on W2: strictly clears back-stack to `[W3_ACTIVE]`.
      */
-    fun confirmStartFromW2(): PrayerSelection? {
+    fun confirmStartFromW2(): PrayerSelection? = synchronized(lock) {
         val selection = state.pendingSelection ?: return null
         state = state.copy(
             backStack = listOf(WearRoute.W3_ACTIVE),
             interruption = null,
             reviewDraft = null,
         )
-        return selection
+        selection
     }
 
     /**
      * Transitions directly into `[W3_ACTIVE]` (e.g., when returning to an already-running FGS session).
      */
-    fun enterActiveSession(selection: PrayerSelection) {
+    fun enterActiveSession(selection: PrayerSelection) = synchronized(lock) {
         state = state.copy(
             backStack = listOf(WearRoute.W3_ACTIVE),
             pendingSelection = selection,
@@ -224,21 +236,22 @@ class WearNavigationController(
         )
     }
 
-    fun openCalibration() {
+    fun openCalibration() = synchronized(lock) {
         if (state.isBackLocked) return
         state = state.copy(backStack = listOf(WearRoute.W1_PICKER, WearRoute.W6_CALIBRATION))
     }
 
-    fun openSettings() {
+    fun openSettings() = synchronized(lock) {
         if (state.isBackLocked) return
         state = state.copy(backStack = listOf(WearRoute.W1_PICKER, WearRoute.W8_SETTINGS))
     }
 
     /**
      * Handles system Back button or swipe-to-dismiss.
-     * Strictly blocked (returns `false`) while on [WearRoute.W3_ACTIVE].
+     * Strictly blocked (returns `false`) while on [WearRoute.W3_ACTIVE], [WearRoute.W4_REVIEW],
+     * or [WearRoute.W7_INTERRUPTION].
      */
-    fun onBackOrSwipeDismiss(): Boolean {
+    fun onBackOrSwipeDismiss(): Boolean = synchronized(lock) {
         if (state.isBackLocked) return false
         val stack = state.backStack
         if (stack.size <= 1) {
@@ -247,13 +260,13 @@ class WearNavigationController(
             return true
         }
         state = state.copy(backStack = stack.dropLast(1))
-        return true
+        true
     }
 
     /**
      * Transitions from W3 Active Prayer (after 1.0s Stop hold) to W4 Review.
      */
-    fun onStopPrayerToReview(draft: ReviewDraft) {
+    fun onStopPrayerToReview(draft: ReviewDraft) = synchronized(lock) {
         state = state.copy(
             backStack = listOf(WearRoute.W4_REVIEW),
             reviewDraft = draft,
@@ -270,7 +283,7 @@ class WearNavigationController(
         masbuqOffset: Int = 0,
         taraweehSetIndex: Int = 0,
         taraweehPriorCompletedRakats: Int = 0,
-    ) {
+    ) = synchronized(lock) {
         WearCheckpointStore.save(
             checkpoint = checkpoint,
             masbuqOffset = masbuqOffset,
@@ -290,13 +303,14 @@ class WearNavigationController(
     }
 
     /**
-     * Resumes from W7 directly back to `[W3_ACTIVE]`.
+     * Resumes from W7 directly back to `[W3_ACTIVE]`, preserving `cp.targetRakats` (Witr 1/3, Taraweeh 2/4, Custom).
      */
-    fun onResumeFromW7(): InterruptionModalState? {
+    fun onResumeFromW7(): InterruptionModalState? = synchronized(lock) {
         val modal = state.interruption ?: return null
         val cp = modal.checkpoint
         val prayer = Prayers.all.firstOrNull { it.id == cp.prayerId }
-            ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats)
+            ?.copy(rakats = cp.targetRakats.coerceIn(1, 20))
+            ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats.coerceIn(1, 20))
         state = state.copy(
             backStack = listOf(WearRoute.W3_ACTIVE),
             pendingSelection = PrayerSelection(
@@ -308,17 +322,18 @@ class WearNavigationController(
             ),
             interruption = null,
         )
-        return modal
+        modal
     }
 
     /**
      * Transitions from W7 Interruption Modal to W4 Review for the recovered/paused session.
      */
-    fun onReviewFromW7() {
+    fun onReviewFromW7() = synchronized(lock) {
         val modal = state.interruption ?: return
         val cp = modal.checkpoint
         val prayer = Prayers.all.firstOrNull { it.id == cp.prayerId }
-            ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats)
+            ?.copy(rakats = cp.targetRakats.coerceIn(1, 20))
+            ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats.coerceIn(1, 20))
         val draft = ReviewDraft(
             sessionId = cp.sessionId,
             prayer = prayer,
@@ -343,7 +358,7 @@ class WearNavigationController(
     /**
      * Discards a recovered/interrupted session from W7 and returns to W1.
      */
-    fun onDiscardFromW7() {
+    fun onDiscardFromW7() = synchronized(lock) {
         WearCheckpointStore.clear()
         state = state.copy(
             backStack = listOf(WearRoute.W1_PICKER),
@@ -359,23 +374,23 @@ class WearNavigationController(
         delta: Int,
         nowMs: Long = System.currentTimeMillis(),
         eventId: String = UUID.randomUUID().toString(),
-    ): ReviewDraft? {
+    ): ReviewDraft? = synchronized(lock) {
         val current = state.reviewDraft ?: return null
         val updated = current.applyAdjustment(delta = delta, nowMs = nowMs, eventId = eventId)
         state = state.copy(reviewDraft = updated)
-        return updated
+        updated
     }
 
-    fun setReviewAccuracy(feedback: AccuracyFeedback) {
+    fun setReviewAccuracy(feedback: AccuracyFeedback) = synchronized(lock) {
         val current = state.reviewDraft ?: return
         state = state.copy(reviewDraft = current.markAccuracy(feedback))
     }
 
     /**
-     * Saves the reviewed prayer + non-destructive [CorrectionEvent]s locally, clears active checkpoint,
-     * and transitions to W5 Saved Confirmation.
+     * Saves the reviewed prayer + audit metadata + non-destructive [CorrectionEvent]s locally,
+     * clears active checkpoint, and transitions to W5 Saved Confirmation.
      */
-    fun saveReview(nowMs: Long = System.currentTimeMillis()): ReviewDraft? {
+    fun saveReview(nowMs: Long = System.currentTimeMillis()): ReviewDraft? = synchronized(lock) {
         val draft = state.reviewDraft ?: return null
         if (draft.adjustedCompletedRakats > 0) {
             val label = if (draft.isTaraweeh && draft.taraweehSetIndex > 0) {
@@ -390,6 +405,17 @@ class WearNavigationController(
                 targetRakats = draft.targetRakats,
                 missedRukuCount = draft.missedRukuCount,
                 timestampMillis = nowMs,
+            )
+            SessionAuditRepository.upsertAudit(
+                SessionAuditMetadata(
+                    sessionId = draft.sessionId,
+                    captureSourceKey = CaptureSource.WATCH_WRIST.storageKey,
+                    rawCompletedRakats = draft.rawCompletedRakats,
+                    confidenceKey = draft.confidence.name,
+                    correctionEvents = draft.correctionEvents,
+                    taraweehSetNumber = if (draft.isTaraweeh) draft.taraweehSetIndex else 0,
+                    taraweehCumulativeRakats = if (draft.isTaraweeh) draft.taraweehCumulativeRakats else 0,
+                ),
             )
         }
         WearCorrectionStore.appendAll(draft.correctionEvents)
@@ -406,13 +432,13 @@ class WearNavigationController(
             interruption = null,
             lastSavedSummary = summary,
         )
-        return draft
+        draft
     }
 
     /**
      * Discards the current W4 review session and returns to W1.
      */
-    fun discardReview() {
+    fun discardReview() = synchronized(lock) {
         WearCheckpointStore.clear()
         state = state.copy(
             backStack = listOf(WearRoute.W1_PICKER),
@@ -424,7 +450,7 @@ class WearNavigationController(
     /**
      * Called automatically after `< 1.2s` checkmark display on W5 Saved Confirmation.
      */
-    fun onSavedAutoReturn() {
+    fun onSavedAutoReturn() = synchronized(lock) {
         state = state.copy(
             backStack = listOf(WearRoute.W1_PICKER),
             reviewDraft = null,
@@ -432,7 +458,20 @@ class WearNavigationController(
         )
     }
 
-    fun onCalibrationComplete() {
+    fun onCalibrationComplete() = synchronized(lock) {
         state = state.copy(backStack = listOf(WearRoute.W1_PICKER))
+    }
+
+    /**
+     * Cleanly resets navigation back to W1 Picker (e.g., when service destroys without review draft
+     * or user wipes local watch data).
+     */
+    fun resetToPicker() = synchronized(lock) {
+        state = state.copy(
+            backStack = listOf(WearRoute.W1_PICKER),
+            pendingSelection = null,
+            reviewDraft = null,
+            interruption = null,
+        )
     }
 }

@@ -71,12 +71,30 @@ import platform.CoreMedia.CMSampleBufferGetImageBuffer
 import platform.CoreMedia.CMSampleBufferRef
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.ImageIO.CGImagePropertyOrientation
+import platform.ImageIO.kCGImagePropertyOrientationDown
+import platform.ImageIO.kCGImagePropertyOrientationDownMirrored
+import platform.ImageIO.kCGImagePropertyOrientationLeft
 import platform.ImageIO.kCGImagePropertyOrientationLeftMirrored
 import platform.ImageIO.kCGImagePropertyOrientationRight
+import platform.ImageIO.kCGImagePropertyOrientationRightMirrored
+import platform.ImageIO.kCGImagePropertyOrientationUp
+import platform.ImageIO.kCGImagePropertyOrientationUpMirrored
 import platform.QuartzCore.CATransaction
+import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIColor
+import platform.UIKit.UIDevice
+import platform.UIKit.UIDeviceOrientation
+import platform.UIKit.UIDeviceOrientationDidChangeNotification
+import platform.UIKit.UIInterfaceOrientation
+import platform.UIKit.UIInterfaceOrientationLandscapeLeft
+import platform.UIKit.UIInterfaceOrientationLandscapeRight
+import platform.UIKit.UIInterfaceOrientationPortrait
+import platform.UIKit.UIInterfaceOrientationPortraitUpsideDown
+import platform.UIKit.UISceneActivationStateForegroundActive
 import platform.UIKit.UIView
+import platform.UIKit.UIWindowScene
 import platform.Vision.VNDetectHumanBodyPoseRequest
 import platform.Vision.VNHumanBodyPoseObservation
 import platform.Vision.VNHumanBodyPoseObservationJointNameLeftAnkle
@@ -158,6 +176,48 @@ private class CameraPreviewContainerView(
     }
 }
 
+private fun readActiveInterfaceOrientationOnMain(): UIInterfaceOrientation {
+    val scenes = UIApplication.sharedApplication.connectedScenes
+    var fallback: UIWindowScene? = null
+    for (scene in scenes) {
+        val ws = scene as? UIWindowScene ?: continue
+        if (ws.activationState == UISceneActivationStateForegroundActive) {
+            return ws.interfaceOrientation
+        }
+        if (fallback == null) fallback = ws
+    }
+    return fallback?.interfaceOrientation ?: UIInterfaceOrientationPortrait
+}
+
+private fun resolveVisionOrientation(
+    isFrontCamera: Boolean,
+    deviceOrientation: UIDeviceOrientation,
+    fallbackInterfaceOrientation: UIInterfaceOrientation,
+): CGImagePropertyOrientation {
+    return when (deviceOrientation) {
+        UIDeviceOrientation.UIDeviceOrientationPortrait ->
+            if (isFrontCamera) kCGImagePropertyOrientationLeftMirrored else kCGImagePropertyOrientationRight
+        UIDeviceOrientation.UIDeviceOrientationPortraitUpsideDown ->
+            if (isFrontCamera) kCGImagePropertyOrientationRightMirrored else kCGImagePropertyOrientationLeft
+        UIDeviceOrientation.UIDeviceOrientationLandscapeLeft ->
+            if (isFrontCamera) kCGImagePropertyOrientationDownMirrored else kCGImagePropertyOrientationUp
+        UIDeviceOrientation.UIDeviceOrientationLandscapeRight ->
+            if (isFrontCamera) kCGImagePropertyOrientationUpMirrored else kCGImagePropertyOrientationDown
+        else -> when (fallbackInterfaceOrientation) {
+            UIInterfaceOrientationPortraitUpsideDown ->
+                if (isFrontCamera) kCGImagePropertyOrientationRightMirrored else kCGImagePropertyOrientationLeft
+            UIInterfaceOrientationLandscapeRight ->
+                // Interface landscape-right corresponds to device landscape-left (top on left, charge on right)
+                if (isFrontCamera) kCGImagePropertyOrientationDownMirrored else kCGImagePropertyOrientationUp
+            UIInterfaceOrientationLandscapeLeft ->
+                // Interface landscape-left corresponds to device landscape-right (top on right, charge on left)
+                if (isFrontCamera) kCGImagePropertyOrientationUpMirrored else kCGImagePropertyOrientationDown
+            else ->
+                if (isFrontCamera) kCGImagePropertyOrientationLeftMirrored else kCGImagePropertyOrientationRight
+        }
+    }
+}
+
 /**
  * Dedicated on-device Apple Vision (`VNDetectHumanBodyPoseRequest`) delegate receiving video
  * buffers on a serial GCD queue and mapping anatomical joints into the shared 33-point [PoseFrame]
@@ -166,6 +226,7 @@ private class CameraPreviewContainerView(
 @OptIn(ExperimentalForeignApi::class)
 private class VisionPoseSampleDelegate(
     private val isFrontCamera: () -> Boolean,
+    private val fallbackInterfaceOrientation: () -> UIInterfaceOrientation,
     private val onPoseMain: (PoseFrame?) -> Unit,
 ) : NSObject(), AVCaptureVideoDataOutputSampleBufferDelegateProtocol {
 
@@ -203,11 +264,11 @@ private class VisionPoseSampleDelegate(
         val pixelBuffer = CMSampleBufferGetImageBuffer(buffer) ?: return
         lastProcessedMs = nowMs
 
-        val orientation = if (isFrontCamera()) {
-            kCGImagePropertyOrientationLeftMirrored
-        } else {
-            kCGImagePropertyOrientationRight
-        }
+        val orientation = resolveVisionOrientation(
+            isFrontCamera = isFrontCamera(),
+            deviceOrientation = UIDevice.currentDevice.orientation,
+            fallbackInterfaceOrientation = fallbackInterfaceOrientation(),
+        )
 
         val frame: PoseFrame? = try {
             val handler = VNImageRequestHandler(
@@ -496,11 +557,33 @@ actual fun CameraPoseView(
             alwaysDiscardsLateVideoFrames = true
         }
     }
+    val orientationLock = remember { PlatformLock() }
+    var cachedInterfaceOrientation = remember { readActiveInterfaceOrientationOnMain() }
+
     val sampleDelegate = remember {
         VisionPoseSampleDelegate(
             isFrontCamera = { latestUseFront },
+            fallbackInterfaceOrientation = { orientationLock.withLock { cachedInterfaceOrientation } },
             onPoseMain = { frame -> latestOnPose(frame) },
         )
+    }
+
+    // Observe device orientation changes on main queue so Vision uses accurate orientation on iPhone/iPad
+    DisposableEffect(Unit) {
+        UIDevice.currentDevice.beginGeneratingDeviceOrientationNotifications()
+        val center = NSNotificationCenter.defaultCenter
+        val orientObs = center.addObserverForName(
+            name = UIDeviceOrientationDidChangeNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            val current = readActiveInterfaceOrientationOnMain()
+            orientationLock.withLock { cachedInterfaceOrientation = current }
+        }
+        onDispose {
+            center.removeObserver(orientObs)
+            UIDevice.currentDevice.endGeneratingDeviceOrientationNotifications()
+        }
     }
 
     // Observe camera hardware interruptions (e.g., FaceTime / phone call / Split View)

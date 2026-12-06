@@ -73,6 +73,16 @@ class WearSyncManagerTest {
         assertTrue(csvFile.exists())
         assertTrue(metaFile.exists())
 
+        // Blank checksum must ALSO be rejected
+        val blankAck = DebugTraceAckPayload(
+            sessionUuid = uuid,
+            sha256Checksum = "",
+            receivedAtMs = 1_500L,
+        )
+        assertFalse(WearSyncManager.handleDebugTraceAck(filesDir, blankAck))
+        assertTrue(csvFile.exists())
+        assertTrue(metaFile.exists())
+
         // Matching checksum MUST auto-delete both CSV and meta files
         val goodAck = DebugTraceAckPayload(
             sessionUuid = uuid,
@@ -137,6 +147,11 @@ class WearSyncManagerTest {
         assertTrue(
             com.namazcounter.wear.sync.WearCommandListenerService.shouldIgnoreRemoteCommand(
                 base.copy(isTracking = false, nav = base.nav.copy(backStack = listOf(com.namazcounter.wear.session.WearRoute.W4_REVIEW))),
+            ),
+        )
+        assertTrue(
+            com.namazcounter.wear.sync.WearCommandListenerService.shouldIgnoreRemoteCommand(
+                base.copy(isTracking = false, nav = base.nav.copy(backStack = listOf(com.namazcounter.wear.session.WearRoute.W6_CALIBRATION))),
             ),
         )
         assertTrue(

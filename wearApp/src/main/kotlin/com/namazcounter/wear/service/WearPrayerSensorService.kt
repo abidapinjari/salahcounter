@@ -30,6 +30,8 @@ import com.namazcounter.domain.CounterState
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHistoryRepository
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SessionAuditMetadata
+import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.SessionCheckpoint
 import com.namazcounter.domain.SessionConfig
 import com.namazcounter.domain.WatchPrayerRecognitionEngine
@@ -44,6 +46,7 @@ import com.namazcounter.wear.session.WearCalibrationStore
 import com.namazcounter.wear.session.WearCheckpointStore
 import com.namazcounter.wear.session.WearSessionCoordinator
 import com.namazcounter.wear.sync.WearSyncManager
+import com.namazcounter.wear.ui.WearLocalization
 import java.util.UUID
 
 /**
@@ -136,14 +139,14 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             ACTION_START -> {
                 val prayerId = intent.getStringExtra(EXTRA_PRAYER_ID)
                 val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME)
-                val targetRakats = intent.getIntExtra(EXTRA_TARGET_RAKATS, 2).coerceIn(1, 12)
+                val targetRakats = intent.getIntExtra(EXTRA_TARGET_RAKATS, 2).coerceIn(1, 20)
                 val prayer = Prayers.all.firstOrNull { it.id == prayerId }?.copy(rakats = targetRakats)
                     ?: Prayer(
                         id = prayerId ?: "custom_$targetRakats",
                         name = prayerName ?: "Prayer",
                         rakats = targetRakats,
                     )
-                val masbuqOffset = intent.getIntExtra(EXTRA_MASBUQ_OFFSET, 0).coerceIn(0, 3)
+                val masbuqOffset = intent.getIntExtra(EXTRA_MASBUQ_OFFSET, 0).coerceIn(0, (targetRakats - 1).coerceAtLeast(0))
                 val initialCompleted = intent.getIntExtra(EXTRA_INITIAL_COMPLETED, -1)
                 val resumeSessionId = intent.getStringExtra(EXTRA_SESSION_ID)
                 val isTaraweeh = intent.getBooleanExtra(EXTRA_IS_TARAWEEH, prayer.id == "taraweeh")
@@ -192,12 +195,12 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         recordCsv: Boolean,
     ) {
         // Tear down any previous run cleanly before starting a new session
-        stopActiveSensorsAndRecorderSync(routeToReview = false)
+        stopActiveSensorsAndRecorderSync(routeToReview = false, isReplacingSession = true)
 
         activePrayer = prayer
         activeSessionId = resumeSessionId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         activeSessionStartedWallMs = System.currentTimeMillis()
-        activeMasbuqOffset = masbuqOffset
+        activeMasbuqOffset = masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0))
         activeIsTaraweeh = isTaraweeh
         activeTaraweehSetIndex = taraweehSetIndex
         activeTaraweehPriorRakats = if (isTaraweeh) taraweehPriorRakats.coerceAtLeast(0) else 0
@@ -235,8 +238,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         )
 
         val startingCompleted = when {
-            initialCompletedOverride >= 0 -> initialCompletedOverride.coerceIn(0, prayer.rakats)
-            masbuqOffset > 0 -> masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0))
+            initialCompletedOverride >= 0 -> initialCompletedOverride.coerceIn(0, 20)
+            activeMasbuqOffset > 0 -> activeMasbuqOffset
             else -> 0
         }
         if (startingCompleted > 0) {
@@ -246,7 +249,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
 
         // Start foreground service + OngoingActivity BEFORE acquiring sensor wake lock
         val notification = buildForegroundNotificationAndOngoingActivity(
-            prayerName = prayer.name,
+            prayerName = localizedOngoingPrayerName(),
             completed = startingCompleted,
             target = prayer.rakats,
         )
@@ -315,6 +318,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 posture = newEngine.currentSnapshot.stableLabel,
                 confidence = newEngine.currentSnapshot.counter.confidence,
                 isActive = true,
+                taraweehSetNumber = if (activeIsTaraweeh) activeTaraweehSetIndex else 0,
+                taraweehCumulativeRakats = if (activeIsTaraweeh) activeTaraweehPriorRakats + startingCompleted else 0,
             )
 
             registerImuSensors(samplingPeriodUs, handler)
@@ -450,7 +455,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
 
         if (c.completed != lastOngoingCompleted) {
             lastOngoingCompleted = c.completed
-            updateOngoingActivityStatus(activePrayer.name, c.completed, c.target)
+            updateOngoingActivityStatus(localizedOngoingPrayerName(), c.completed, c.target)
         }
 
         val wallNow = System.currentTimeMillis()
@@ -492,6 +497,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 posture = snap.stableLabel,
                 confidence = c.confidence,
                 isActive = true,
+                taraweehSetNumber = if (activeIsTaraweeh) activeTaraweehSetIndex else 0,
+                taraweehCumulativeRakats = if (activeIsTaraweeh) activeTaraweehPriorRakats + c.completed else 0,
             )
         }
     }
@@ -507,6 +514,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         val priorBeforeSet = activeTaraweehPriorRakats
         if (c.completed > 0) {
             val setSessionId = activeSessionId.ifBlank { UUID.randomUUID().toString() }
+            val cumulativeAfterSet = priorBeforeSet + c.completed
             PrayerHistoryRepository.upsertSession(
                 sessionId = setSessionId,
                 prayerName = "${activePrayer.name} #$activeTaraweehSetIndex",
@@ -514,6 +522,17 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 targetRakats = c.target,
                 missedRukuCount = c.rakatsWithoutRuku,
                 timestampMillis = nowWall,
+            )
+            SessionAuditRepository.upsertAudit(
+                SessionAuditMetadata(
+                    sessionId = setSessionId,
+                    captureSourceKey = CaptureSource.WATCH_WRIST.storageKey,
+                    rawCompletedRakats = c.completed,
+                    confidenceKey = c.confidence.name,
+                    correctionEvents = emptyList(),
+                    taraweehSetNumber = activeTaraweehSetIndex,
+                    taraweehCumulativeRakats = cumulativeAfterSet,
+                ),
             )
             WearSyncManager.pushCompletedSession(
                 context = this,
@@ -533,9 +552,10 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 ),
                 timestampMillis = nowWall,
             )
-            activeTaraweehPriorRakats += c.completed
+            activeTaraweehPriorRakats = cumulativeAfterSet
         }
         activeTaraweehSetIndex += 1
+        activeMasbuqOffset = 0
         activeSessionId = UUID.randomUUID().toString()
         activeSessionStartedWallMs = nowWall
         lastOngoingCompleted = 0
@@ -543,13 +563,27 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         lastMissedSujoodWarnings = 0
         eng.reset()
         persistCheckpoint(eng.currentSnapshot.counter, nowWall)
-        updateOngoingActivityStatus("${activePrayer.name} #$activeTaraweehSetIndex", 0, activePrayer.rakats)
+        updateOngoingActivityStatus(localizedOngoingPrayerName(), 0, activePrayer.rakats)
         WearHapticEngine.vibratePattern(this, WearHapticEngine.calibrationAcceptWaveform())
         WearSessionCoordinator.onTaraweehSetAdvanced(
             newSessionId = activeSessionId,
             newSetIndex = activeTaraweehSetIndex,
             targetRakats = activePrayer.rakats,
             taraweehPriorCompletedRakats = activeTaraweehPriorRakats,
+        )
+        WearSyncManager.sendLiveMirrorBestEffort(
+            context = this,
+            sessionId = activeSessionId,
+            prayerId = activePrayer.id,
+            prayerName = activePrayer.name,
+            completedRakats = 0,
+            targetRakats = activePrayer.rakats,
+            sajdasInCurrent = 0,
+            posture = com.namazcounter.domain.PostureLabel.UNKNOWN,
+            confidence = CounterConfidence.HIGH,
+            isActive = true,
+            taraweehSetNumber = activeTaraweehSetIndex,
+            taraweehCumulativeRakats = activeTaraweehPriorRakats,
         )
     }
 
@@ -572,6 +606,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 posture = com.namazcounter.domain.PostureLabel.UNKNOWN,
                 confidence = currentCounter.confidence,
                 isActive = false,
+                taraweehSetNumber = if (activeIsTaraweeh) activeTaraweehSetIndex else 0,
+                taraweehCumulativeRakats = if (activeIsTaraweeh) activeTaraweehPriorRakats + currentCounter.completed else 0,
             )
         }
         engine = null
@@ -616,7 +652,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         val c = snap.counter
         lastOngoingCompleted = c.completed
         persistCheckpoint(c, System.currentTimeMillis())
-        updateOngoingActivityStatus(activePrayer.name, c.completed, c.target)
+        updateOngoingActivityStatus(localizedOngoingPrayerName(), c.completed, c.target)
         WearSessionCoordinator.onEngineUpdate(
             completedRakats = c.completed,
             targetRakats = c.target,
@@ -632,21 +668,24 @@ class WearPrayerSensorService : Service(), SensorEventListener {
     }
 
     private fun stopTrackingAndSelf(routeToReview: Boolean) {
-        stopActiveSensorsAndRecorderSync(routeToReview = routeToReview)
+        stopActiveSensorsAndRecorderSync(routeToReview = routeToReview, isReplacingSession = false)
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         ongoingActivity = null
         stopSelf()
     }
 
-    private fun stopActiveSensorsAndRecorderSync(routeToReview: Boolean) {
+    private fun stopActiveSensorsAndRecorderSync(
+        routeToReview: Boolean,
+        isReplacingSession: Boolean = false,
+    ) {
         sensorManager?.unregisterListener(this)
         val handler = sensorHandler
         if (handler != null && sensorThread?.isAlive == true && Thread.currentThread() !== sensorThread) {
             val latch = java.util.concurrent.CountDownLatch(1)
             handler.post {
                 try {
-                    finalizeEngineAndRecorderOnSensorThread(routeToReview)
+                    finalizeEngineAndRecorderOnSensorThread(routeToReview, isReplacingSession)
                 } finally {
                     latch.countDown()
                 }
@@ -657,11 +696,14 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 Thread.currentThread().interrupt()
             }
         } else {
-            finalizeEngineAndRecorderOnSensorThread(routeToReview)
+            finalizeEngineAndRecorderOnSensorThread(routeToReview, isReplacingSession)
         }
     }
 
-    private fun finalizeEngineAndRecorderOnSensorThread(routeToReview: Boolean) {
+    private fun finalizeEngineAndRecorderOnSensorThread(
+        routeToReview: Boolean,
+        isReplacingSession: Boolean,
+    ) {
         val nowMs = SystemClock.elapsedRealtimeNanos() / 1_000_000L
         val eng = engine
         val result = eng?.stopSession(endedAtMs = nowMs)
@@ -706,6 +748,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 posture = com.namazcounter.domain.PostureLabel.UNKNOWN,
                 confidence = result.confidence,
                 isActive = false,
+                taraweehSetNumber = if (activeIsTaraweeh) activeTaraweehSetIndex else 0,
+                taraweehCumulativeRakats = if (activeIsTaraweeh) activeTaraweehPriorRakats + result.completedRakats else 0,
             )
         }
 
@@ -722,11 +766,12 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             lastRecordingUuid = summary?.sessionUuid,
             savedRecordingsCount = savedCount,
             routeToReview = routeToReview,
+            isReplacingSession = isReplacingSession,
         )
     }
 
     private fun cleanupResourcesSync() {
-        stopActiveSensorsAndRecorderSync(routeToReview = false)
+        stopActiveSensorsAndRecorderSync(routeToReview = false, isReplacingSession = false)
         releaseWakeLock()
         ongoingActivity = null
         sensorThread?.quitSafely()
@@ -772,31 +817,19 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         nm.createNotificationChannel(channel)
     }
 
+    private fun localizedOngoingPrayerName(): String {
+        val strings = WearLocalization.forLanguage(WearSessionCoordinator.state.value.settings.language)
+        val base = strings.prayerName(activePrayer.id, activePrayer.name)
+        return if (activeIsTaraweeh) "$base #$activeTaraweehSetIndex" else base
+    }
+
     private fun buildForegroundNotificationAndOngoingActivity(
         prayerName: String,
         completed: Int,
         target: Int,
     ): Notification {
-        val openIntent = Intent(this, WearMainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val contentText = "$prayerName • $completed/$target"
-        val notificationBuilder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_ongoing_prayer)
-            .setContentTitle(getString(R.string.wear_app_name))
-            .setContentText(contentText)
-            .setContentIntent(pendingIntent)
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSilent(true)
+        val notificationBuilder = buildNotificationBuilder(prayerName, completed, target)
+        val pendingIntent = createOpenActivityPendingIntent()
 
         val status = buildOngoingStatus(prayerName, completed, target)
         val ongoing = OngoingActivity.Builder(applicationContext, NOTIFICATION_ID, notificationBuilder)
@@ -810,10 +843,45 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         return notificationBuilder.build()
     }
 
+    private fun createOpenActivityPendingIntent(): PendingIntent {
+        val openIntent = Intent(this, WearMainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildNotificationBuilder(
+        prayerName: String,
+        completed: Int,
+        target: Int,
+    ): NotificationCompat.Builder {
+        val strings = WearLocalization.forLanguage(WearSessionCoordinator.state.value.settings.language)
+        val contentText = "$prayerName • $completed/$target"
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_ongoing_prayer)
+            .setContentTitle(strings.appTitle)
+            .setContentText(contentText)
+            .setContentIntent(createOpenActivityPendingIntent())
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+    }
+
     private fun updateOngoingActivityStatus(prayerName: String, completed: Int, target: Int) {
-        val ongoing = ongoingActivity ?: return
         try {
-            ongoing.update(applicationContext, buildOngoingStatus(prayerName, completed, target))
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val builder = buildNotificationBuilder(prayerName, completed, target)
+            val ongoing = ongoingActivity
+            if (ongoing != null) {
+                ongoing.update(applicationContext, buildOngoingStatus(prayerName, completed, target))
+            }
+            nm?.notify(NOTIFICATION_ID, builder.build())
         } catch (_: Throwable) {
             // Safe fallback if watch launcher is unavailable
         }

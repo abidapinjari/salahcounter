@@ -60,9 +60,7 @@ actual fun KeepScreenAwakeEffect(enabled: Boolean) {
     val view = LocalView.current
     DisposableEffect(view, enabled) {
         val previous = view.keepScreenOn
-        if (enabled) {
-            view.keepScreenOn = true
-        }
+        view.keepScreenOn = enabled
         onDispose {
             view.keepScreenOn = previous
         }

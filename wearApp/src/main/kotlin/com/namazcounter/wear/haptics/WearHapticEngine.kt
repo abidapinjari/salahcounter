@@ -42,9 +42,10 @@ enum class WearHapticMode(val storageKey: String) {
 object WearHapticEngine {
 
     private const val PULSE_SHORT_MS = 50L
-    private const val PULSE_SINGLE_MS = 55L
-    private const val PULSE_TARGET_TAIL_MS = 120L
-    private const val GAP_SHORT_MS = 90L
+    private const val PULSE_SINGLE_MS = 100L
+    private const val PULSE_TARGET_TAIL_MS = 220L
+    private const val GAP_FLUTTER_MS = 90L
+    private const val GAP_COUNT_MS = 350L
     private const val MAX_COUNT_PULSES = 12
 
     /**
@@ -61,13 +62,13 @@ object WearHapticEngine {
             WearHapticMode.SILENT_AFTER_ONLY -> LongArray(0)
             WearHapticMode.SINGLE_PULSE -> {
                 if (reachedTarget) {
-                    longArrayOf(0L, 65L, GAP_SHORT_MS, PULSE_TARGET_TAIL_MS)
+                    longArrayOf(0L, PULSE_SHORT_MS, GAP_FLUTTER_MS, PULSE_TARGET_TAIL_MS)
                 } else {
                     longArrayOf(0L, PULSE_SINGLE_MS)
                 }
             }
             WearHapticMode.COUNT_PULSES -> {
-                // [0, on1, gap, on2, gap, ..., onN] -> length = 2 * N
+                // [0, on1, gap350, on2, gap350, ..., onN] -> length = 2 * N
                 val timings = LongArray(clampedCount * 2)
                 timings[0] = 0L
                 for (i in 0 until clampedCount) {
@@ -78,14 +79,14 @@ object WearHapticEngine {
                         PULSE_SHORT_MS
                     }
                     if (!isLast) {
-                        timings[i * 2 + 2] = GAP_SHORT_MS
+                        timings[i * 2 + 2] = GAP_COUNT_MS
                     }
                 }
                 timings
             }
             WearHapticMode.END_ONLY -> {
                 if (reachedTarget) {
-                    longArrayOf(0L, 65L, GAP_SHORT_MS, PULSE_TARGET_TAIL_MS)
+                    longArrayOf(0L, PULSE_SHORT_MS, GAP_FLUTTER_MS, PULSE_TARGET_TAIL_MS)
                 } else {
                     LongArray(0)
                 }

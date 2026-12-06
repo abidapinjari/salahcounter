@@ -153,14 +153,19 @@ class DefaultPrayerRecognitionEngine(
 
         if (guardBlocking) {
             stabilizer.reset()
-            counter.clearLastPosture()
+            val nextCounter = if (gapStatus.hasGap) {
+                counter.freezeOnGap()
+            } else {
+                counter.clearLastPosture()
+                counter.state
+            }
             val blocked = RecognitionSnapshot(
                 timestampMs = nowMs,
                 rawLabel = rawLabel,
                 stableLabel = PostureLabel.UNKNOWN,
                 uiPosture = Posture.UNKNOWN,
-                counter = counter.state,
-                confidence = confidence.coerceIn(0f, 1f),
+                counter = nextCounter,
+                confidence = if (gapStatus.hasGap) 0f else confidence.coerceIn(0f, 1f),
                 gapDetected = gapStatus.hasGap,
                 guardBlocking = true,
             )
@@ -169,7 +174,7 @@ class DefaultPrayerRecognitionEngine(
                 snapshot = blocked,
                 postureChanged = false,
                 rakatCompleted = false,
-                reachedTarget = counter.state.completed >= counter.state.target,
+                reachedTarget = nextCounter.completed >= nextCounter.target,
             )
         }
 

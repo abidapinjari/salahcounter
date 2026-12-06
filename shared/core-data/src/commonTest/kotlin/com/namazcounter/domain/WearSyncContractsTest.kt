@@ -261,4 +261,80 @@ class WearSyncContractsTest {
             assertEquals(offset, session.state.value.counter.completed)
         }
     }
+
+    @Test
+    fun csvEscapeNeutralizesFormulaInjectionAndCarriageReturns() {
+        assertEquals("'=SUM(A1:A2)", SessionAuditRepository.csvEscape("=SUM(A1:A2)"))
+        assertEquals("'+1+2", SessionAuditRepository.csvEscape("+1+2"))
+        assertEquals("'-cmd", SessionAuditRepository.csvEscape("-cmd"))
+        assertEquals("'@IMPORT", SessionAuditRepository.csvEscape("@IMPORT"))
+        assertEquals("'\tbad", SessionAuditRepository.csvEscape("\tbad"))
+        assertEquals("\"'\\r\\nline\"".replace("\\r", "\r").replace("\\n", "\n"), SessionAuditRepository.csvEscape("\r\nline"))
+        assertEquals("\"hello\rworld\"", SessionAuditRepository.csvEscape("hello\rworld"))
+    }
+
+    @Test
+    fun zeroCompletedSyncedSessionDoesNotCreateOrphanAuditAndChecksumCoversAllNewFields() {
+        SessionAuditRepository.clearAllLocalData()
+        SessionAuditRepository.resetDeduplicatorAndTombstonesForTests()
+
+        val anchors = WatchPostureAnchors.defaultFor(PrayerHandStyle.FOLDED_CHEST)
+        val cal = CalibrationProfile.fromCalibration(
+            profileId = "cal_anchors_1",
+            source = CaptureSource.WATCH_WRIST,
+            baselineGravity = Vec3(0f, 9.81f, 0f),
+            calibratedAtMs = 5_000L,
+            wristSide = WristSide.LEFT,
+            crownOrientation = CrownOrientation.CROWN_RIGHT,
+            handStyle = PrayerHandStyle.FOLDED_CHEST,
+            anchors = anchors,
+        )
+        val zeroPayload = SyncedSessionPayload(
+            sessionId = "zero_sess;;raw\n",
+            sequenceNumber = 1L,
+            prayerId = "fajr_fard",
+            prayerName = "Fajr",
+            rawCompletedRakats = 0,
+            completedRakats = 0,
+            targetRakats = 2,
+            masbuqOffset = 1,
+            taraweehSetNumber = 2,
+            taraweehCumulativeRakats = 4,
+            timestampMillis = 1_735_004_000_000L,
+            calibrationProfile = cal,
+        ).withComputedChecksum()
+
+        // Mutating masbuqOffset, taraweehSetNumber, or calibration anchors must invalidate checksum
+        assertFalse(zeroPayload.copy(masbuqOffset = 0).hasValidChecksum())
+        assertFalse(zeroPayload.copy(taraweehSetNumber = 3).hasValidChecksum())
+        assertFalse(zeroPayload.copy(calibrationProfile = cal.copy(qiyamX = 0.99f)).hasValidChecksum())
+
+        assertEquals(SessionSyncDecision.ACCEPTED, SessionAuditRepository.applySyncedSession(zeroPayload))
+        assertNull(SessionAuditRepository.getAudit("zero_sess raw"), "completedRakats <= 0 must never leave orphan audit")
+        assertTrue(PrayerHistoryRepository.getAll().isEmpty())
+        assertEquals("cal_anchors_1", SessionAuditRepository.syncedCalibrationProfile.value?.profileId)
+        assertNotNull(SessionAuditRepository.syncedCalibrationProfile.value?.watchAnchorsOrNull())
+
+        // clearHistoryOnly preserves synced calibration & diagnostics toggle
+        SessionAuditRepository.setOptInDiagnosticsEnabled(true)
+        SessionAuditRepository.clearHistoryOnly()
+        assertNotNull(SessionAuditRepository.syncedCalibrationProfile.value)
+        assertTrue(SessionAuditRepository.isOptInDiagnosticsEnabled())
+
+        SessionAuditRepository.clearAllLocalData()
+        SessionAuditRepository.resetDeduplicatorAndTombstonesForTests()
+    }
+
+    @Test
+    fun recordSessionPreventsSameMillisecondCollisionAcrossReloads() {
+        SessionAuditRepository.clearAllLocalData()
+        val ts = 1_735_005_000_000L
+        PrayerHistoryRepository.recordSession("Fajr", 2, 2, 0, ts)
+        PrayerHistoryRepository.reloadFromStorage()
+        PrayerHistoryRepository.recordSession("Dhuhr", 4, 4, 0, ts)
+        val all = PrayerHistoryRepository.getAll()
+        assertEquals(2, all.size, "Same-millisecond sessions across reload must not overwrite each other")
+        assertEquals(2, all.map { it.id }.toSet().size)
+        SessionAuditRepository.clearAllLocalData()
+    }
 }

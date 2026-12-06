@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wear_app_name">عداد الصلاة</string>
+    <string name="wear_channel_name">تتبع الصلاة النشط</string>
+    <string name="wear_channel_description">يبقي مستشعرات المعصم نشطة أثناء خفوت الشاشة في الصلاة.</string>
+    <string name="wear_select_prayer">اختر الصلاة</string>
+    <string name="wear_wrist_label">المعصم</string>
+    <string name="wear_crown_label">التاج</string>
+    <string name="wear_wrist_left">يسار</string>
+    <string name="wear_wrist_right">يمين</string>
+    <string name="wear_crown_right">يمين</string>
+    <string name="wear_crown_left">يسار</string>
+    <string name="wear_debug_recorder_title">تسجيل CSV</string>
+    <string name="wear_debug_recorder_subtitle">سجل تشخيصي 50Hz</string>
+    <string name="wear_stop_session">إيقاف</string>
+    <string name="wear_adjust_minus">-1</string>
+    <string name="wear_adjust_plus">+1</string>
+    <string name="wear_uncertain_badge">تحقق من العدد</string>
+    <string name="wear_recording_badge">تسجيل 50Hz</string>
+    <string name="wear_saved_recordings">محفوظ: %1$d</string>
+    <string name="wear_rakat_count_format">%1$d / %2$d</string>
+    <string name="wear_ongoing_status_template">#prayer# #count#</string>
+    <string name="wear_tile_label">بدء سريع للصلاة</string>
+    <string name="wear_tile_description">افتح منتقي الصلاة في عداد الصلاة بلمسة واحدة</string>
+</resources>

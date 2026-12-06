@@ -1,14 +1,11 @@
 package com.namazcounter.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +49,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.namazcounter.platform.AppPreferences
+import com.namazcounter.platform.PhoneWatchSyncBridge
 import kotlinx.coroutines.launch
 
 /**
@@ -130,11 +130,12 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                     }
                 }
 
-                // Refined Bottom Navigation Dock
+                // Refined Bottom Navigation Dock (no top bar — clean executive layout)
                 OnboardingV2BottomDock(
                     currentPage = pagerState.currentPage,
                     pageCount = ONBOARDING_V2_PAGE_COUNT,
                     backLabel = strings.backButton,
+                    skipLabel = strings.skip,
                     primaryLabel = if (pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1) {
                         strings.startPraying
                     } else {
@@ -142,6 +143,7 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                     },
                     isLastPage = pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1,
                     onBack = { navigateToPage(pagerState.currentPage - 1) },
+                    onSkip = onFinish,
                     onPrimaryClick = {
                         if (pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1) {
                             if (!cameraPermission.isGranted) {
@@ -427,6 +429,50 @@ private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
                     }
                 }
 
+                val watchState by PhoneWatchSyncBridge.state.collectAsState()
+                if (watchState.isSupported) {
+                    var preferWatch by remember {
+                        mutableStateOf(AppPreferences.getBoolean("picker_watch_selected", false))
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = strings.onboardingPrimaryModeLabel,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppTheme.TextSecondary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OnboardingFocusChip(
+                                text = strings.onboardingPrimaryWatch,
+                                isSelected = preferWatch,
+                                testTag = "onboarding_v2_primary_watch",
+                                onClick = {
+                                    preferWatch = true
+                                    AppPreferences.setBoolean("picker_watch_selected", true)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            OnboardingFocusChip(
+                                text = strings.onboardingPrimaryPhone,
+                                isSelected = !preferWatch,
+                                testTag = "onboarding_v2_primary_phone",
+                                onClick = {
+                                    preferWatch = false
+                                    AppPreferences.setBoolean("picker_watch_selected", false)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
                 Text(
                     text = strings.countingDisclaimer,
                     fontSize = 12.sp,
@@ -694,9 +740,11 @@ private fun OnboardingV2BottomDock(
     currentPage: Int,
     pageCount: Int,
     backLabel: String,
+    skipLabel: String,
     primaryLabel: String,
     isLastPage: Boolean,
     onBack: () -> Unit,
+    onSkip: () -> Unit,
     onPrimaryClick: () -> Unit,
 ) {
     Column(
@@ -715,38 +763,35 @@ private fun OnboardingV2BottomDock(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AnimatedVisibility(
-                visible = currentPage > 0,
-                enter = fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                    expandHorizontally(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
-                exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                    shrinkHorizontally(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)),
-                label = "onboarding_v2_back_visibility"
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .height(52.dp)
-                            .widthIn(min = 84.dp)
-                            .testTag("onboarding_v2_back_button")
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(26.dp))
-                            .clickable(role = Role.Button, onClick = onBack)
-                            .padding(horizontal = 20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = backLabel,
-                            color = AppTheme.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .height(52.dp)
+                        .widthIn(min = 84.dp)
+                        .testTag(
+                            if (currentPage > 0) "onboarding_v2_back_button"
+                            else "onboarding_v2_skip_button"
                         )
-                    }
-                    Spacer(Modifier.width(12.dp))
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(AppTheme.PillBackground)
+                        .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(26.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClick = if (currentPage > 0) onBack else onSkip
+                        )
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (currentPage > 0) backLabel else skipLabel,
+                        color = if (currentPage > 0) AppTheme.TextPrimary else AppTheme.TextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
+                Spacer(Modifier.width(12.dp))
             }
 
             NeoTactileButton(

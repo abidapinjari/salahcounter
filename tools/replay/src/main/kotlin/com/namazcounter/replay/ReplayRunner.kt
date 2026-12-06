@@ -1,12 +1,14 @@
 package com.namazcounter.replay
 
 import com.namazcounter.domain.CaptureSource
+import com.namazcounter.domain.PostureLabel
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.SessionConfig
 import com.namazcounter.domain.WatchPostureAnchors
 import com.namazcounter.domain.WatchPrayerRecognitionEngine
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /**
  * Deterministic offline replay, sensor ablation, and Leave-One-Subject-Out (LOSO) tuning harness
@@ -69,6 +71,9 @@ object ReplayRunner {
         var processed = 0
         var gapEvents = 0
         var lastTimestamp = 0L
+        var inSajda2 = false
+        var sujud2ExitTimestampMs = -1L
+        val exitSujud2Latencies = mutableListOf<Long>()
 
         for (i in session.samples.indices) {
             if (i % decimationFactor != 0) continue
@@ -87,6 +92,25 @@ object ReplayRunner {
             )
             processed++
             if (step.snapshot.gapDetected) gapEvents++
+            val c = step.snapshot.counter
+            if (c.sajdasInCurrent >= 2) {
+                inSajda2 = true
+                if (step.snapshot.rawLabel != PostureLabel.SAJDA && sujud2ExitTimestampMs < 0L) {
+                    sujud2ExitTimestampMs = s.timestampMs
+                } else if (step.snapshot.rawLabel == PostureLabel.SAJDA) {
+                    sujud2ExitTimestampMs = -1L
+                }
+            }
+            if (step.rakatCompleted) {
+                if (inSajda2 && sujud2ExitTimestampMs >= 0L) {
+                    exitSujud2Latencies += (s.timestampMs - sujud2ExitTimestampMs).coerceAtLeast(0L)
+                }
+                inSajda2 = false
+                sujud2ExitTimestampMs = -1L
+            } else if (c.sajdasInCurrent < 2 && inSajda2) {
+                inSajda2 = false
+                sujud2ExitTimestampMs = -1L
+            }
             lastTimestamp = s.timestampMs
         }
 
@@ -108,6 +132,7 @@ object ReplayRunner {
             missedSujoodWarnings = finalResult.missedSujoodWarnings,
             gapEvents = gapEvents,
             processedSamples = processed,
+            exitSujud2LatenciesMs = exitSujud2Latencies,
         )
     }
 
@@ -265,6 +290,7 @@ object ReplayRunner {
         val totalExtras = outcomes.sumOf { it.falseExtraCount }
         val missSessions = outcomes.count { it.missCount > 0 }
         val totalMisses = outcomes.sumOf { it.missCount }
+        val allLatencies = outcomes.flatMap { it.exitSujud2LatenciesMs }.sorted()
 
         return ReplayMetrics(
             totalSessions = total,
@@ -275,7 +301,15 @@ object ReplayRunner {
             sessionsWithMisses = missSessions,
             totalMisses = totalMisses,
             outcomes = outcomes,
+            exitSujud2LatencyP50Ms = percentile(allLatencies, 0.50),
+            exitSujud2LatencyP95Ms = percentile(allLatencies, 0.95),
         )
+    }
+
+    private fun percentile(sorted: List<Long>, p: Double): Long {
+        if (sorted.isEmpty()) return 0L
+        val idx = (ceil(p * sorted.size).toInt() - 1).coerceIn(0, sorted.lastIndex)
+        return sorted[idx]
     }
 }
 
@@ -295,7 +329,8 @@ fun main(args: Array<String>) {
         println(
             "${row.rateLabel} | ${row.channelMode.label.padEnd(22)} | " +
                 "exact=${m.exactMatches}/${m.totalSessions} (${(m.exactSessionAccuracy * 100).toInt()}%) | " +
-                "falseExtras=${m.totalFalseExtras} | misses=${m.totalMisses}",
+                "falseExtras=${m.totalFalseExtras} | misses=${m.totalMisses} | " +
+                "exitS2 p50=${m.exitSujud2LatencyP50Ms}ms p95=${m.exitSujud2LatencyP95Ms}ms",
         )
     }
 
@@ -306,12 +341,14 @@ fun main(args: Array<String>) {
         println(
             "Fold ${fold.heldOutParticipant}: cfg=(${fold.selectedConfig.entryThresholdDeg}°/${fold.selectedConfig.exitThresholdDeg}°/${fold.selectedConfig.minHoldMs}ms) " +
                 "heldOut=${hm.exactMatches}/${hm.totalSessions} (${(hm.exactSessionAccuracy * 100).toInt()}%) " +
-                "falseExtras=${hm.totalFalseExtras} misses=${hm.totalMisses}",
+                "falseExtras=${hm.totalFalseExtras} misses=${hm.totalMisses} " +
+                "exitS2 p50=${hm.exitSujud2LatencyP50Ms}ms p95=${hm.exitSujud2LatencyP95Ms}ms",
         )
     }
     val agg = loso.aggregateHeldOutMetrics
     println(
         "Aggregate Held-Out LOSO: exact=${agg.exactMatches}/${agg.totalSessions} " +
-            "(${(agg.exactSessionAccuracy * 100).toInt()}%), falseExtras=${agg.totalFalseExtras}, misses=${agg.totalMisses}",
+            "(${(agg.exactSessionAccuracy * 100).toInt()}%), falseExtras=${agg.totalFalseExtras}, " +
+            "misses=${agg.totalMisses}, exitS2 p50=${agg.exitSujud2LatencyP50Ms}ms, p95=${agg.exitSujud2LatencyP95Ms}ms",
     )
 }

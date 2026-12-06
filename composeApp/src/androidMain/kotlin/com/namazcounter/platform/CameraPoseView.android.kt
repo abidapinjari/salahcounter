@@ -20,10 +20,13 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,8 +39,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -51,6 +58,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.namazcounter.domain.Landmark
 import com.namazcounter.domain.PersonFittingDetector
 import com.namazcounter.domain.PoseFrame
+import com.namazcounter.ui.LocalAppStrings
 import com.namazcounter.ui.LocalOnCameraInterrupted
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -75,12 +83,15 @@ actual fun CameraPoseView(
     onPose: (PoseFrame?) -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     var granted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
     var status by remember { mutableStateOf("Starting camera…") }
+    var initError by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { mutableStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
 
@@ -93,11 +104,14 @@ actual fun CameraPoseView(
         }
     }
 
-    DisposableEffect(useFrontCamera, granted) {
+    DisposableEffect(useFrontCamera, granted, retryNonce) {
         if (!granted) return@DisposableEffect onDispose { }
+        initError = null
         val owner = context.findLifecycleOwner()
         if (owner == null) {
-            status = "Error: cannot find activity lifecycle"
+            val msg = "Unable to bind camera lifecycle."
+            status = msg
+            initError = msg
             return@DisposableEffect onDispose { }
         }
 
@@ -118,7 +132,15 @@ actual fun CameraPoseView(
             main.post { if (!closed.get() && s != status) status = s }
         }
 
-        var frameCounter = 0L
+        fun fail(msg: String) {
+            main.post {
+                if (!closed.get()) {
+                    status = msg
+                    initError = msg
+                }
+            }
+        }
+
         val onResult: (PoseFrame?) -> Unit = { frame ->
             if (frame == null) {
                 notFittingConsecutiveFrames = 0
@@ -168,7 +190,7 @@ actual fun CameraPoseView(
                 show("Loading pose model…")
                 val buffer = loadModel(context)
                 if (buffer == null) {
-                    show("Pose model not found. Install from Google Play, or use a build made with -PbundleModel=true.")
+                    fail("Pose model asset not found. Install from Google Play or build with -PbundleModel=true.")
                 } else {
                     val lm = createLandmarker(context, buffer, onResult)
                     if (closed.get()) {
@@ -180,7 +202,7 @@ actual fun CameraPoseView(
                 }
             } catch (t: Throwable) {
                 android.util.Log.e(TAG, "model init failed", t)
-                show("Pose model error: ${t.message}")
+                fail("Pose model error: ${t.message ?: "initialization failed"}")
             }
         }
 
@@ -219,6 +241,7 @@ actual fun CameraPoseView(
                     when {
                         camState.error != null -> {
                             latestOnCameraInterrupted(true)
+                            fail("Camera error (code ${camState.error?.code}).")
                         }
                         camState.type == CameraState.Type.OPEN -> {
                             hasOpenedCamera = true
@@ -237,7 +260,7 @@ actual fun CameraPoseView(
                 camera.cameraInfo.cameraState.observe(owner, observer)
             } catch (t: Throwable) {
                 android.util.Log.e(TAG, "camera start failed", t)
-                show("Camera error: ${t.message}")
+                fail("Camera error: ${t.message ?: "unable to open camera"}")
                 main.post { if (!closed.get()) latestOnCameraInterrupted(true) }
             }
         }, ContextCompat.getMainExecutor(context))
@@ -262,15 +285,61 @@ actual fun CameraPoseView(
 
         if (!granted) {
             Column(
-                Modifier.align(Alignment.Center).padding(24.dp).background(Color(0xCC000000)).padding(16.dp),
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xDD0A1520))
+                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "Camera permission is needed. It is used only on your phone to see your posture. Nothing is recorded or sent.",
+                    text = strings.slide4Desc,
                     color = Color.White,
+                    fontSize = 13.5.sp,
+                    textAlign = TextAlign.Center,
                 )
-                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, modifier = Modifier.padding(top = 12.dp)) {
-                    Text("Allow camera")
+                Button(
+                    onClick = { launcher.launch(Manifest.permission.CAMERA) },
+                    modifier = Modifier.testTag("camera_allow_button"),
+                ) {
+                    Text(strings.allowCamera)
+                }
+            }
+        } else if (initError != null) {
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .testTag("camera_init_error_card")
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xEE1A1215))
+                    .border(1.2.dp, Color(0xFFFB7185).copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = strings.cameraErrorTitle,
+                    color = Color(0xFFFB7185),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = initError!!,
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 18.sp,
+                )
+                Button(
+                    onClick = { retryNonce += 1 },
+                    modifier = Modifier.testTag("camera_retry_button"),
+                ) {
+                    Text(strings.cameraErrorRetry)
                 }
             }
         }

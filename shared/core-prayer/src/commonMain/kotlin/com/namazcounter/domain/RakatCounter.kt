@@ -70,7 +70,7 @@ class RakatCounter(
     private val allowRiseRearm: Boolean = false,
     initialConfidence: CounterConfidence = CounterConfidence.HIGH,
 ) {
-    var state = CounterState(target = target.coerceIn(1, 12), confidence = initialConfidence)
+    var state = CounterState(target = target.coerceIn(1, 20), confidence = initialConfidence)
         private set
 
     /** Optional listener invoked immediately when a [MissedSujoodWarning] is emitted. */
@@ -220,7 +220,11 @@ class RakatCounter(
                     } else {
                         postRakatSittingSinceMs = -1L
                     }
-                    done
+                    if (p == Posture.QIYAM) {
+                        done.copy(qiyamSeenInCurrent = true)
+                    } else {
+                        done
+                    }
                 }
                 // After the first sajda the person must sit (jalsa); rising straight to ruku discards the single sajda
                 s.sajdasInCurrent == 1 && p == Posture.RUKU -> {
@@ -404,7 +408,7 @@ class RakatCounter(
     }
 
     fun setTarget(target: Int): CounterState {
-        state = state.copy(target = target.coerceIn(1, 12))
+        state = state.copy(target = target.coerceIn(1, 20))
         state = state.copy(phase = phaseOf(state))
         return state
     }

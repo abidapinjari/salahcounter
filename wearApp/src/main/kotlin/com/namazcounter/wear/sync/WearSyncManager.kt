@@ -113,6 +113,9 @@ object WearSyncManager {
             timestampMillis = timestampMillis,
             correctionEvents = draft.correctionEvents,
             calibrationProfile = calProfile,
+            masbuqOffset = draft.masbuqOffset,
+            taraweehSetNumber = if (draft.isTaraweeh) draft.taraweehSetIndex else 0,
+            taraweehCumulativeRakats = if (draft.isTaraweeh) draft.taraweehCumulativeRakats else 0,
         )
 
         val appCtx = context.applicationContext
@@ -148,6 +151,9 @@ object WearSyncManager {
         timestampMillis: Long,
         correctionEvents: List<CorrectionEvent>,
         calibrationProfile: CalibrationProfile?,
+        masbuqOffset: Int = 0,
+        taraweehSetNumber: Int = 0,
+        taraweehCumulativeRakats: Int = 0,
     ): SyncedSessionPayload = SyncedSessionPayload(
         sessionId = sessionId,
         sequenceNumber = sequenceNumber,
@@ -163,6 +169,9 @@ object WearSyncManager {
         timestampMillis = timestampMillis,
         correctionEvents = correctionEvents,
         calibrationProfile = calibrationProfile,
+        masbuqOffset = masbuqOffset,
+        taraweehSetNumber = taraweehSetNumber,
+        taraweehCumulativeRakats = taraweehCumulativeRakats,
     ).withComputedChecksum()
 
     /**
@@ -209,6 +218,8 @@ object WearSyncManager {
         confidence: CounterConfidence,
         isActive: Boolean,
         nowMs: Long = System.currentTimeMillis(),
+        taraweehSetNumber: Int = 0,
+        taraweehCumulativeRakats: Int = 0,
     ) {
         val appCtx = context.applicationContext
         val payload = LiveMirrorPayload(
@@ -222,6 +233,8 @@ object WearSyncManager {
             confidenceKey = confidence.name,
             isActive = isActive,
             updatedAtMs = nowMs,
+            taraweehSetNumber = taraweehSetNumber,
+            taraweehCumulativeRakats = taraweehCumulativeRakats,
         )
         ioExecutor.execute {
             try {
@@ -254,16 +267,20 @@ object WearSyncManager {
     }
 
     /**
-     * Transfers an opt-in recorded debug CSV file to Phone over ChannelClient (`/rakaat/debug_trace/<id>`).
-     * Local files remain on Watch until Phone acknowledges via [handleDebugTraceAck].
+     * Transfers an opt-in recorded debug CSV + companion `.meta.json` file to Phone over ChannelClient
+     * (`/rakaat/debug_trace/<uuid>` and `/rakaat/debug_trace/<uuid>.meta.json`).
+     * Local files remain on Watch until Phone acknowledges with a verified SHA-256 via [handleDebugTraceAck].
      */
     fun transferDebugTraceBestEffort(
         context: Context,
         filesDir: File,
         sessionUuid: String,
     ) {
-        val csvFile = File(File(filesDir, "debug_recordings"), "$sessionUuid.csv")
+        if (!isSafeSessionUuid(sessionUuid)) return
+        val recDir = File(filesDir, "debug_recordings")
+        val csvFile = File(recDir, "$sessionUuid.csv")
         if (!csvFile.isFile) return
+        val metaFile = File(recDir, "$sessionUuid.meta.json")
         val appCtx = context.applicationContext
 
         ioExecutor.execute {
@@ -271,28 +288,21 @@ object WearSyncManager {
                 Wearable.getNodeClient(appCtx).connectedNodes.addOnSuccessListener { nodes ->
                     val targetNode = nodes.firstOrNull() ?: return@addOnSuccessListener
                     val channelClient = Wearable.getChannelClient(appCtx)
-                    channelClient.openChannel(
-                        targetNode.id,
-                        WearDataLayerPaths.debugTracePath(sessionUuid),
-                    ).addOnSuccessListener { channel ->
-                        channelClient.getOutputStream(channel)
-                            .addOnSuccessListener { out ->
-                                ioExecutor.execute {
-                                    try {
-                                        out.use { stream ->
-                                            csvFile.inputStream().use { input -> input.copyTo(stream) }
-                                        }
-                                    } catch (_: Throwable) {
-                                        // Keep local CSV untouched until acknowledged
-                                    } finally {
-                                        channelClient.close(channel)
-                                    }
-                                }
-                            }
-                            .addOnFailureListener {
-                                channelClient.close(channel)
-                            }
+                    // Upload companion metadata first (if present) so Phone has context alongside CSV
+                    if (metaFile.isFile) {
+                        streamFileOverChannel(
+                            channelClient = channelClient,
+                            nodeId = targetNode.id,
+                            channelPath = WearDataLayerPaths.debugTracePath("$sessionUuid.meta.json"),
+                            sourceFile = metaFile,
+                        )
                     }
+                    streamFileOverChannel(
+                        channelClient = channelClient,
+                        nodeId = targetNode.id,
+                        channelPath = WearDataLayerPaths.debugTracePath(sessionUuid),
+                        sourceFile = csvFile,
+                    )
                 }
             } catch (_: Throwable) {
                 // Best-effort only
@@ -300,24 +310,49 @@ object WearSyncManager {
         }
     }
 
+    private fun streamFileOverChannel(
+        channelClient: com.google.android.gms.wearable.ChannelClient,
+        nodeId: String,
+        channelPath: String,
+        sourceFile: File,
+    ) {
+        channelClient.openChannel(nodeId, channelPath).addOnSuccessListener { channel ->
+            channelClient.getOutputStream(channel)
+                .addOnSuccessListener { out ->
+                    ioExecutor.execute {
+                        try {
+                            out.use { stream ->
+                                sourceFile.inputStream().use { input -> input.copyTo(stream) }
+                            }
+                        } catch (_: Throwable) {
+                            // Keep local file untouched until acknowledged
+                        } finally {
+                            channelClient.close(channel)
+                        }
+                    }
+                }
+                .addOnFailureListener {
+                    channelClient.close(channel)
+                }
+        }
+    }
+
     /**
      * Auto-deletes transferred debug CSV + meta files on Watch after receiving Phone's ack payload.
-     * Verifies optional SHA-256 checksum when provided by Phone before deleting.
+     * Strictly requires a non-blank SHA-256 checksum matching the local CSV before deleting.
      */
     fun handleDebugTraceAck(filesDir: File, ack: DebugTraceAckPayload): Boolean {
         val uuid = ack.sessionUuid
-        if (uuid.isBlank() || uuid.contains('/') || uuid.contains('\\') || uuid.contains("..")) {
+        if (!isSafeSessionUuid(uuid) || ack.sha256Checksum.isBlank()) {
             return false
         }
         val dir = File(filesDir, "debug_recordings")
         val csvFile = File(dir, "$uuid.csv")
         val metaFile = File(dir, "$uuid.meta.json")
         if (!csvFile.isFile) return false
-        if (ack.sha256Checksum.isNotBlank()) {
-            val actualHash = Sha256.hex(csvFile.readBytes())
-            if (!actualHash.equals(ack.sha256Checksum, ignoreCase = true)) {
-                return false
-            }
+        val actualHash = Sha256.hex(csvFile.readBytes())
+        if (!actualHash.equals(ack.sha256Checksum.trim(), ignoreCase = true)) {
+            return false
         }
         val deletedCsv = csvFile.delete()
         if (metaFile.isFile) {
@@ -325,6 +360,13 @@ object WearSyncManager {
         }
         return deletedCsv
     }
+
+    internal fun isSafeSessionUuid(uuid: String): Boolean =
+        uuid.isNotBlank() &&
+            !uuid.contains('/') &&
+            !uuid.contains('\\') &&
+            !uuid.contains("..") &&
+            uuid.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
     private fun buildCalibrationProfile(record: WearCalibrationRecord?): CalibrationProfile? {
         if (record == null) return null
@@ -336,6 +378,7 @@ object WearSyncManager {
             wristSide = record.wristSide,
             crownOrientation = record.crownOrientation,
             handStyle = record.anchors.handStyle,
+            anchors = record.anchors,
         )
     }
 }

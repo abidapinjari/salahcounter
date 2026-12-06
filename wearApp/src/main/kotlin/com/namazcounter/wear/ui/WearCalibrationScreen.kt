@@ -5,6 +5,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -144,146 +148,196 @@ fun WearCalibrationScreen(
             onDispose { }
         } else {
             val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-            var gx = 0f; var gy = 9.81f; var gz = 0f
-            var ax = 0f; var ay = 0f; var az = 0f
-            var wx = 0f; var wy = 0f; var wz = 0f
-            var gravityInit = false
-            val hasGravity = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) != null
-
-            val checkEngine = if (stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK && readyAnchors != null) {
-                WatchPrayerRecognitionEngine(
-                    config = SessionConfig(
-                        prayer = Prayer("cal_check", "Calibration Check", 2),
-                        captureSource = CaptureSource.WATCH_WRIST,
-                        wristSide = wrist,
-                        crownOrientation = crown,
-                        handStyle = handStyle,
-                    ),
-                    anchors = readyAnchors!!,
-                )
+            val gSensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            if (sm == null || gSensor == null) {
+                holdError = strings.sensorMissingError
+                isHolding = false
+                onDispose { }
             } else {
-                null
-            }
+                val mainHandler = Handler(Looper.getMainLooper())
+                val sensorThread = HandlerThread("WearCalibrationSensorThread", Process.THREAD_PRIORITY_MORE_FAVORABLE).apply {
+                    start()
+                }
+                val bgHandler = Handler(sensorThread.looper)
 
-            if (stage == CalibrationStage.CAPTURE_HOLD && isHolding) {
-                val targetPosture = CALIBRATION_POSTURES[postureIndex]
-                val nowMs = SystemClock.elapsedRealtimeNanos() / 1_000_000L
-                calibrationSession.startPosture(targetPosture, nowMs)
-            }
+                var disposed = false
+                var gx = 0f; var gy = 9.81f; var gz = 0f
+                var ax = 0f; var ay = 0f; var az = 0f
+                var wx = 0f; var wy = 0f; var wz = 0f
+                var gravityInit = false
+                var lastUiProgressPostMs = 0L
+                val hasGravity = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) != null
 
-            val listener = object : SensorEventListener {
-                override fun onSensorChanged(event: SensorEvent) {
-                    when (event.sensor.type) {
-                        Sensor.TYPE_LINEAR_ACCELERATION -> {
-                            ax = event.values[0]; ay = event.values[1]; az = event.values[2]
-                            return
-                        }
-                        Sensor.TYPE_GYROSCOPE -> {
-                            wx = event.values[0]; wy = event.values[1]; wz = event.values[2]
-                            return
-                        }
-                        Sensor.TYPE_GRAVITY -> {
-                            gx = event.values[0]; gy = event.values[1]; gz = event.values[2]
-                        }
-                        Sensor.TYPE_ACCELEROMETER -> {
-                            if (hasGravity) return
-                            if (!gravityInit) {
-                                gx = event.values[0]; gy = event.values[1]; gz = event.values[2]
-                                gravityInit = true
-                            } else {
-                                gx = 0.8f * gx + 0.2f * event.values[0]
-                                gy = 0.8f * gy + 0.2f * event.values[1]
-                                gz = 0.8f * gz + 0.2f * event.values[2]
-                            }
-                        }
-                        else -> return
-                    }
+                val checkEngine = if (stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK && readyAnchors != null) {
+                    WatchPrayerRecognitionEngine(
+                        config = SessionConfig(
+                            prayer = Prayer("cal_check", "Calibration Check", 2),
+                            captureSource = CaptureSource.WATCH_WRIST,
+                            wristSide = wrist,
+                            crownOrientation = crown,
+                            handStyle = handStyle,
+                        ),
+                        anchors = readyAnchors!!,
+                    )
+                } else {
+                    null
+                }
 
+                if (stage == CalibrationStage.CAPTURE_HOLD && isHolding) {
+                    val targetPosture = CALIBRATION_POSTURES[postureIndex]
                     val nowMs = SystemClock.elapsedRealtimeNanos() / 1_000_000L
+                    calibrationSession.startPosture(targetPosture, nowMs)
+                }
 
-                    if (stage == CalibrationStage.CAPTURE_HOLD && isHolding) {
-                        val status = calibrationSession.addSample(
-                            gx = gx, gy = gy, gz = gz,
-                            ax = ax, ay = ay, az = az,
-                            wx = wx, wy = wy, wz = wz,
-                            nowMs = nowMs,
-                        )
-                        holdElapsedMs = status.elapsedMs
-                        holdInTrim = status.inEntryTrim
+                var holdFinishedOnBg = false
 
-                        // Complete once 7s hold (within 6-8s window) is reached
-                        if (status.elapsedMs >= 7_000L) {
-                            isHolding = false
-                            when (val res = calibrationSession.finishPosture(nowMs)) {
-                                is PostureCalibrationResult.Accepted -> {
-                                    holdError = null
-                                    WearHapticEngine.vibratePattern(context, WearHapticEngine.calibrationAcceptWaveform())
-                                    if (postureIndex + 1 < CALIBRATION_POSTURES.size) {
-                                        postureIndex += 1
-                                        holdElapsedMs = 0L
-                                    } else {
-                                        when (val finalResult = calibrationSession.finalize()) {
-                                            is CalibrationSessionResult.Ready -> {
-                                                readyAnchors = finalResult.anchors
-                                                readyMinSepDeg = finalResult.minPairSeparationDeg
-                                                checkCompletedRakats = 0
-                                                checkCurrentPosture = PostureLabel.UNKNOWN
-                                                stage = CalibrationStage.GUIDED_2_RAKAAH_CHECK
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        if (disposed) return
+                        when (event.sensor.type) {
+                            Sensor.TYPE_LINEAR_ACCELERATION -> {
+                                ax = event.values[0]; ay = event.values[1]; az = event.values[2]
+                                return
+                            }
+                            Sensor.TYPE_GYROSCOPE -> {
+                                wx = event.values[0]; wy = event.values[1]; wz = event.values[2]
+                                return
+                            }
+                            Sensor.TYPE_GRAVITY -> {
+                                gx = event.values[0]; gy = event.values[1]; gz = event.values[2]
+                            }
+                            Sensor.TYPE_ACCELEROMETER -> {
+                                if (hasGravity) return
+                                if (!gravityInit) {
+                                    gx = event.values[0]; gy = event.values[1]; gz = event.values[2]
+                                    gravityInit = true
+                                } else {
+                                    gx = 0.8f * gx + 0.2f * event.values[0]
+                                    gy = 0.8f * gy + 0.2f * event.values[1]
+                                    gz = 0.8f * gz + 0.2f * event.values[2]
+                                }
+                            }
+                            else -> return
+                        }
+
+                        val nowMs = SystemClock.elapsedRealtimeNanos() / 1_000_000L
+
+                        if (stage == CalibrationStage.CAPTURE_HOLD && !holdFinishedOnBg) {
+                            val status = calibrationSession.addSample(
+                                gx = gx, gy = gy, gz = gz,
+                                ax = ax, ay = ay, az = az,
+                                wx = wx, wy = wy, wz = wz,
+                                nowMs = nowMs,
+                            )
+
+                            if (nowMs - lastUiProgressPostMs >= 100L || status.elapsedMs >= 7_000L) {
+                                lastUiProgressPostMs = nowMs
+                                val elapsedSnapshot = status.elapsedMs
+                                val trimSnapshot = status.inEntryTrim
+                                mainHandler.post {
+                                    if (!disposed) {
+                                        holdElapsedMs = elapsedSnapshot
+                                        holdInTrim = trimSnapshot
+                                    }
+                                }
+                            }
+
+                            // Complete once 7s hold (within 6-8s window) is reached
+                            if (status.elapsedMs >= 7_000L) {
+                                holdFinishedOnBg = true
+                                val res = calibrationSession.finishPosture(nowMs)
+                                val finalResult = if (res is PostureCalibrationResult.Accepted &&
+                                    postureIndex + 1 >= CALIBRATION_POSTURES.size
+                                ) {
+                                    calibrationSession.finalize()
+                                } else {
+                                    null
+                                }
+                                mainHandler.post {
+                                    if (disposed) return@post
+                                    isHolding = false
+                                    when (res) {
+                                        is PostureCalibrationResult.Accepted -> {
+                                            holdError = null
+                                            WearHapticEngine.vibratePattern(context, WearHapticEngine.calibrationAcceptWaveform())
+                                            if (postureIndex + 1 < CALIBRATION_POSTURES.size) {
+                                                postureIndex += 1
+                                                holdElapsedMs = 0L
+                                            } else {
+                                                when (finalResult) {
+                                                    is CalibrationSessionResult.Ready -> {
+                                                        readyAnchors = finalResult.anchors
+                                                        readyMinSepDeg = finalResult.minPairSeparationDeg
+                                                        checkCompletedRakats = 0
+                                                        checkCurrentPosture = PostureLabel.UNKNOWN
+                                                        stage = CalibrationStage.GUIDED_2_RAKAAH_CHECK
+                                                    }
+                                                    is CalibrationSessionResult.Rejected -> {
+                                                        WearHapticEngine.vibratePattern(
+                                                            context,
+                                                            WearHapticEngine.calibrationRejectWaveform(),
+                                                        )
+                                                        separationWarning = finalResult.reason
+                                                        stage = CalibrationStage.SEPARATION_ERROR
+                                                    }
+                                                    null -> Unit
+                                                }
                                             }
-                                            is CalibrationSessionResult.Rejected -> {
-                                                WearHapticEngine.vibratePattern(
-                                                    context,
-                                                    WearHapticEngine.calibrationRejectWaveform(),
-                                                )
-                                                separationWarning = finalResult.reason
-                                                stage = CalibrationStage.SEPARATION_ERROR
-                                            }
+                                        }
+                                        is PostureCalibrationResult.Rejected -> {
+                                            WearHapticEngine.vibratePattern(
+                                                context,
+                                                WearHapticEngine.calibrationRejectWaveform(),
+                                            )
+                                            holdError = res.reason
+                                            holdElapsedMs = 0L
                                         }
                                     }
                                 }
-                                is PostureCalibrationResult.Rejected -> {
-                                    WearHapticEngine.vibratePattern(
-                                        context,
-                                        WearHapticEngine.calibrationRejectWaveform(),
-                                    )
-                                    holdError = res.reason
-                                    holdElapsedMs = 0L
+                            }
+                        } else if (stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK && checkEngine != null) {
+                            val step = checkEngine.processSample(
+                                gx = gx, gy = gy, gz = gz,
+                                ax = ax, ay = ay, az = az,
+                                wx = wx, wy = wy, wz = wz,
+                                nowMs = nowMs,
+                            )
+                            val completed = step.snapshot.counter.completed
+                            val stableLabel = step.snapshot.stableLabel
+                            val rakatJustDone = step.rakatCompleted
+                            if (rakatJustDone || step.postureChanged || nowMs - lastUiProgressPostMs >= 150L) {
+                                lastUiProgressPostMs = nowMs
+                                mainHandler.post {
+                                    if (!disposed) {
+                                        checkCompletedRakats = completed
+                                        checkCurrentPosture = stableLabel
+                                        if (rakatJustDone) {
+                                            WearHapticEngine.vibratePattern(context, WearHapticEngine.calibrationAcceptWaveform())
+                                        }
+                                    }
                                 }
                             }
                         }
-                    } else if (stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK && checkEngine != null) {
-                        val step = checkEngine.processSample(
-                            gx = gx, gy = gy, gz = gz,
-                            ax = ax, ay = ay, az = az,
-                            wx = wx, wy = wy, wz = wz,
-                            nowMs = nowMs,
-                        )
-                        checkCompletedRakats = step.snapshot.counter.completed
-                        checkCurrentPosture = step.snapshot.stableLabel
-                        if (step.rakatCompleted) {
-                            WearHapticEngine.vibratePattern(context, WearHapticEngine.calibrationAcceptWaveform())
-                        }
                     }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
                 }
 
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-            }
-
-            if (sm != null) {
-                val periodUs = 20_000 // 50 Hz calibration sampling
-                val gSensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
-                    ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-                gSensor?.let { sm.registerListener(listener, it, periodUs, 0) }
+                val periodUs = 20_000 // 50 Hz calibration sampling on background HandlerThread
+                sm.registerListener(listener, gSensor, periodUs, 0, bgHandler)
                 sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let {
-                    sm.registerListener(listener, it, periodUs, 0)
+                    sm.registerListener(listener, it, periodUs, 0, bgHandler)
                 }
                 sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
-                    sm.registerListener(listener, it, periodUs, 0)
+                    sm.registerListener(listener, it, periodUs, 0, bgHandler)
                 }
-            }
 
-            onDispose {
-                sm?.unregisterListener(listener)
+                onDispose {
+                    disposed = true
+                    sm.unregisterListener(listener)
+                    sensorThread.quitSafely()
+                }
             }
         }
     }
@@ -451,7 +505,7 @@ fun WearCalibrationScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         if (isHolding) {
                             Text(
-                                text = "${sec}s / 7s",
+                                text = strings.ltrToken("${sec}${strings.secondsShort} / 7${strings.secondsShort}"),
                                 fontSize = 30.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (holdInTrim) WearPalette.WarningAmber else WearPalette.CompletedEmerald,

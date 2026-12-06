@@ -48,14 +48,16 @@ fun WearAppRoot(
     onCycleLanguage: () -> Unit,
     onToggleWrist: () -> Unit,
     onToggleCrown: () -> Unit,
+    onCycleHandStyle: () -> Unit,
     onToggleDebugRecorder: (Boolean) -> Unit,
+    onDeleteAllWatchData: () -> Unit,
 ) {
     val route = state.nav.currentRoute
-    val isW3Locked = state.nav.isBackLocked
+    val isRouteBackLocked = state.nav.isBackLocked
 
-    // Intercept system Back button: strictly locked on W3, pops stack cleanly on W2/W4/W6/W7/W8
-    BackHandler(enabled = isW3Locked || route != WearRoute.W1_PICKER) {
-        if (!isW3Locked) {
+    // Intercept system Back button: strictly locked on W3/W4/W7, pops stack on W2/W5/W6/W8, allows clean exit on W1
+    BackHandler(enabled = isRouteBackLocked || route != WearRoute.W1_PICKER) {
+        if (!isRouteBackLocked) {
             onBackOrSwipeDismiss()
         }
     }
@@ -67,7 +69,7 @@ fun WearAppRoot(
                     .fillMaxSize()
                     .background(WearPalette.OledBlack),
             ) {
-                val canSwipeBack = !isW3Locked && (
+                val canSwipeBack = !isRouteBackLocked && (
                     route == WearRoute.W2_PRECHECK ||
                         route == WearRoute.W6_CALIBRATION ||
                         route == WearRoute.W8_SETTINGS
@@ -85,7 +87,6 @@ fun WearAppRoot(
                             onAdjustCustomRakats = onAdjustCustomRakats,
                             onOpenCalibration = onOpenCalibration,
                             onOpenSettings = onOpenSettings,
-                            onToggleDebugRecorder = onToggleDebugRecorder,
                         )
 
                         WearRoute.W2_PRECHECK -> {
@@ -107,7 +108,6 @@ fun WearAppRoot(
                                     onAdjustCustomRakats = onAdjustCustomRakats,
                                     onOpenCalibration = onOpenCalibration,
                                     onOpenSettings = onOpenSettings,
-                                    onToggleDebugRecorder = onToggleDebugRecorder,
                                 )
                             }
                         }
@@ -138,7 +138,6 @@ fun WearAppRoot(
                                     onAdjustCustomRakats = onAdjustCustomRakats,
                                     onOpenCalibration = onOpenCalibration,
                                     onOpenSettings = onOpenSettings,
-                                    onToggleDebugRecorder = onToggleDebugRecorder,
                                 )
                             }
                         }
@@ -173,7 +172,6 @@ fun WearAppRoot(
                                     onAdjustCustomRakats = onAdjustCustomRakats,
                                     onOpenCalibration = onOpenCalibration,
                                     onOpenSettings = onOpenSettings,
-                                    onToggleDebugRecorder = onToggleDebugRecorder,
                                 )
                             }
                         }
@@ -186,6 +184,9 @@ fun WearAppRoot(
                             onCycleLanguage = onCycleLanguage,
                             onToggleWrist = onToggleWrist,
                             onToggleCrown = onToggleCrown,
+                            onCycleHandStyle = onCycleHandStyle,
+                            onToggleDebugRecorder = onToggleDebugRecorder,
+                            onDeleteAllWatchData = onDeleteAllWatchData,
                         )
                     }
                 }

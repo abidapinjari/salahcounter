@@ -42,39 +42,27 @@ class WearCommandListenerService : WearableListenerService() {
                     json.decodeFromString<LaunchWatchCommand>(messageEvent.data.decodeToString())
                 } catch (_: Throwable) {
                     null
-                }
-                if (cmd != null) {
-                    val prayer = Prayers.all.firstOrNull { it.id == cmd.prayerId }
-                        ?.copy(rakats = cmd.targetRakats.coerceIn(1, 12))
-                        ?: Prayer(cmd.prayerId, cmd.prayerName, cmd.targetRakats.coerceIn(1, 12))
-                    val selection = PrayerSelection(
-                        prayer = prayer,
-                        masbuqOffset = cmd.masbuqOffset.coerceIn(0, 3),
-                        isTaraweeh = prayer.id == "taraweeh",
-                        taraweehSetSize = prayer.rakats,
-                    )
-                    val shouldStartImmediately = WearSessionCoordinator.onSelectPrayerFromW1(selection)
-                    if (shouldStartImmediately) {
-                        val current = WearSessionCoordinator.state.value
-                        val recordCsv = current.debugRecorderEnabled && current.debugRecorderAvailable
-                        WearPrayerSensorService.start(
-                            context = this,
-                            prayer = selection.prayer,
-                            masbuqOffset = selection.masbuqOffset,
-                            isTaraweeh = selection.isTaraweeh,
-                            taraweehSetIndex = selection.taraweehSetIndex,
-                            recordCsv = recordCsv,
-                        )
-                    }
-                }
-                launchWatchActivity()
+                } ?: return
+                val targetRakats = cmd.targetRakats.coerceIn(1, 20)
+                val prayer = Prayers.all.firstOrNull { it.id == cmd.prayerId }
+                    ?.copy(rakats = targetRakats)
+                    ?: Prayer(cmd.prayerId, cmd.prayerName.ifBlank { "Prayer" }, targetRakats)
+                val selection = PrayerSelection(
+                    prayer = prayer,
+                    masbuqOffset = cmd.masbuqOffset.coerceIn(0, (targetRakats - 1).coerceAtLeast(0)),
+                    isTaraweeh = prayer.id == "taraweeh",
+                    taraweehSetSize = targetRakats,
+                )
+                val shouldStartImmediately = WearSessionCoordinator.onSelectPrayerFromW1(selection)
+                // Hand off Quick Start FGS launch to foreground WearMainActivity (avoids API 31+ background FGS restriction)
+                launchWatchActivity(autoStartQuick = shouldStartImmediately)
             }
             WearDataLayerPaths.CALIBRATION_COACH_PATH -> {
                 if (shouldIgnoreRemoteCommand(WearSessionCoordinator.state.value)) {
                     return
                 }
                 WearSessionCoordinator.openCalibration()
-                launchWatchActivity()
+                launchWatchActivity(autoStartQuick = false)
             }
             WearDataLayerPaths.DEBUG_TRACE_ACK_PATH -> {
                 val ack = try {
@@ -90,9 +78,12 @@ class WearCommandListenerService : WearableListenerService() {
         }
     }
 
-    private fun launchWatchActivity() {
+    private fun launchWatchActivity(autoStartQuick: Boolean) {
         val intent = Intent(this, WearMainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (autoStartQuick) {
+                putExtra(WearMainActivity.EXTRA_AUTO_START_QUICK, true)
+            }
         }
         startActivity(intent)
     }
@@ -100,13 +91,15 @@ class WearCommandListenerService : WearableListenerService() {
     companion object {
         /**
          * Returns `true` when remote Phone launch/calibration commands MUST be ignored so they never
-         * overwrite an in-progress prayer (W3), an unreviewed prayer draft (W4), or a recovery modal (W7).
+         * overwrite an in-progress prayer (W3), an unreviewed prayer draft (W4), an active calibration (W6),
+         * or a recovery modal (W7).
          */
         fun shouldIgnoreRemoteCommand(state: WearSessionUiState): Boolean {
             if (state.isTracking) return true
             return when (state.nav.currentRoute) {
                 WearRoute.W3_ACTIVE,
                 WearRoute.W4_REVIEW,
+                WearRoute.W6_CALIBRATION,
                 WearRoute.W7_INTERRUPTION,
                 -> true
                 else -> false

@@ -19,9 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,22 +39,17 @@ import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
-import androidx.wear.compose.material.Switch
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
-import androidx.wear.compose.material.ToggleChip
-import androidx.wear.compose.material.ToggleChipDefaults
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.Prayers
-import com.namazcounter.wear.R
 import com.namazcounter.wear.session.PrayerSelection
 import com.namazcounter.wear.session.WearSessionUiState
 
 /**
  * W1: Rotary-scrollable Prayer Picker on pure `#000000` OLED canvas (`>= 48.dp` targets).
  * Includes Quick Start, Fajr, Dhuhr, Asr, Maghrib, Isha, Witr (1/3), Taraweeh (2/4 sets),
- * Custom (1–12), Masbuq offset (+0/+1/+2/+3), Calibrate & Settings chips, Janazah unsupported note,
- * and gated Stage 1 Debug CSV recorder toggle.
+ * Custom (1–12), Masbuq offset (+0/+1/+2/+3), Calibrate & Settings chips, and Janazah unsupported note.
  */
 @OptIn(ExperimentalWearFoundationApi::class)
 @Composable
@@ -70,7 +62,6 @@ fun WearPrayerPickerScreen(
     onAdjustCustomRakats: (Int) -> Unit,
     onOpenCalibration: () -> Unit,
     onOpenSettings: () -> Unit,
-    onToggleDebugRecorder: (Boolean) -> Unit,
 ) {
     val strings = LocalWearStrings.current
     val listState = rememberScalingLazyListState()
@@ -83,8 +74,16 @@ fun WearPrayerPickerScreen(
         Prayers.all[3], // Maghrib 3
         Prayers.all[4], // Isha 4
     )
-    val lastPrayer = Prayers.all.firstOrNull { it.id == state.settings.lastPrayerId }
-        ?: fardPrayers.first()
+    val lastPrayer = when {
+        state.settings.lastPrayerId == "witr" ->
+            Prayers.all.first { it.id == "witr" }.copy(rakats = state.settings.witrRakats)
+        state.settings.lastPrayerId == "taraweeh" ->
+            Prayers.all.first { it.id == "taraweeh" }.copy(rakats = state.settings.taraweehSetSize)
+        state.settings.lastPrayerId.startsWith("custom_") ->
+            Prayers.custom(state.settings.customRakats)
+        else -> Prayers.all.firstOrNull { it.id == state.settings.lastPrayerId }
+            ?: fardPrayers.first()
+    }
 
     Scaffold(
         timeText = { TimeText() },
@@ -466,54 +465,6 @@ fun WearPrayerPickerScreen(
                         )
                     },
                 )
-            }
-
-            // Stage 1 labeled CSV recorder toggle — strictly gated behind BuildConfig.DEBUG / internal beta (OFF by default)
-            if (state.debugRecorderAvailable) {
-                item {
-                    val subtitle = if (state.savedRecordingsCount > 0) {
-                        "${stringResource(R.string.wear_debug_recorder_subtitle)} • ${
-                            stringResource(R.string.wear_saved_recordings, state.savedRecordingsCount)
-                        }"
-                    } else {
-                        stringResource(R.string.wear_debug_recorder_subtitle)
-                    }
-                    ToggleChip(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("wear_debug_csv_toggle"),
-                        checked = state.debugRecorderEnabled,
-                        onCheckedChange = onToggleDebugRecorder,
-                        label = {
-                            Text(
-                                text = stringResource(R.string.wear_debug_recorder_title),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        secondaryLabel = {
-                            Text(
-                                text = subtitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        toggleControl = {
-                            Switch(
-                                checked = state.debugRecorderEnabled,
-                                enabled = true,
-                                modifier = Modifier.semantics {
-                                    contentDescription = "Toggle debug CSV recorder"
-                                },
-                            )
-                        },
-                        colors = ToggleChipDefaults.toggleChipColors(
-                            checkedStartBackgroundColor = WearPalette.SurfaceElevated,
-                            checkedEndBackgroundColor = WearPalette.CyanDeep,
-                        ),
-                    )
-                }
             }
 
             // Janazah unsupported informative note

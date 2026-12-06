@@ -72,6 +72,7 @@ fun TrackingModeSelectorBar(
     onSelectWatch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -120,6 +121,12 @@ fun TrackingModeSelectorBar(
                     TrackingMode.POCKET_TROUSER -> "👖"
                     TrackingMode.PRAYER_MAT -> "🕌"
                 }
+                val modeShortLabel = when (mode) {
+                    TrackingMode.CAMERA -> strings.modeCameraShort
+                    TrackingMode.POCKET_CHEST -> strings.modeChestShort
+                    TrackingMode.POCKET_TROUSER -> strings.modeTrouserShort
+                    TrackingMode.PRAYER_MAT -> strings.modeMatShort
+                }
 
                 Box(
                     modifier = Modifier
@@ -133,7 +140,7 @@ fun TrackingModeSelectorBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "$icon ${mode.shortLabel}",
+                        text = "$icon $modeShortLabel",
                         fontSize = 10.5.sp,
                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                         color = textColor,
@@ -171,7 +178,7 @@ fun TrackingModeSelectorBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "⌚ Watch",
+                        text = "⌚ ${strings.modeWatchShort}",
                         fontSize = 10.5.sp,
                         fontWeight = if (isWatchSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                         color = textColor,
@@ -182,13 +189,13 @@ fun TrackingModeSelectorBar(
         }
 
         val hintText = if (isWatchSelected) {
-            "Wear OS Watch • Standalone wrist tracking + companion sync"
+            strings.modeHintWatch
         } else {
             when (selectedMode) {
-                TrackingMode.CAMERA -> "Camera Vision + Motion & Screen-Check Guard"
-                TrackingMode.POCKET_CHEST -> "Shirt Pocket • Runs even with screen locked"
-                TrackingMode.POCKET_TROUSER -> "Trouser Pocket • Runs even with screen locked"
-                TrackingMode.PRAYER_MAT -> "Phone flat on mat • Proximity + Light + Gravity"
+                TrackingMode.CAMERA -> strings.modeHintCamera
+                TrackingMode.POCKET_CHEST -> strings.modeHintChest
+                TrackingMode.POCKET_TROUSER -> strings.modeHintTrouser
+                TrackingMode.PRAYER_MAT -> strings.modeHintMat
             }
         }
 
@@ -298,6 +305,7 @@ fun CameraGuardBanner(
                 }
 
                 if (guard.suggestPocketMode) {
+                    val strings = LocalAppStrings.current
                     Box(
                         modifier = Modifier
                             .testTag("switch_to_pocket_button")
@@ -308,7 +316,7 @@ fun CameraGuardBanner(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "Pocket Mode",
+                            text = strings.guardSwitchPocket,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AppTheme.AccentEmerald
@@ -356,6 +364,7 @@ fun SensorSessionBackdrop(
     onOpenDebug: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     val ringProgress by animateFloatAsState(
         targetValue = if (status.isCalibrated) 1f else status.calibrationProgress.coerceIn(0.08f, 1f),
         animationSpec = tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
@@ -415,7 +424,7 @@ fun SensorSessionBackdrop(
                                 color = if (status.isWalkingRejected) AppTheme.AccentAmber else AppTheme.ElectricBlueTop
                             )
                             Text(
-                                text = if (mode == TrackingMode.PRAYER_MAT) "MAT READY" else "${status.tiltFromBaselineDeg.toInt()}°",
+                                text = if (mode == TrackingMode.PRAYER_MAT) strings.sensorMatReady else "${status.tiltFromBaselineDeg.toInt()}°",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = AppTheme.TextPrimary
@@ -428,7 +437,7 @@ fun SensorSessionBackdrop(
                                 color = AppTheme.ElectricBlueTop
                             )
                             Text(
-                                text = if (mode == TrackingMode.PRAYER_MAT) "PLACE FLAT" else "CALIBRATING",
+                                text = if (mode == TrackingMode.PRAYER_MAT) strings.sensorPlaceFlat else strings.sensorCalibrating,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.TextSecondary,
@@ -439,8 +448,14 @@ fun SensorSessionBackdrop(
                 }
 
                 // Mode Title + Live Sensor Status Hint
+                val modeTitle = when (mode) {
+                    TrackingMode.CAMERA -> strings.modeCameraShort
+                    TrackingMode.POCKET_CHEST -> strings.modeChestShort
+                    TrackingMode.POCKET_TROUSER -> strings.modeTrouserShort
+                    TrackingMode.PRAYER_MAT -> strings.modeMatShort
+                }
                 Text(
-                    text = mode.label,
+                    text = modeTitle,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = AppTheme.TextPrimary
@@ -448,9 +463,9 @@ fun SensorSessionBackdrop(
                 Text(
                     text = status.statusHint.ifEmpty {
                         if (mode == TrackingMode.PRAYER_MAT) {
-                            "Place phone flat face-up near the top of your prayer mat"
+                            strings.sensorMatDefaultHint
                         } else {
-                            "Place phone in pocket and stand still for 2 seconds"
+                            strings.sensorPocketDefaultHint
                         }
                     },
                     fontSize = 12.5.sp,
@@ -466,26 +481,30 @@ fun SensorSessionBackdrop(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TelemetryPill(
-                        label = "${status.activeSensorCount} Sensors",
+                        label = strings.sensorActiveCount.replace("%d", status.activeSensorCount.toString()),
                         accent = if (status.isModeBlocked) AppTheme.AccentRose else AppTheme.ElectricBlueTop
                     )
                     if (mode.isPocket) {
                         val pocketPct = (status.pocketDetection.confidence * 100f).toInt()
                         TelemetryPill(
-                            label = if (status.isPhoneEnclosed) "In Pocket $pocketPct%" else "Pocket $pocketPct%",
+                            label = if (status.isPhoneEnclosed) {
+                                strings.sensorInPocketPct.replace("%d", pocketPct.toString())
+                            } else {
+                                strings.sensorPocketPct.replace("%d", pocketPct.toString())
+                            },
                             accent = if (status.isPhoneEnclosed) AppTheme.AccentEmerald else AppTheme.SanctuaryGold
                         )
                         TelemetryPill(
-                            label = "🔒 Lock Ready",
+                            label = strings.sensorLockReady,
                             accent = AppTheme.AccentEmerald
                         )
                     } else {
                         TelemetryPill(
-                            label = if (status.isMatFlatAndStill) "Flat ✓" else "Tilt Flat",
+                            label = if (status.isMatFlatAndStill) strings.sensorFlatOk else strings.sensorTiltFlat,
                             accent = if (status.isMatFlatAndStill) AppTheme.AccentEmerald else AppTheme.AccentAmber
                         )
                         TelemetryPill(
-                            label = "🔒 Lock Ready",
+                            label = strings.sensorLockReady,
                             accent = AppTheme.AccentEmerald
                         )
                     }
@@ -515,7 +534,7 @@ fun SensorSessionBackdrop(
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "↺ Recalibrate",
+                            text = strings.sensorRecalibrate,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppTheme.TextPrimary
@@ -532,7 +551,7 @@ fun SensorSessionBackdrop(
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "📡 Debug",
+                            text = strings.sensorDebug,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppTheme.ElectricBlueTop
@@ -550,7 +569,7 @@ fun SensorSessionBackdrop(
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = "🔒 Shield",
+                                text = strings.sensorShield,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.ElectricBlueTop
@@ -596,6 +615,7 @@ fun PocketTouchLockShield(
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     var holding by remember { mutableStateOf(false) }
     var holdProgress by remember { mutableStateOf(0f) }
 
@@ -639,7 +659,7 @@ fun PocketTouchLockShield(
             modifier = Modifier.padding(32.dp)
         ) {
             Text(
-                text = "🔒 POCKET MODE ACTIVE",
+                text = strings.pocketShieldActive,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF38BDF8).copy(alpha = 0.75f),
@@ -714,13 +734,13 @@ fun PocketTouchLockShield(
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = if (holding) "Unlocking…" else "Hold 1.5s",
+                        text = if (holding) strings.pocketUnlocking else strings.pocketHoldToUnlock,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White.copy(alpha = 0.80f)
                     )
                     Text(
-                        text = "to unlock",
+                        text = strings.pocketToUnlock,
                         fontSize = 11.sp,
                         color = Color.White.copy(alpha = 0.45f)
                     )

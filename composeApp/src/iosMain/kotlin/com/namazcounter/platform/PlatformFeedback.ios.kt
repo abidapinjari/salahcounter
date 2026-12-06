@@ -22,6 +22,7 @@ actual object PlatformFeedback {
     }
 
     actual fun postureTransition(posture: Posture) {
+        if (!PhoneFeedbackPreferences.current().allowsHaptics) return
         val style = when (posture) {
             Posture.QIYAM -> UIImpactFeedbackStyle.UIImpactFeedbackStyleLight
             Posture.RUKU -> UIImpactFeedbackStyle.UIImpactFeedbackStyleMedium
@@ -39,6 +40,7 @@ actual object PlatformFeedback {
     }
 
     actual fun calibrated() {
+        if (!PhoneFeedbackPreferences.current().allowsHaptics) return
         runOnMain {
             try {
                 val gen = UINotificationFeedbackGenerator()
@@ -49,23 +51,35 @@ actual object PlatformFeedback {
     }
 
     actual fun rakatCounted() {
+        val mode = PhoneFeedbackPreferences.current()
+        if (!mode.allowsHaptics && !mode.allowsAudio) return
         runOnMain {
             try {
-                val gen = UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleHeavy)
-                gen.prepare()
-                gen.impactOccurred()
-                AudioServicesPlaySystemSound(1057u)
+                if (mode.allowsHaptics) {
+                    val gen = UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleHeavy)
+                    gen.prepare()
+                    gen.impactOccurred()
+                }
+                if (mode.allowsAudio) {
+                    AudioServicesPlaySystemSound(1057u)
+                }
             } catch (_: Throwable) {}
         }
     }
 
     actual fun prayerCompleted() {
+        val mode = PhoneFeedbackPreferences.current()
+        if (!mode.allowsHaptics && !mode.allowsAudio) return
         runOnMain {
             try {
-                val gen = UINotificationFeedbackGenerator()
-                gen.prepare()
-                gen.notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeSuccess)
-                AudioServicesPlaySystemSound(1025u)
+                if (mode.allowsHaptics) {
+                    val gen = UINotificationFeedbackGenerator()
+                    gen.prepare()
+                    gen.notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeSuccess)
+                }
+                if (mode.allowsAudio) {
+                    AudioServicesPlaySystemSound(1025u)
+                }
             } catch (_: Throwable) {}
         }
     }

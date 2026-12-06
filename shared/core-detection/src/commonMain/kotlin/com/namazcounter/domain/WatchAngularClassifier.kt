@@ -244,8 +244,9 @@ class WindowedMotionFeatures(
             val dy = gyBuf[pos] - rawMeanY
             val dz = gzBuf[pos] - rawMeanZ
             varSum += dx * dx + dy * dy + dz * dz
-            // Positive when accelerating opposite to gravity (rising upward)
-            vertAccSum += -(axBuf[pos] * unitX + ayBuf[pos] * unitY + azBuf[pos] * unitZ)
+            // Android TYPE_GRAVITY points UP (+9.81 m/s²), so upward-rise TYPE_LINEAR_ACCELERATION
+            // has a POSITIVE dot product with the canonical unit gravity vector.
+            vertAccSum += (axBuf[pos] * unitX + ayBuf[pos] * unitY + azBuf[pos] * unitZ)
             i++
         }
 
@@ -352,6 +353,8 @@ class CalibratedAngularClassifier(
         if (dJalsa < bestDeg) { bestDeg = dJalsa; bestLabel = PostureLabel.JALSA }
         lastBestAngleDeg = bestDeg
 
+        val calmEnough = features.accelRms <= maxEntryAccelRms && features.gyroRms <= maxEntryGyroRms
+
         // 1. Hysteresis hold check for current active posture (stay locked up to exitThresholdDeg = 32°)
         val currentDeg = when (currentLabel) {
             PostureLabel.QIYAM -> dQiyam
@@ -364,14 +367,21 @@ class CalibratedAngularClassifier(
             currentLabel != PostureLabel.TRANSITION &&
             currentDeg <= exitThresholdDeg
         ) {
-            lastAngleToCurrentDeg = currentDeg
-            lastConfidence = (1f - (currentDeg / exitThresholdDeg)).coerceIn(0.15f, 1f)
-            lastIsUpwardRise = false
-            return currentLabel
+            // Prevent 20°..31° hysteresis lock trap when calibrated anchors are close:
+            // allow calm transition if a distinct anchor is inside entry cone and much closer.
+            val distinctCloserAnchor = bestLabel != currentLabel &&
+                calmEnough &&
+                bestDeg <= entryThresholdDeg &&
+                bestDeg < currentDeg * 0.65f
+            if (!distinctCloserAnchor) {
+                lastAngleToCurrentDeg = currentDeg
+                lastConfidence = (1f - (currentDeg / exitThresholdDeg)).coerceIn(0.15f, 1f)
+                lastIsUpwardRise = false
+                return currentLabel
+            }
         }
 
         // 2. Entry check into closest posture (requires <= entryThresholdDeg = 25° and non-violent motion)
-        val calmEnough = features.accelRms <= maxEntryAccelRms && features.gyroRms <= maxEntryGyroRms
         if (bestDeg <= entryThresholdDeg && calmEnough) {
             currentLabel = bestLabel
             lastAngleToCurrentDeg = bestDeg
@@ -473,12 +483,15 @@ class CalibrationSession(
     private val maxStillnessVariance: Float = 0.04f,
     private val minAcceptedSamples: Int = 15,
     private val minAnchorSeparationDeg: Float = 20f,
+    private val minValidSpanMs: Long = 2_000L,
 ) {
     private val capturedAnchors = mutableMapOf<Posture, Vec3>()
 
     private var activePosture: Posture? = null
     private var captureStartMs: Long = -1L
     private var lastSampleMs: Long = -1L
+    private var firstAcceptedMs: Long = -1L
+    private var lastAcceptedMs: Long = -1L
     private var acceptedSamples = 0
     private var rejectedNoisySamples = 0
 
@@ -493,6 +506,8 @@ class CalibrationSession(
         activePosture = posture
         captureStartMs = nowMs
         lastSampleMs = nowMs
+        firstAcceptedMs = -1L
+        lastAcceptedMs = -1L
         acceptedSamples = 0
         rejectedNoisySamples = 0
         sumGx = 0.0
@@ -522,9 +537,13 @@ class CalibrationSession(
         val inTrim = elapsed < entryTrimMs
 
         if (!inTrim) {
-            val accMag = sqrt(ax * ax + ay * ay + az * az)
-            val gyroMag = sqrt(wx * wx + wy * wy + wz * wz)
-            if (accMag > maxSampleAccelRms || gyroMag > maxSampleGyroRms) {
+            val allFinite = gx.isFinite() && gy.isFinite() && gz.isFinite() &&
+                ax.isFinite() && ay.isFinite() && az.isFinite() &&
+                wx.isFinite() && wy.isFinite() && wz.isFinite()
+            val gMag = if (allFinite) sqrt(gx * gx + gy * gy + gz * gz) else 0f
+            val accMag = if (allFinite) sqrt(ax * ax + ay * ay + az * az) else Float.MAX_VALUE
+            val gyroMag = if (allFinite) sqrt(wx * wx + wy * wy + wz * wz) else Float.MAX_VALUE
+            if (!allFinite || gMag <= 0.1f || accMag > maxSampleAccelRms || gyroMag > maxSampleGyroRms) {
                 rejectedNoisySamples++
             } else {
                 val norm = normalizeWristGravity(gx, gy, gz, wrist, crown)
@@ -533,7 +552,19 @@ class CalibrationSession(
                 sumGz += norm.z
                 sumSqMag += (norm.x * norm.x + norm.y * norm.y + norm.z * norm.z)
                 acceptedSamples++
+                if (firstAcceptedMs < 0L) {
+                    firstAcceptedMs = nowMs
+                }
+                if (nowMs > lastAcceptedMs) {
+                    lastAcceptedMs = nowMs
+                }
             }
+        }
+
+        val validSpanMs = if (firstAcceptedMs >= 0L && lastAcceptedMs >= firstAcceptedMs) {
+            lastAcceptedMs - firstAcceptedMs
+        } else {
+            0L
         }
 
         return CalibrationStepStatus(
@@ -543,7 +574,9 @@ class CalibrationSession(
             inEntryTrim = inTrim,
             acceptedSamples = acceptedSamples,
             rejectedNoisySamples = rejectedNoisySamples,
-            isReadyToFinish = elapsed >= minCaptureDurationMs && acceptedSamples >= minAcceptedSamples,
+            isReadyToFinish = elapsed >= minCaptureDurationMs &&
+                acceptedSamples >= minAcceptedSamples &&
+                validSpanMs >= minValidSpanMs,
         )
     }
 
@@ -553,6 +586,11 @@ class CalibrationSession(
             "No active posture capture in progress",
         )
         val elapsed = (nowMs - captureStartMs).coerceAtLeast(0L)
+        val validSpanMs = if (firstAcceptedMs >= 0L && lastAcceptedMs >= firstAcceptedMs) {
+            lastAcceptedMs - firstAcceptedMs
+        } else {
+            0L
+        }
         activePosture = null
 
         if (elapsed < minCaptureDurationMs) {
@@ -565,6 +603,12 @@ class CalibrationSession(
             return PostureCalibrationResult.Rejected(
                 posture,
                 "Too much movement during $posture capture ($acceptedSamples still samples, $rejectedNoisySamples noisy)",
+            )
+        }
+        if (validSpanMs < minValidSpanMs) {
+            return PostureCalibrationResult.Rejected(
+                posture,
+                "Post-trim capture span too short (${validSpanMs}ms < ${minValidSpanMs}ms) during $posture",
             )
         }
         val totalPostTrim = acceptedSamples + rejectedNoisySamples
@@ -650,6 +694,8 @@ class CalibrationSession(
         activePosture = null
         captureStartMs = -1L
         lastSampleMs = -1L
+        firstAcceptedMs = -1L
+        lastAcceptedMs = -1L
         acceptedSamples = 0
         rejectedNoisySamples = 0
         sumGx = 0.0

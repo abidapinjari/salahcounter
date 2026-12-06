@@ -239,18 +239,22 @@ class WearPhase3BTest {
             WearHapticEngine.waveformForRakat(WearHapticMode.SILENT_AFTER_ONLY, 4, true).isEmpty(),
         )
 
-        // Single Pulse: 1 pulse intermediate, 2 pulses on target reached
+        // Single Pulse: 1 pulse (100ms) intermediate, double pulse (50/90/220ms) on target reached
         val singleMid = WearHapticEngine.waveformForRakat(WearHapticMode.SINGLE_PULSE, 2, false)
         val singleEnd = WearHapticEngine.waveformForRakat(WearHapticMode.SINGLE_PULSE, 4, true)
         assertEquals(2, singleMid.size)
+        assertEquals(100L, singleMid[1])
         assertEquals(4, singleEnd.size)
+        assertEquals(220L, singleEnd.last())
 
-        // Count Pulses: exact N pulses (length = 2 * N)
+        // Count Pulses: exact N pulses (length = 2 * N) with 350ms inter-pulse gap
         val count3 = WearHapticEngine.waveformForRakat(WearHapticMode.COUNT_PULSES, 3, false)
         val count4Target = WearHapticEngine.waveformForRakat(WearHapticMode.COUNT_PULSES, 4, true)
         assertEquals(6, count3.size)
+        assertEquals(350L, count3[2])
         assertEquals(8, count4Target.size)
         assertTrue(count4Target.last() > count3.last())
+        assertEquals(220L, count4Target.last())
 
         // End-Only: silent mid-prayer, double pulse at end
         assertTrue(WearHapticEngine.waveformForRakat(WearHapticMode.END_ONLY, 2, false).isEmpty())
@@ -286,7 +290,49 @@ class WearPhase3BTest {
             }
             assertTrue(s.changeFitHandStyle.isNotBlank())
             assertTrue(s.taraweehTotalPrefix.isNotBlank())
+            assertTrue(s.recBadge.isNotBlank())
+            assertTrue(s.ambientSujoodDesc.isNotBlank())
+            assertTrue(s.secondsShort.isNotBlank())
+            assertTrue(s.discardConfirmTitle.isNotBlank())
+            assertTrue(s.discardConfirmAction.isNotBlank())
+            assertTrue(s.cancelLabel.isNotBlank())
+            assertTrue(s.deleteLocalDataLabel.isNotBlank())
+            assertTrue(s.deleteLocalDataSub.isNotBlank())
+            assertTrue(s.deleteConfirmTitle.isNotBlank())
+            assertTrue(s.deleteConfirmAction.isNotBlank())
+            assertTrue(s.sensorMissingError.isNotBlank())
+            assertTrue(s.debugRecorderTitle.isNotBlank())
+            assertTrue(s.debugRecorderSub.isNotBlank())
+            assertTrue(s.savedRecordingsPrefix.isNotBlank())
         }
+    }
+
+    @Test
+    fun w4AndW7LockBackAndPreserveCheckpointTargetRakats() {
+        val now = 1_700_090_000_000L
+        val nav = WearNavigationController(initialNowMs = now)
+        val cp = SessionCheckpoint(
+            sessionId = "witr_1_recovery",
+            prayerId = "witr",
+            prayerName = "Witr",
+            targetRakats = 1,
+            completedRakats = 1,
+            sajdasInCurrent = 0,
+            captureSourceKey = CaptureSource.WATCH_WRIST.storageKey,
+            startedAtMs = now,
+            updatedAtMs = now + 20_000L,
+        )
+        nav.onSessionInterrupted(reason = InterruptionReason.SENSOR_GAP, checkpoint = cp)
+        assertEquals(WearRoute.W7_INTERRUPTION, nav.state.currentRoute)
+        assertTrue(nav.state.isBackLocked)
+        assertFalse(nav.onBackOrSwipeDismiss())
+
+        nav.onReviewFromW7()
+        assertEquals(WearRoute.W4_REVIEW, nav.state.currentRoute)
+        assertTrue(nav.state.isBackLocked)
+        assertFalse(nav.onBackOrSwipeDismiss())
+        assertEquals(1, nav.state.reviewDraft?.prayer?.rakats)
+        assertEquals(1, nav.state.reviewDraft?.targetRakats)
     }
 
     @Test

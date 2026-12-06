@@ -70,18 +70,20 @@ fun WearActivePrayerScreen(
     val context = LocalContext.current
 
     // Hoisted ABOVE ambient return so entering/exiting Ambient Mode NEVER resets floor/sleeve touch-lock.
-    var isTouchLocked by remember(state.activeSessionId) { mutableStateOf(false) }
-    var lockWindowElapsed by remember(state.activeSessionId) { mutableStateOf(false) }
+    // Touch-lock engages IMMEDIATELY on session start so floor/sleeve contact can never trigger accidental Stop.
+    var isTouchLocked by remember(state.activeSessionId) { mutableStateOf(true) }
     var showLockHint by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.activeSessionId) {
-        delay(3_000L)
-        lockWindowElapsed = true
-        isTouchLocked = true
+    // Auto re-lock controls 3 seconds after manual unlock
+    LaunchedEffect(isTouchLocked, state.activeSessionId) {
+        if (!isTouchLocked) {
+            delay(3_000L)
+            isTouchLocked = true
+        }
     }
 
     LaunchedEffect(state.ambient.isAmbient) {
-        if (!state.ambient.isAmbient && lockWindowElapsed) {
+        if (!state.ambient.isAmbient) {
             isTouchLocked = true
         }
     }
@@ -106,7 +108,7 @@ fun WearActivePrayerScreen(
     }
 
     val prayerTitle = if (state.isTaraweehSession) {
-        "${strings.prayerName(state.activePrayer.id, state.activePrayer.name)} #${state.taraweehSetIndex}"
+        "${strings.prayerName(state.activePrayer.id, state.activePrayer.name)} ${strings.ltrToken("#${state.taraweehSetIndex}")}"
     } else {
         strings.prayerName(state.activePrayer.id, state.activePrayer.name)
     }
@@ -153,7 +155,7 @@ fun WearActivePrayerScreen(
                     )
                     if (state.isTaraweehSession) {
                         Text(
-                            text = "${strings.taraweehTotalPrefix}: ${state.taraweehCumulativeRakats}",
+                            text = "${strings.taraweehTotalPrefix}: ${strings.ltrToken("${state.taraweehCumulativeRakats}")}",
                             style = MaterialTheme.typography.caption3,
                             color = WearPalette.CompletedEmerald,
                             fontWeight = FontWeight.SemiBold,
@@ -175,19 +177,24 @@ fun WearActivePrayerScreen(
                         )
                     } else if (state.isActivelyRecordingCsv) {
                         StatusBadge(
-                            text = "REC 50Hz",
+                            text = strings.recBadge,
                             background = WearPalette.RecordingRed.copy(alpha = 0.24f),
                             contentColor = WearPalette.RecordingRed,
                         )
                     }
                 }
 
-                // Center: Large high-contrast rakat numeral + 2 Sujood progress dots + posture label
+                // Center: Large >= 48.sp tabular rakat numeral + 2 Sujood progress dots + posture label
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "${state.completedRakats}/${state.targetRakats}",
-                        fontSize = 42.sp,
+                        text = strings.ltrToken("${state.completedRakats}/${state.targetRakats}"),
+                        fontSize = 48.sp,
                         fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.display1.copy(
+                            fontSize = 48.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = countColor,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.testTag("w3_rakat_counter"),
@@ -199,6 +206,7 @@ fun WearActivePrayerScreen(
                     SujoodDotsRow(
                         sajdasInCurrent = state.sajdasInCurrent,
                         isAmbient = false,
+                        isLowBitAmbient = false,
                         description = "${strings.sujoodDotLabel} ${state.sajdasInCurrent}/2",
                     )
 
@@ -247,7 +255,7 @@ fun WearActivePrayerScreen(
                                 ),
                                 label = {
                                     Text(
-                                        text = "${strings.nextSet} (#${state.taraweehSetIndex + 1})",
+                                        text = "${strings.nextSet} (${strings.ltrToken("#${state.taraweehSetIndex + 1}")})",
                                         fontWeight = FontWeight.Bold,
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.fillMaxWidth(),
@@ -280,12 +288,36 @@ fun WearActivePrayerScreen(
 
 /**
  * Low-bit OLED Always-On Ambient Mode face for W3:
- * pure `#000000` background, dimmed white numeral, hollow/dimmed Sujood dots, zero animations.
+ * pure `#000000` background, crisp tabular numeral (`>= 48.sp`), hollow/dimmed Sujood dots,
+ * periodic burn-in shift on `onUpdateAmbient`, and pure white/black high-contrast mode for low-bit panels.
  */
 @Composable
 private fun WearAmbientPrayerFace(state: WearSessionUiState) {
-    val ambientDimWhite = Color(0xFFB8C2CC)
-    val burnInOffset = if (state.ambient.doBurnInProtection) 2.dp else 0.dp
+    val strings = LocalWearStrings.current
+    val isLowBit = state.ambient.isLowBitAmbient
+    val ambientNumeralColor = if (isLowBit) Color.White else Color(0xFFB8C2CC)
+    val ambientSubColor = if (isLowBit) Color.White else Color(0xFF8C96A0)
+
+    // Periodic 8-position pixel shift when burn-in protection is required
+    val burnInShiftStart = if (state.ambient.doBurnInProtection) {
+        when (state.ambient.burnInTick % 4) {
+            1 -> 2.dp
+            3 -> 0.dp
+            else -> 1.dp
+        }
+    } else {
+        0.dp
+    }
+    val burnInShiftTop = if (state.ambient.doBurnInProtection) {
+        when ((state.ambient.burnInTick / 2) % 4) {
+            1 -> 3.dp
+            2 -> 1.dp
+            3 -> 2.dp
+            else -> 0.dp
+        }
+    } else {
+        0.dp
+    }
 
     Scaffold(
         timeText = { TimeText() },
@@ -297,7 +329,7 @@ private fun WearAmbientPrayerFace(state: WearSessionUiState) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(WearPalette.OledBlack)
-                .padding(top = burnInOffset)
+                .padding(start = burnInShiftStart, top = burnInShiftTop)
                 .testTag("w3_ambient_face"),
             contentAlignment = Alignment.Center,
         ) {
@@ -306,17 +338,22 @@ private fun WearAmbientPrayerFace(state: WearSessionUiState) {
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = "${state.completedRakats}/${state.targetRakats}",
-                    fontSize = 46.sp,
+                    text = strings.ltrToken("${state.completedRakats}/${state.targetRakats}"),
+                    fontSize = 48.sp,
                     fontWeight = FontWeight.Normal,
-                    color = ambientDimWhite,
+                    style = MaterialTheme.typography.display1.copy(
+                        fontSize = 48.sp,
+                        fontWeight = FontWeight.Normal,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = ambientNumeralColor,
                     textAlign = TextAlign.Center,
                 )
                 if (state.isTaraweehSession && state.taraweehCumulativeRakats > state.completedRakats) {
                     Text(
-                        text = "${LocalWearStrings.current.taraweehTotalPrefix}: ${state.taraweehCumulativeRakats}",
+                        text = "${strings.taraweehTotalPrefix}: ${strings.ltrToken("${state.taraweehCumulativeRakats}")}",
                         style = MaterialTheme.typography.caption3,
-                        color = Color(0xFF8C96A0),
+                        color = ambientSubColor,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -324,7 +361,8 @@ private fun WearAmbientPrayerFace(state: WearSessionUiState) {
                 SujoodDotsRow(
                     sajdasInCurrent = state.sajdasInCurrent,
                     isAmbient = true,
-                    description = "Ambient sujood ${state.sajdasInCurrent}/2",
+                    isLowBitAmbient = isLowBit,
+                    description = "${strings.ambientSujoodDesc} ${state.sajdasInCurrent}/2",
                 )
             }
         }
@@ -335,6 +373,7 @@ private fun WearAmbientPrayerFace(state: WearSessionUiState) {
 private fun SujoodDotsRow(
     sajdasInCurrent: Int,
     isAmbient: Boolean,
+    isLowBitAmbient: Boolean,
     description: String,
 ) {
     Row(
@@ -345,12 +384,14 @@ private fun SujoodDotsRow(
         for (dot in 1..2) {
             val filled = sajdasInCurrent >= dot
             val fill = when {
+                isAmbient && isLowBitAmbient && filled -> Color.White
                 isAmbient && filled -> Color(0xFFB8C2CC)
                 isAmbient -> WearPalette.OledBlack
                 filled -> WearPalette.CompletedEmerald
                 else -> WearPalette.OledBlack
             }
             val stroke = when {
+                isAmbient && isLowBitAmbient -> Color.White
                 isAmbient -> Color(0xFF707B86)
                 filled -> WearPalette.CompletedEmerald
                 else -> WearPalette.TextSecondary
