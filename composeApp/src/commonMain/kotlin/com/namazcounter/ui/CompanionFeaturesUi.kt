@@ -1357,6 +1357,8 @@ fun PrivacyAndSettingsModal(
     onDataDeleted: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val chevron = if (LocalAppLanguage.current.isRtl) "‹" else "›"
     var diagnosticsEnabled by remember { mutableStateOf(SessionAuditRepository.isOptInDiagnosticsEnabled()) }
     var exportStatus by remember { mutableStateOf<String?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
@@ -1373,7 +1375,7 @@ fun PrivacyAndSettingsModal(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Settings & Privacy",
+                text = strings.settingsTitle,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = AppTheme.TextPrimary,
@@ -1381,7 +1383,7 @@ fun PrivacyAndSettingsModal(
 
             // Appearance, Language & Setup Guide section (moved from Home header for a clean Home screen)
             Text(
-                text = "Appearance & Preferences",
+                text = strings.settingsAppearanceSection,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = AppTheme.TextSecondary,
@@ -1403,13 +1405,13 @@ fun PrivacyAndSettingsModal(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        text = "Appearance",
+                        text = strings.settingsAppearanceTitle,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.TextPrimary,
                     )
                     Text(
-                        text = if (AppTheme.isDark) "Dark Sanctuary" else "Light Sanctuary",
+                        text = if (AppTheme.isDark) strings.settingsThemeDark else strings.settingsThemeLight,
                         fontSize = 11.5.sp,
                         color = AppTheme.TextSecondary,
                     )
@@ -1437,7 +1439,7 @@ fun PrivacyAndSettingsModal(
             ) {
                 Column {
                     Text(
-                        text = "Language",
+                        text = strings.settingsLanguageTitle,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.TextPrimary,
@@ -1459,7 +1461,7 @@ fun PrivacyAndSettingsModal(
                         color = AppTheme.ElectricBlueTop,
                     )
                     Text(
-                        text = "›",
+                        text = chevron,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.TextSecondary,
@@ -1481,21 +1483,21 @@ fun PrivacyAndSettingsModal(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        text = "Setup Guide",
+                        text = strings.settingsSetupGuideTitle,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.TextPrimary,
                     )
                     Text(
-                        text = "Review placement & tracking tips",
+                        text = strings.settingsSetupGuideSubtitle,
                         fontSize = 11.5.sp,
                         color = AppTheme.TextSecondary,
                     )
                 }
                 Text(
-                    text = "›",
+                    text = chevron,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.TextSecondary,
@@ -1504,15 +1506,19 @@ fun PrivacyAndSettingsModal(
 
             // Privacy & Offline Guarantee
             Text(
-                text = "100% On-Device & Offline — zero internet permission, zero cloud uploads, zero analytics.",
+                text = strings.settingsOfflineGuarantee,
                 fontSize = 12.sp,
                 color = AppTheme.AccentEmerald,
                 fontWeight = FontWeight.SemiBold,
             )
 
             if (syncedProfile != null) {
+                val wrist = syncedProfile.wristSideKey ?: "left"
+                val hand = syncedProfile.handStyleKey ?: "folded"
                 Text(
-                    text = "Synced Watch Calibration: ${syncedProfile.wristSideKey ?: "left"} wrist • ${syncedProfile.handStyleKey ?: "folded"}",
+                    text = strings.settingsSyncedWatchCalibration
+                        .replace("%1", wrist)
+                        .replace("%2", hand),
                     fontSize = 11.5.sp,
                     color = AppTheme.TextSecondary,
                 )
@@ -1520,7 +1526,7 @@ fun PrivacyAndSettingsModal(
 
             // Export History (JSON / CSV) with native Android share sheet
             Text(
-                text = "Export & Share Local History",
+                text = strings.settingsExportHistoryTitle,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 color = AppTheme.TextPrimary,
@@ -1547,14 +1553,19 @@ fun PrivacyAndSettingsModal(
                                 shareViaSheet = true,
                             )
                             exportStatus = if (savedPath != null) {
-                                "JSON saved & ready to share (${jsonText.length} bytes) → $savedPath"
+                                strings.settingsExportReady
+                                    .replace("%1", "JSON")
+                                    .replace("%2", jsonText.length.toString())
+                                    .replace("%3", savedPath)
                             } else {
-                                "JSON generated (${jsonText.length} bytes)"
+                                strings.settingsExportGenerated
+                                    .replace("%1", "JSON")
+                                    .replace("%2", jsonText.length.toString())
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "Export JSON", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
+                    Text(text = strings.settingsExportJson, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
                 }
 
                 Box(
@@ -1575,14 +1586,19 @@ fun PrivacyAndSettingsModal(
                                 shareViaSheet = true,
                             )
                             exportStatus = if (savedPath != null) {
-                                "CSV saved & ready to share (${csvText.length} bytes) → $savedPath"
+                                strings.settingsExportReady
+                                    .replace("%1", "CSV")
+                                    .replace("%2", csvText.length.toString())
+                                    .replace("%3", savedPath)
                             } else {
-                                "CSV generated (${csvText.length} bytes)"
+                                strings.settingsExportGenerated
+                                    .replace("%1", "CSV")
+                                    .replace("%2", csvText.length.toString())
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "Export CSV", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
+                    Text(text = strings.settingsExportCsv, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
                 }
             }
             if (!exportStatus.isNullOrBlank()) {
@@ -1606,13 +1622,13 @@ fun PrivacyAndSettingsModal(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        text = "Opt-In Watch Diagnostics",
+                        text = strings.settingsOptInDiagnosticsTitle,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppTheme.TextPrimary,
                     )
                     Text(
-                        text = "OFF by default. When enabled, accepts local Watch CSV traces over Bluetooth and auto-deletes them from Watch after transfer.",
+                        text = strings.settingsOptInDiagnosticsDesc,
                         fontSize = 11.sp,
                         color = AppTheme.TextSecondary,
                         lineHeight = 15.sp,
@@ -1646,7 +1662,7 @@ fun PrivacyAndSettingsModal(
                             PhoneWatchSyncBridge.clearSyncedStateAndFiles()
                             diagnosticsEnabled = false
                             confirmDeleteAll = false
-                            exportStatus = "All local prayer history and audit data deleted."
+                            exportStatus = strings.settingsDeleteAllDone
                             onDataDeleted()
                         } else {
                             confirmDeleteAll = true
@@ -1655,7 +1671,7 @@ fun PrivacyAndSettingsModal(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (confirmDeleteAll) "Tap Again to Permanently Delete All Data" else "Delete All Local Data",
+                    text = if (confirmDeleteAll) strings.settingsDeleteAllConfirm else strings.settingsDeleteAllData,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = AppTheme.AccentRose,
@@ -1663,7 +1679,6 @@ fun PrivacyAndSettingsModal(
             }
 
             // Religious Aid Disclaimer
-            val strings = LocalAppStrings.current
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1698,7 +1713,7 @@ fun PrivacyAndSettingsModal(
                     .clickable(onClick = onDismiss),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = "Done", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text(text = strings.settingsDone, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
             }
         }
     }

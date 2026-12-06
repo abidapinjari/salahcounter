@@ -1158,5 +1158,76 @@ class SessionEventAndDebugLogTest {
     }
 }
 
+class SettingsLocalizationParityTest {
+    @Test fun allSettingsStringsNonBlankAcrossFourLocales() {
+        val locales = listOf(
+            "en" to com.namazcounter.ui.EnglishStrings,
+            "ur" to com.namazcounter.ui.UrduStrings,
+            "hi" to com.namazcounter.ui.HindiStrings,
+            "ar" to com.namazcounter.ui.ArabicStrings,
+        )
+
+        locales.forEach { (code, strings) ->
+            val fields = listOf(
+                "settingsTitle" to strings.settingsTitle,
+                "settingsAppearanceSection" to strings.settingsAppearanceSection,
+                "settingsAppearanceTitle" to strings.settingsAppearanceTitle,
+                "settingsThemeDark" to strings.settingsThemeDark,
+                "settingsThemeLight" to strings.settingsThemeLight,
+                "settingsLanguageTitle" to strings.settingsLanguageTitle,
+                "settingsSetupGuideTitle" to strings.settingsSetupGuideTitle,
+                "settingsSetupGuideSubtitle" to strings.settingsSetupGuideSubtitle,
+                "settingsOfflineGuarantee" to strings.settingsOfflineGuarantee,
+                "settingsSyncedWatchCalibration" to strings.settingsSyncedWatchCalibration,
+                "settingsExportHistoryTitle" to strings.settingsExportHistoryTitle,
+                "settingsExportJson" to strings.settingsExportJson,
+                "settingsExportCsv" to strings.settingsExportCsv,
+                "settingsExportReady" to strings.settingsExportReady,
+                "settingsExportGenerated" to strings.settingsExportGenerated,
+                "settingsOptInDiagnosticsTitle" to strings.settingsOptInDiagnosticsTitle,
+                "settingsOptInDiagnosticsDesc" to strings.settingsOptInDiagnosticsDesc,
+                "settingsDeleteAllData" to strings.settingsDeleteAllData,
+                "settingsDeleteAllConfirm" to strings.settingsDeleteAllConfirm,
+                "settingsDeleteAllDone" to strings.settingsDeleteAllDone,
+                "settingsDone" to strings.settingsDone,
+                "religiousAidTitle" to strings.religiousAidTitle,
+                "religiousAidDisclaimer" to strings.religiousAidDisclaimer,
+            )
+
+            fields.forEach { (key, value) ->
+                assertTrue(value.isNotBlank(), "Locale '$code' has blank value for AppStrings.$key")
+            }
+
+            // Ensure format placeholders are intact across all 4 locales
+            assertTrue(
+                strings.settingsSyncedWatchCalibration.contains("%1") &&
+                    strings.settingsSyncedWatchCalibration.contains("%2"),
+                "Locale '$code' settingsSyncedWatchCalibration missing %1/%2 placeholders",
+            )
+            assertTrue(
+                strings.settingsExportReady.contains("%1") &&
+                    strings.settingsExportReady.contains("%2") &&
+                    strings.settingsExportReady.contains("%3"),
+                "Locale '$code' settingsExportReady missing %1/%2/%3 placeholders",
+            )
+            assertTrue(
+                strings.settingsExportGenerated.contains("%1") &&
+                    strings.settingsExportGenerated.contains("%2"),
+                "Locale '$code' settingsExportGenerated missing %1/%2 placeholders",
+            )
+
+            // Ensure non-English locales actually localized core Settings labels
+            if (code != "en") {
+                assertTrue(strings.settingsTitle != com.namazcounter.ui.EnglishStrings.settingsTitle, "Locale '$code' settingsTitle not translated")
+                assertTrue(strings.settingsLanguageTitle != com.namazcounter.ui.EnglishStrings.settingsLanguageTitle, "Locale '$code' settingsLanguageTitle not translated")
+                assertTrue(strings.settingsSetupGuideTitle != com.namazcounter.ui.EnglishStrings.settingsSetupGuideTitle, "Locale '$code' settingsSetupGuideTitle not translated")
+                assertTrue(strings.settingsDeleteAllData != com.namazcounter.ui.EnglishStrings.settingsDeleteAllData, "Locale '$code' settingsDeleteAllData not translated")
+                assertTrue(strings.settingsDone != com.namazcounter.ui.EnglishStrings.settingsDone, "Locale '$code' settingsDone not translated")
+            }
+        }
+    }
+}
+
+
 
 

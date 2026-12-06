@@ -198,7 +198,30 @@ data class AppStrings(
     val onboardingPocketTitle: String,
     val onboardingPocketDesc: String,
     val onboardingMatTitle: String,
-    val onboardingMatDesc: String
+    val onboardingMatDesc: String,
+
+    // Settings & Privacy Modal
+    val settingsTitle: String,
+    val settingsAppearanceSection: String,
+    val settingsAppearanceTitle: String,
+    val settingsThemeDark: String,
+    val settingsThemeLight: String,
+    val settingsLanguageTitle: String,
+    val settingsSetupGuideTitle: String,
+    val settingsSetupGuideSubtitle: String,
+    val settingsOfflineGuarantee: String,
+    val settingsSyncedWatchCalibration: String,
+    val settingsExportHistoryTitle: String,
+    val settingsExportJson: String,
+    val settingsExportCsv: String,
+    val settingsExportReady: String,
+    val settingsExportGenerated: String,
+    val settingsOptInDiagnosticsTitle: String,
+    val settingsOptInDiagnosticsDesc: String,
+    val settingsDeleteAllData: String,
+    val settingsDeleteAllConfirm: String,
+    val settingsDeleteAllDone: String,
+    val settingsDone: String
 )
 
 val EnglishStrings = AppStrings(
@@ -342,7 +365,29 @@ val EnglishStrings = AppStrings(
     onboardingPocketTitle = "Pocket Mode (Screen Locked)",
     onboardingPocketDesc = "Lock your screen and keep your phone in your front trouser or shirt pocket. Multi-sensor fusion tracks every Ruku and Sajda with zero camera needed.",
     onboardingMatTitle = "Prayer Mat Mode",
-    onboardingMatDesc = "Place your phone flat face-up near the top of your prayer mat. Proximity and stillness sensing detect both Sajdas cleanly — even in a dark room."
+    onboardingMatDesc = "Place your phone flat face-up near the top of your prayer mat. Proximity and stillness sensing detect both Sajdas cleanly — even in a dark room.",
+
+    settingsTitle = "Settings & Privacy",
+    settingsAppearanceSection = "Appearance & Preferences",
+    settingsAppearanceTitle = "Appearance",
+    settingsThemeDark = "Dark Sanctuary",
+    settingsThemeLight = "Light Sanctuary",
+    settingsLanguageTitle = "Language",
+    settingsSetupGuideTitle = "Setup Guide",
+    settingsSetupGuideSubtitle = "Review placement & tracking tips",
+    settingsOfflineGuarantee = "100% On-Device & Offline — zero internet permission, zero cloud uploads, zero analytics.",
+    settingsSyncedWatchCalibration = "Synced Watch Calibration: %1 • %2",
+    settingsExportHistoryTitle = "Export & Share Local History",
+    settingsExportJson = "Export JSON",
+    settingsExportCsv = "Export CSV",
+    settingsExportReady = "%1 saved & ready to share (%2 bytes) → %3",
+    settingsExportGenerated = "%1 generated (%2 bytes)",
+    settingsOptInDiagnosticsTitle = "Opt-In Watch Diagnostics",
+    settingsOptInDiagnosticsDesc = "OFF by default. When enabled, accepts local Watch CSV traces over Bluetooth and auto-deletes them from Watch after transfer.",
+    settingsDeleteAllData = "Delete All Local Data",
+    settingsDeleteAllConfirm = "Tap Again to Permanently Delete All Data",
+    settingsDeleteAllDone = "All local prayer history and audit data deleted.",
+    settingsDone = "Done"
 )
 
 val UrduStrings = AppStrings(
@@ -486,7 +531,29 @@ val UrduStrings = AppStrings(
     onboardingPocketTitle = "جیب موڈ (اسکرین لاک)",
     onboardingPocketDesc = "اسکرین لاک کریں اور فون جیب میں رکھیں۔ ملٹی سینسر فیوژن بغیر کیمرے کے ہر رکوع اور سجدے کی نگرانی کرتا ہے۔",
     onboardingMatTitle = "مصلّٰی موڈ",
-    onboardingMatDesc = "فون کو مصلّے کے اوپری حصے پر سیدھا رکھ دیں۔ پراکسیمیٹی اور استحکام سینسرز کم روشنی میں بھی دونوں سجدوں کی شناخت کرتے ہیں۔"
+    onboardingMatDesc = "فون کو مصلّے کے اوپری حصے پر سیدھا رکھ دیں۔ پراکسیمیٹی اور استحکام سینسرز کم روشنی میں بھی دونوں سجدوں کی شناخت کرتے ہیں۔",
+
+    settingsTitle = "ترتیبات اور رازداری",
+    settingsAppearanceSection = "ظاہری شکل اور ترجیحات",
+    settingsAppearanceTitle = "ظاہری شکل",
+    settingsThemeDark = "تاریک سکون",
+    settingsThemeLight = "روشن سکون",
+    settingsLanguageTitle = "زبان",
+    settingsSetupGuideTitle = "سیٹ اپ گائیڈ",
+    settingsSetupGuideSubtitle = "فون رکھنے اور ٹریکنگ کی رہنمائی دیکھیں",
+    settingsOfflineGuarantee = "100% آن ڈیوائس اور آف لائن — کوئی انٹرنیٹ اجازت نہیں، کوئی کلاؤڈ اپ لوڈ نہیں، کوئی اینالیٹکس نہیں۔",
+    settingsSyncedWatchCalibration = "ہم آہنگ گھڑی کیلیبریشن: %1 • %2",
+    settingsExportHistoryTitle = "مقامی تاریخ برآمد اور شیئر کریں",
+    settingsExportJson = "JSON برآمد کریں",
+    settingsExportCsv = "CSV برآمد کریں",
+    settingsExportReady = "%1 محفوظ اور شیئر کے لیے تیار (%2 بائٹس) ← %3",
+    settingsExportGenerated = "%1 تیار ہو گیا (%2 بائٹس)",
+    settingsOptInDiagnosticsTitle = "اختیاری گھڑی تشخیصی ڈیٹا",
+    settingsOptInDiagnosticsDesc = "بطورِ ڈیفالٹ بند۔ فعال کرنے پر بلوٹوتھ کے ذریعے گھڑی کی مقامی CSV فائلیں وصول کرتا ہے اور منتقلی کے بعد گھڑی سے خودکار حذف کر دیتا ہے۔",
+    settingsDeleteAllData = "تمام مقامی ڈیٹا حذف کریں",
+    settingsDeleteAllConfirm = "تمام ڈیٹا مستقل طور پر حذف کرنے کے لیے دوبارہ ٹیپ کریں",
+    settingsDeleteAllDone = "تمام مقامی نماز کی تاریخ اور آڈٹ ڈیٹا حذف کر دیا گیا۔",
+    settingsDone = "مکمل"
 )
 
 val HindiStrings = AppStrings(
@@ -630,7 +697,29 @@ val HindiStrings = AppStrings(
     onboardingPocketTitle = "पॉकेट मोड (स्क्रीन लॉक)",
     onboardingPocketDesc = "स्क्रीन लॉक करके फोन को पैंट या शर्ट की जेब में रखें। मल्टी-सेंसर फ़्यूज़न बिना कैमरे के हर रुकू और सजदे को ट्रैक करता है।",
     onboardingMatTitle = "मुसल्ला (जा-नमाज़) मोड",
-    onboardingMatDesc = "फोन को मुसल्ले के ऊपरी किनारे पर सीधा रखें। प्रॉक्सिमिटी और स्थिरता सेंसर कम रोशनी में भी दोनों सजदे पहचान लेते हैं।"
+    onboardingMatDesc = "फोन को मुसल्ले के ऊपरी किनारे पर सीधा रखें। प्रॉक्सिमिटी और स्थिरता सेंसर कम रोशनी में भी दोनों सजदे पहचान लेते हैं।",
+
+    settingsTitle = "सेटिंग्स और गोपनीयता",
+    settingsAppearanceSection = "रूप-रंग और प्राथमिकताएँ",
+    settingsAppearanceTitle = "रूप-रंग",
+    settingsThemeDark = "डार्क सैंक्चुअरी",
+    settingsThemeLight = "लाइट सैंक्चुअरी",
+    settingsLanguageTitle = "भाषा",
+    settingsSetupGuideTitle = "सेटअप गाइड",
+    settingsSetupGuideSubtitle = "फ़ोन रखने और ट्रैकिंग के सुझाव देखें",
+    settingsOfflineGuarantee = "100% ऑन-डिवाइस और ऑफ़लाइन — कोई इंटरनेट अनुमति नहीं, कोई क्लाउड अपलोड नहीं, कोई एनालिटिक्स नहीं।",
+    settingsSyncedWatchCalibration = "सिंक वॉच कैलिब्रेशन: %1 • %2",
+    settingsExportHistoryTitle = "स्थानीय इतिहास निर्यात और साझा करें",
+    settingsExportJson = "JSON निर्यात करें",
+    settingsExportCsv = "CSV निर्यात करें",
+    settingsExportReady = "%1 सहेजा गया और साझा करने के लिए तैयार (%2 बाइट्स) → %3",
+    settingsExportGenerated = "%1 तैयार किया गया (%2 बाइट्स)",
+    settingsOptInDiagnosticsTitle = "वैकल्पिक वॉच डायग्नोस्टिक्स",
+    settingsOptInDiagnosticsDesc = "डिफ़ॉल्ट रूप से बंद। सक्षम होने पर ब्लूटूथ के ज़रिए वॉच की स्थानीय CSV ट्रेस स्वीकार करता है और ट्रांसफ़र के बाद वॉच से स्वतः हटा देता है।",
+    settingsDeleteAllData = "सारा स्थानीय डेटा हटाएँ",
+    settingsDeleteAllConfirm = "सारा डेटा स्थायी रूप से हटाने के लिए फिर से टैप करें",
+    settingsDeleteAllDone = "सारा स्थानीय नमाज़ इतिहास और ऑडिट डेटा हटा दिया गया।",
+    settingsDone = "पूर्ण"
 )
 
 val ArabicStrings = AppStrings(
@@ -774,7 +863,29 @@ val ArabicStrings = AppStrings(
     onboardingPocketTitle = "وضع الجيب (الشاشة مغلقة)",
     onboardingPocketDesc = "أغلق الشاشة وضع الهاتف في جيبك. يتابع دمج الحساسات كل ركوع وسجود بهدوء دون الحاجة إلى الكاميرا.",
     onboardingMatTitle = "وضع المصلى",
-    onboardingMatDesc = "ضع الهاتف مستوياً أعلى سجادة الصلاة. ترصد حساسات القرب والثبات السجدتين بدقة حتى في الإضاءة الخافتة."
+    onboardingMatDesc = "ضع الهاتف مستوياً أعلى سجادة الصلاة. ترصد حساسات القرب والثبات السجدتين بدقة حتى في الإضاءة الخافتة.",
+
+    settingsTitle = "الإعدادات والخصوصية",
+    settingsAppearanceSection = "المظهر والتفضيلات",
+    settingsAppearanceTitle = "المظهر",
+    settingsThemeDark = "المظهر الداكن",
+    settingsThemeLight = "المظهر الفاتح",
+    settingsLanguageTitle = "اللغة",
+    settingsSetupGuideTitle = "دليل الإعداد",
+    settingsSetupGuideSubtitle = "مراجعة نصائح الوضع والتتبع",
+    settingsOfflineGuarantee = "100% على الجهاز وبدون إنترنت — دون إذن للإنترنت أو رفع سحابي أو تحليلات.",
+    settingsSyncedWatchCalibration = "معايرة الساعة المتزامنة: %1 • %2",
+    settingsExportHistoryTitle = "تصدير ومشاركة السجل المحلي",
+    settingsExportJson = "تصدير JSON",
+    settingsExportCsv = "تصدير CSV",
+    settingsExportReady = "تم حفظ %1 وجاهز للمشاركة (%2 بايت) ← %3",
+    settingsExportGenerated = "تم إنشاء %1 (%2 بايت)",
+    settingsOptInDiagnosticsTitle = "تشخيصات الساعة الاختيارية",
+    settingsOptInDiagnosticsDesc = "مُعطّل افتراضياً. عند التفعيل، يستقبل سجلات CSV المحلية من الساعة عبر البلوتوث ويحذفها تلقائياً من الساعة بعد النقل.",
+    settingsDeleteAllData = "حذف جميع البيانات المحلية",
+    settingsDeleteAllConfirm = "انقر مجدداً لحذف جميع البيانات نهائياً",
+    settingsDeleteAllDone = "تم حذف جميع سجلات الصلاة المحلية وبيانات المراجعة.",
+    settingsDone = "تم"
 )
 
 /**

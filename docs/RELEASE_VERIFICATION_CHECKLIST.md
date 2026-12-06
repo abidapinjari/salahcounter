@@ -1,8 +1,8 @@
 # Phase 6/7 — Replay Tuning, Sensor Ablation & Release Verification Checklist
 
-**Date**: 2026-12-05  
-**Scope**: Release Candidate verification for Phone (`:app`, `com.namazcounter`, `versionCode = 2`) and standalone Wear OS (`:wearApp`, `com.namazcounter`, `versionCode = 100002`).  
-**Verification Honesty Rule**: Automated build/unit/synthetic-replay checks executed in this cloud container are separated explicitly from physical-hardware, consented-cohort, and external-scholar gates that require physical Wear OS hardware or human sign-off outside this container.
+**Date**: 2026-12-06  
+**Scope**: Release Candidate verification for Phone (`:app`, `com.namazcounter`, `versionCode = 2`) and standalone Wear OS (`:wearApp`, `com.namazcounter`, `versionCode = 100002`), including `97e4c9b` production-hardening fixes and Step 9 4-language Settings localization parity.  
+**Verification Honesty Rule**: Automated build/unit/synthetic-replay checks executed in this cloud container are separated explicitly from physical-hardware, ADB on-device smoke checks, consented-cohort, and external-scholar gates that require physical Android/Wear OS hardware or human sign-off outside this container.
 
 ---
 
@@ -53,26 +53,33 @@ This executes:
 
 ## 3. Release Builds (R8/ProGuard), Size Budgets & Play Policy Audit
 
-All release artifacts were built cleanly with R8 minification and resource shrinking (`gradle :app:bundleRelease :wearApp:bundleRelease :app:assembleRelease :wearApp:assembleRelease --console=plain`), plus `:app:lintVitalRelease`, `:app:lintDebug` (0 errors), `:wearApp:lintDebug` (0 errors), and both iOS targets (`compileKotlinIosSimulatorArm64`, `compileKotlinIosArm64`, 0 errors).
+All release artifacts were built cleanly with R8 minification and resource shrinking (`gradle :app:bundleRelease :wearApp:bundleRelease :wearApp:assembleRelease` followed by `gradle :app:assembleRelease -PbundleModel=true`), plus `:app:lintVitalRelease`, `:app:lintDebug` (0 errors), `:wearApp:lintDebug` (0 errors), and both iOS targets (`compileKotlinIosSimulatorArm64`, `compileKotlinIosArm64`, 0 errors).
 
 ### 3.1 Measured Artifact Sizes
 | Artifact | Measured Bytes | Measured Size | Budget / Notes |
 |---|---|---|---|
 | `wearApp/build/outputs/apk/release/wearApp-release-unsigned.apk` | `1,516,625` | **1.45 MB** | **PASS** (`< 5.00 MB` budget) |
-| `wearApp/build/outputs/bundle/release/wearApp-release.aab` | `3,458,959` | **3.30 MB** | **PASS** (`base = 1.26 MB` Play delivery; `BUNDLE-METADATA = 2.02 MB` stripped by Play) |
-| `app/build/outputs/bundle/release/app-release.aab` | `29,484,782` | **28.12 MB** | **PASS** (`base = 20.10 MB`, `pose_model = 4.73 MB` PAD pack, `BUNDLE-METADATA = 3.19 MB`) |
-| `app/build/outputs/apk/release/app-release-unsigned.apk` | `47,196,099` | **45.01 MB** | Multi-ABI universal sideload APK |
+| `wearApp/build/outputs/bundle/release/wearApp-release.aab` | `3,471,436` | **3.31 MB** | **PASS** (`base = 1.26 MB` Play delivery; `BUNDLE-METADATA = 2.03 MB` stripped by Play) |
+| `app/build/outputs/bundle/release/app-release.aab` | `29,479,717` | **28.11 MB** | **PASS** (`base = 20.11 MB`, `pose_model = 4.73 MB` PAD pack, `BUNDLE-METADATA = 3.19 MB`) |
+| `app/build/outputs/apk/release/app-release-unsigned.apk` (`-PbundleModel=true`) | `52,152,805` | **49.74 MB** | Multi-ABI universal sideload APK with bundled `pose_landmarker_lite.task` |
 
-### 3.2 Merged Release Manifest & Permissions Audit
+### 3.2 Merged Release Manifest, `FileProvider` & `97e4c9b` Hardening Audit
 - **Phone (`:app`, `com.namazcounter`, `versionCode = 2`, `versionName = 1.0.0`, label `"Namaz Counter"` — 13 chars `<= 30`)**:
   - Permissions: `CAMERA`, `VIBRATE`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `com.namazcounter.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`.
   - **ZERO** `INTERNET`, **ZERO** `ACCESS_NETWORK_STATE`, **ZERO** MediaPipe DataTransport telemetry components.
   - `PrayerSensorForegroundService`: `foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`.
+  - **Offline History Share (`FileProvider`)**: `androidx.core.content.FileProvider` registered with `android:authorities="com.namazcounter.fileprovider"`, `android:exported="false"`, `android:grantUriPermissions="true"`, and `@xml/file_paths` (`files-path` for `exports/`) for zero-internet Android `ACTION_SEND` sharing of JSON/CSV exports.
 - **Watch (`:wearApp`, `com.namazcounter`, `versionCode = 100002`, `versionName = 1.0.0-wear`, label `"Namaz Counter"`)**:
-  - Features: `<uses-feature android:name="android.hardware.type.watch" />`.
+  - Features: `<uses-feature android:name="android.hardware.type.watch" />` + `com.google.android.wearable.standalone = true`.
   - Permissions: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK`, `POST_NOTIFICATIONS`, `VIBRATE`, `com.namazcounter.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`.
   - **ZERO** `INTERNET`, `HIGH_SAMPLING_RATE_SENSORS`, `BODY_SENSORS`, `LOCATION`, or `CAMERA`.
-  - `WearPrayerSensorService`: `foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`.
+  - `WearPrayerSensorService`: `foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`, `NotificationCompat.CATEGORY_SERVICE`, and 30s checkpoint heartbeat.
+- **Production-Hardening Fixes Included (`97e4c9b` + Step 9 Polish)**:
+  - Persistent Watch-sync `(sessionId, sequenceNumber)` deduplication and delete tombstones in `AppPreferences` preventing deleted Watch sessions from resurrecting on restart.
+  - Re-entrant `PlatformLock` thread safety across `PrayerHistoryRepository` and `SessionAuditRepository`.
+  - `UNCERTAIN` confidence preserved across W7 → W3 Resume into W4 Review; active/review/interruption Watch sessions shielded from remote launch/coach interrupts; W3 touch-lock persisted across Ambient wake.
+  - W6 Calibration `keepScreenOn`, `"Change Fit / Hand Style"` escape from `SEPARATION_ERROR`, and immediate `/rakaat/config` publish/ingest.
+  - Phone Review scrim/Back/Resume flow & separate raw vs live-HUD edit tracking; Watch 20s connected-node ID cache; cumulative Taraweeh set tracking; localized TTS & `MainActivity.onDestroy()` shutdown; clean Home header + full 4-language (`EN`, `AR-RTL`, `HI`, `UR-RTL`) Settings & Privacy localization parity.
 
 ### 3.3 Google Play Console `specialUse` FGS Declaration Copy (Ready to Paste)
 - **Phone (`PrayerSensorForegroundService`)**:
@@ -81,13 +88,16 @@ All release artifacts were built cleanly with R8 minification and resource shrin
   > Used exclusively during a user-initiated standalone prayer session on Wear OS. Continuously samples on-device wrist IMU sensors (gravity, linear acceleration, and gyroscope at 25–50 Hz; zero internet, zero health/heart-rate/body sensors, zero location) to count completed Rakaat while the watch screen is dimmed in Ambient Mode. Displays an Ongoing Activity chip returning directly to the active session and releases all sensors and bounded wake locks immediately upon stop.
 
 ### 3.4 Unit Test Suite Summary
-- **97 / 97 unit tests PASSING (0 failures, 0 errors, 0 skipped)** across all 6 suites:
-  - `:composeApp`: 49 tests
-  - `:shared:core-data`: 10 tests
+- **106 / 106 unit tests PASSING (0 failures, 0 errors, 0 skipped)** across all 6 suites (`105 / 105` from `97e4c9b` production-hardening + `1` new `SettingsLocalizationParityTest` in `:composeApp`):
   - `:shared:core-detection`: 9 tests
-  - `:shared:core-prayer`: 11 tests
+  - `:shared:core-prayer`: 12 tests
+  - `:shared:core-data`: 13 tests
+  - `:composeApp`: 50 tests (49 existing + 1 4-locale Settings localization parity test)
   - `:tools:replay`: 4 tests
-  - `:wearApp`: 14 tests
+  - `:wearApp`: 18 tests
+
+### 3.5 Physical Device / ADB Smoke Check Status
+- **Environment Note**: No physical Android phone, Wear OS watch, or ADB emulator is attached in this cloud build container, so `:app:installDebug -PbundleModel=true` and `:wearApp:installDebug` live smoke checks (app launch, Settings theme/language/guide rows, Export share sheet, W3 touch-lock Ambient wake, and W6 calibration) remain **PENDING ON-DEVICE QA** on physical hardware prior to Play Store GA.
 
 ---
 
@@ -105,6 +115,7 @@ All edge-case copy in Phone (`Localization.kt`, `CompanionFeaturesUi.kt`) and Wa
 | **Masbuq Starting Offset** | Localized (`Masbuq Offset`) | Localized (`بداية المسبوق`) | Localized (`मसबूक़ शुरुआत`) | Localized (`مسبوق آغاز`) | Matches classical terminology |
 | **Review Confidence Badges** | `✓ Confirmed` / `⚠️ Uncertain — Please verify count` | `✓ مؤكد` / `⚠️ غير مؤكد — يُرجى التحقق من العدد` | `✓ पुष्ट` / `⚠️ अनिश्चित — कृपया गिनती जाँचें` | `✓ تصدیق شدہ` / `⚠️ غیر یقینی — براہِ کرم گنتی کی تصدیق کریں` | Non-authoritative prompt |
 | **Religious Aid Disclaimer (Phone Privacy & Watch W8)** | Localized (Phone + Watch W8) | Localized (Phone + Watch W8) | Localized (Phone + Watch W8) | Localized (Phone + Watch W8) | Explicitly defers Fiqh rulings to qualified scholars |
+| **Settings & Privacy Modal (`PrivacyAndSettingsModal`)** | Localized (`AppStrings`, 21 keys) | Localized (RTL + flipped chevron) | Localized (Devanagari) | Localized (RTL + flipped chevron) | 100% 4-locale parity verified by `SettingsLocalizationParityTest` |
 
 ### 4.2 External Qualified Scholar Sign-Off Gate (Required Before Public GA)
 - [ ] **English (EN)** — External qualified scholar review & sign-off

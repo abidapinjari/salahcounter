@@ -633,3 +633,21 @@
     - iOS Compilation (`gradle :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64 --console=plain`): **PASSED (0 errors)**.
     - Android Lint (`gradle :app:lintDebug :wearApp:lintDebug --console=plain`): **PASSED (0 errors on both `:app` and `:wearApp`)**.
     - Merged Release Manifests: ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in `:app` and `:wearApp`; ZERO forbidden Wear permissions; `FileProvider` (`com.namazcounter.fileprovider`) and `specialUse` FGS declarations verified intact.
+- **2026-12-06 (Step 9 — Final Pre-Release Polish & Release Candidate Verification)**:
+  - **4-Language Settings & Privacy Localization Parity (`Localization.kt`, `CompanionFeaturesUi.kt`, `DomainTest.kt`)**:
+    - Replaced all remaining hardcoded English UI literals in `PrivacyAndSettingsModal` (`Settings & Privacy`, `Appearance & Preferences`, `Appearance`, `Dark Sanctuary`, `Light Sanctuary`, `Language`, `Setup Guide`, `Review placement & tracking tips`, offline guarantee, synced watch calibration label, `Export & Share Local History`, `Export JSON`, `Export CSV`, export status banners, `Opt-In Watch Diagnostics` title & description, `Delete All Local Data`, delete confirmation & completion notice, and `Done`) with 21 localized `AppStrings` properties across English (`en`), Urdu RTL (`ur`), Hindi (`hi`), and Arabic RTL (`ar`), plus RTL-aware row chevrons.
+    - Added `SettingsLocalizationParityTest` in `composeApp/src/commonTest/kotlin/com/namazcounter/DomainTest.kt` verifying every new `AppStrings` key is non-blank, preserves `%1`/`%2`/`%3` format tokens, and is translated in non-English locales.
+  - **Release Verification Checklist Refresh (`docs/RELEASE_VERIFICATION_CHECKLIST.md`)**:
+    - Updated unit test summary from `97 / 97` to `106 / 106` (`:shared:core-detection` 9, `:shared:core-prayer` 12, `:shared:core-data` 13, `:composeApp` 50, `:tools:replay` 4, `:wearApp` 18), refreshed measured R8 release bundle/APK sizes, and documented `FileProvider` (`com.namazcounter.fileprovider`) + `97e4c9b` production-hardening fixes.
+  - **Final Release Candidate Verification (All Automated Checks Passed Green)**:
+    - Unit Tests (`gradle :shared:core-detection:testAndroidHostTest :shared:core-prayer:testAndroidHostTest :shared:core-data:testAndroidHostTest :composeApp:testAndroidHostTest :tools:replay:test :wearApp:testDebugUnitTest --console=plain`): **106 / 106 tests PASSED (0 failures, 0 errors, 0 skipped)**.
+    - Play Store Release Bundles & APKs (`gradle :app:bundleRelease :wearApp:bundleRelease :wearApp:assembleRelease` + `gradle :app:assembleRelease -PbundleModel=true`, R8 + resource shrinking + `:app:lintVitalRelease`): **PASSED**.
+      - `wearApp-release-unsigned.apk`: **1.45 MB** (`1,516,625` bytes — `< 5.00 MB` budget)
+      - `wearApp-release.aab`: **3.31 MB** (`3,471,436` bytes; Play `base = 1.26 MB`, `BUNDLE-METADATA = 2.03 MB`)
+      - `app-release.aab`: **28.11 MB** (`29,479,717` bytes; `base = 20.11 MB`, `pose_model = 4.73 MB` PAD pack, `BUNDLE-METADATA = 3.19 MB`)
+      - `app-release-unsigned.apk` (`-PbundleModel=true`): **49.74 MB** (`52,152,805` bytes)
+    - iOS Compilation (`gradle :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64`): **PASSED (0 errors)**.
+    - Android Lint (`gradle :app:lintDebug :wearApp:lintDebug`): **PASSED (0 errors on both `:app` and `:wearApp`)**.
+    - Merged Release Manifests Inspected: ZERO `INTERNET` / `ACCESS_NETWORK_STATE` / MediaPipe DataTransport in `:app` and `:wearApp`; ZERO forbidden Wear permissions; `FileProvider` (`com.namazcounter.fileprovider`) and `specialUse` FGS declarations verified intact.
+    - **ADB / Physical Device Check**: No physical phone/watch or ADB emulator is attached in this cloud build environment (`adb` unavailable); live on-device smoke checks (`installDebug` launch, Settings theme/language/guide rows, Export share sheet, W3 touch-lock Ambient wake, W6 calibration) remain pending on physical hardware.
+
