@@ -1,6 +1,7 @@
 package com.namazcounter.domain
 
 import com.namazcounter.platform.AppPreferences
+import com.namazcounter.platform.PlatformLock
 import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.formatHistoryDateTime
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,7 @@ data class SessionHistorySummary(
 )
 
 /**
- * Cross-platform local storage repository for saving, updating, and summarizing
+ * Thread-safe cross-platform local storage repository for saving, updating, and summarizing
  * rakats performed across prayer sessions.
  */
 object PrayerHistoryRepository {
@@ -45,6 +46,7 @@ object PrayerHistoryRepository {
     private const val TOTAL_RAKATS_KEY = "prayer_history_total_rakats"
     private const val DELIMITER = ";;"
 
+    private val lock = PlatformLock()
     private val records = mutableListOf<PrayerHistoryRecord>()
     private var isLoaded = false
     private var nextSequence = 0
@@ -52,14 +54,14 @@ object PrayerHistoryRepository {
 
     val history: StateFlow<List<PrayerHistoryRecord>>
         get() {
-            ensureLoaded()
+            lock.withLock { ensureLoadedLocked() }
             return _history.asStateFlow()
         }
 
     private fun sanitize(value: String): String =
         value.replace(DELIMITER, " ").replace("\n", " ").replace("\r", " ").trim()
 
-    private fun ensureLoaded() {
+    private fun ensureLoadedLocked() {
         if (isLoaded) return
         isLoaded = true
         records.clear()
@@ -93,7 +95,7 @@ object PrayerHistoryRepository {
         _history.value = records.toList().reversed()
     }
 
-    private fun persist() {
+    private fun persistLocked() {
         val serialized = records.joinToString("\n") { rec ->
             listOf(
                 sanitize(rec.id),
@@ -111,9 +113,9 @@ object PrayerHistoryRepository {
         _history.value = records.toList().reversed()
     }
 
-    fun getAll(): List<PrayerHistoryRecord> {
-        ensureLoaded()
-        return records.toList().reversed()
+    fun getAll(): List<PrayerHistoryRecord> = lock.withLock {
+        ensureLoadedLocked()
+        records.toList().reversed()
     }
 
     /**
@@ -128,16 +130,16 @@ object PrayerHistoryRepository {
         targetRakats: Int,
         missedRukuCount: Int,
         timestampMillis: Long
-    ) {
-        ensureLoaded()
+    ) = lock.withLock {
+        ensureLoadedLocked()
         val safeId = sanitize(sessionId)
         val existingIdx = records.indexOfFirst { it.id == safeId }
         if (completedRakats <= 0) {
             if (existingIdx >= 0) {
                 records.removeAt(existingIdx)
-                persist()
+                persistLocked()
             }
-            return
+            return@withLock
         }
 
         val (dateStr, timeStr) = formatHistoryDateTime(timestampMillis)
@@ -156,7 +158,7 @@ object PrayerHistoryRepository {
         } else {
             records.add(record)
         }
-        persist()
+        persistLocked()
     }
 
     fun recordSession(
@@ -165,9 +167,9 @@ object PrayerHistoryRepository {
         targetRakats: Int,
         missedRukuCount: Int,
         timestampMillis: Long
-    ) {
-        if (completedRakats <= 0) return
-        ensureLoaded()
+    ) = lock.withLock {
+        if (completedRakats <= 0) return@withLock
+        ensureLoadedLocked()
         nextSequence += 1
         upsertSession(
             sessionId = "${timestampMillis}_$nextSequence",
@@ -179,9 +181,9 @@ object PrayerHistoryRepository {
         )
     }
 
-    fun totalRakatsPrayed(): Int {
-        ensureLoaded()
-        return records.sumOf { it.completedRakats }
+    fun totalRakatsPrayed(): Int = lock.withLock {
+        ensureLoadedLocked()
+        records.sumOf { it.completedRakats }
     }
 
     fun summary(
@@ -206,23 +208,23 @@ object PrayerHistoryRepository {
         )
     }
 
-    fun deleteSession(id: String) {
-        ensureLoaded()
+    fun deleteSession(id: String) = lock.withLock {
+        ensureLoadedLocked()
         val removed = records.removeAll { it.id == id }
         if (removed) {
-            persist()
+            persistLocked()
         }
     }
 
-    fun clearAll() {
-        ensureLoaded()
+    fun clearAll() = lock.withLock {
+        ensureLoadedLocked()
         records.clear()
-        persist()
+        persistLocked()
     }
 
     /** Forces a fresh reload from underlying local storage (useful for persistence verification). */
-    fun reloadFromStorage() {
+    fun reloadFromStorage() = lock.withLock {
         isLoaded = false
-        ensureLoaded()
+        ensureLoadedLocked()
     }
 }

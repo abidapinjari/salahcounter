@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,11 +54,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -68,7 +74,11 @@ import com.namazcounter.domain.CameraContextGuard
 import com.namazcounter.domain.CameraGuardReason
 import com.namazcounter.domain.CameraGuardState
 import com.namazcounter.domain.CaptureSource
+import com.namazcounter.domain.CorrectionEvent
 import com.namazcounter.domain.CounterConfidence
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import com.namazcounter.domain.MatchStatus
 import com.namazcounter.domain.Phase
 import com.namazcounter.domain.PocketDetectionResult
@@ -269,7 +279,7 @@ private fun PrayerPickerScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         ) {
-            // Top App Bar / Brand Header
+            // Clean Executive Brand Header (Theme, Language & Setup Guide live inside Settings)
             SmoothEntrance(
                 delayMillis = 0,
                 durationMillis = AppTheme.MotionStandardMs,
@@ -282,10 +292,13 @@ private fun PrayerPickerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left Brand Logo & Title
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Left Brand Emblem & Title
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     NeoConcentricRing(
-                        modifier = Modifier.size(42.dp),
+                        modifier = Modifier.size(44.dp),
                         progress = 0.85f
                     ) {
                         Text(
@@ -301,7 +314,7 @@ private fun PrayerPickerScreen(
                     Column {
                         Text(
                             text = strings.appName,
-                            fontSize = 21.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AppTheme.TextPrimary,
                             letterSpacing = (-0.5).sp
@@ -314,73 +327,22 @@ private fun PrayerPickerScreen(
                     }
                 }
 
-                // Right Controls: Language Selector & Theme Toggle
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Single Refined Settings Trigger (>= 48dp touch target)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("picker_privacy_settings_button")
+                        .semantics { contentDescription = "Settings" }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AppTheme.PillBackground)
+                        .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
+                        .clickable { showPrivacySettings = true },
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Language Switcher Pill
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                            .clickable { showLanguageDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "🌐 ${AppLocale.currentLanguage.nativeName}",
-                            color = AppTheme.TextPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    // Theme Switcher Pill (🌙 / ☀️)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                            .clickable { AppTheme.toggleTheme() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (AppTheme.isDark) "🌙" else "☀️",
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    // Tutorial / Setup Guide Pill
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                            .clickable { onOpenTutorial() }
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "ℹ️",
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    // Privacy & Settings Pill (Export JSON/CSV, Delete All Data, Opt-In Diagnostics, Disclaimer)
-                    Box(
-                        modifier = Modifier
-                            .testTag("picker_privacy_settings_button")
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
-                            .clickable { showPrivacySettings = true }
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "⚙️",
-                            fontSize = 13.sp
-                        )
-                    }
+                    SettingsGearIcon(
+                        color = AppTheme.TextPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
             }
@@ -840,8 +802,7 @@ private fun PrayerPickerScreen(
                                                 .size(40.dp)
                                                 .clip(CircleShape)
                                                 .clickable {
-                                                    PrayerHistoryRepository.deleteSession(rec.id)
-                                                    SessionAuditRepository.deleteAudit(rec.id)
+                                                    SessionAuditRepository.deleteSessionWithTombstone(rec.id)
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -1281,6 +1242,14 @@ private fun PrayerPickerScreen(
 
     if (showPrivacySettings) {
         PrivacyAndSettingsModal(
+            onOpenLanguageSelector = {
+                showPrivacySettings = false
+                showLanguageDialog = true
+            },
+            onOpenGuide = {
+                showPrivacySettings = false
+                onOpenTutorial()
+            },
             onDataDeleted = { selectedHistoryRecord = null },
             onDismiss = { showPrivacySettings = false }
         )
@@ -1320,8 +1289,7 @@ private fun PrayerPickerScreen(
             record = detailRecord,
             audit = auditMap[detailRecord.id],
             onDelete = {
-                PrayerHistoryRepository.deleteSession(detailRecord.id)
-                SessionAuditRepository.deleteAudit(detailRecord.id)
+                SessionAuditRepository.deleteSessionWithTombstone(detailRecord.id)
                 selectedHistoryRecord = null
             },
             onDismiss = { selectedHistoryRecord = null }
@@ -1402,6 +1370,13 @@ private fun SessionScreen(
     var activeSessionId by remember(session) {
         mutableStateOf("${activeSessionTimestamp}_${prayer.id}_0")
     }
+    // Track true sensor/AI-detected rakats separately from live HUD +1/-1 manual adjustments
+    var autoDetectedRakats by remember(session) {
+        mutableStateOf(masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0)))
+    }
+    var liveCorrectionEvents by remember(session) {
+        mutableStateOf<List<CorrectionEvent>>(emptyList())
+    }
 
     // Immediate non-visual haptic confirmation, lock-screen notification updates, and history saving.
     // Wired directly to PrayerSession.onEvent so everything fires synchronously even while screen is locked!
@@ -1425,6 +1400,7 @@ private fun SessionScreen(
                     }
                 }
                 is SessionEvent.RakatCompleted -> {
+                    autoDetectedRakats += 1
                     if (event.reachedTarget) {
                         PlatformFeedback.prayerCompleted()
                     } else {
@@ -1465,7 +1441,7 @@ private fun SessionScreen(
     }
 
     // Automatically persist rakats performed in this session to local storage on manual +/- adjustments too
-    LaunchedEffect(activeSessionId, c.completed, c.rakatsWithoutRuku) {
+    LaunchedEffect(activeSessionId, c.completed, c.rakatsWithoutRuku, autoDetectedRakats, liveCorrectionEvents) {
         if (sessionDiscarded || sessionReviewedAndFinalized) return@LaunchedEffect
         val latest = session.state.value.counter
         PrayerHistoryRepository.upsertSession(
@@ -1477,16 +1453,15 @@ private fun SessionScreen(
             timestampMillis = activeSessionTimestamp
         )
         if (latest.completed > 0) {
-            val existingAudit = SessionAuditRepository.getAudit(activeSessionId)
             SessionAuditRepository.upsertAudit(
                 SessionAuditMetadata(
                     sessionId = activeSessionId,
                     captureSourceKey = trackingMode.toCaptureSource().storageKey,
                     confidenceKey = latest.confidence.name,
-                    rawCompletedRakats = latest.completed,
+                    rawCompletedRakats = autoDetectedRakats,
                     masbuqOffset = masbuqOffset,
                     isManualEntry = false,
-                    correctionEvents = existingAudit?.correctionEvents.orEmpty(),
+                    correctionEvents = liveCorrectionEvents,
                 )
             )
         }
@@ -2160,11 +2135,25 @@ private fun SessionScreen(
                             .background(AppTheme.PillBackground)
                             .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(22.dp))
                             .clickable {
+                                val now = currentTimeMillis()
                                 if (trackingMode.usesCamera) {
-                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                                    guardState = cameraGuard.onUserInteracted(now)
                                     session.holdForContextGuard()
                                 }
+                                val prev = session.state.value.counter.completed
                                 session.adjust(-1)
+                                val next = session.state.value.counter.completed
+                                if (next != prev) {
+                                    liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
+                                        eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
+                                        sessionId = activeSessionId,
+                                        timestampMs = now,
+                                        deltaRakats = next - prev,
+                                        previousCompleted = prev,
+                                        newCompleted = next,
+                                        reason = "phone_live_hud_adjustment",
+                                    )
+                                }
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2200,12 +2189,25 @@ private fun SessionScreen(
                             )
                             .border(1.2.dp, Color.White.copy(alpha = 0.60f), RoundedCornerShape(22.dp))
                             .clickable {
+                                val now = currentTimeMillis()
                                 if (trackingMode.usesCamera) {
-                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                                    guardState = cameraGuard.onUserInteracted(now)
                                     session.holdForContextGuard()
                                 }
+                                val prev = session.state.value.counter.completed
                                 session.adjust(+1)
                                 val updated = session.state.value.counter
+                                if (updated.completed != prev) {
+                                    liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
+                                        eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
+                                        sessionId = activeSessionId,
+                                        timestampMs = now,
+                                        deltaRakats = updated.completed - prev,
+                                        previousCompleted = prev,
+                                        newCompleted = updated.completed,
+                                        reason = "phone_live_hud_adjustment",
+                                    )
+                                }
                                 if (updated.completed >= updated.target) {
                                     PlatformFeedback.prayerCompleted()
                                 } else {
@@ -2248,6 +2250,8 @@ private fun SessionScreen(
                                     activeSessionTimestamp = now
                                     activeSessionId = "${now}_${prayer.id}_$resetSequence"
                                 }
+                                autoDetectedRakats = 0
+                                liveCorrectionEvents = emptyList()
                                 cameraGuard.reset()
                                 guardState = CameraGuardState()
                                 sensorClassifier.reset()
@@ -2311,10 +2315,16 @@ private fun SessionScreen(
             PhonePostSessionReviewModal(
                 sessionId = activeSessionId,
                 prayerName = strings.getPrayerName(prayer.id, prayer.name),
-                rawCompletedRakats = c.completed,
+                rawCompletedRakats = autoDetectedRakats,
                 targetRakats = c.target,
                 confidence = c.confidence,
                 captureSource = trackingMode.toCaptureSource(),
+                initialAdjustedRakats = c.completed,
+                initialCorrections = liveCorrectionEvents,
+                onResume = {
+                    showReviewModal = false
+                    session.resume()
+                },
                 onSave = { finalRakats, corrections ->
                     sessionDiscarded = false
                     sessionReviewedAndFinalized = true
@@ -2332,7 +2342,7 @@ private fun SessionScreen(
                                 sessionId = activeSessionId,
                                 captureSourceKey = trackingMode.toCaptureSource().storageKey,
                                 confidenceKey = c.confidence.name,
-                                rawCompletedRakats = c.completed,
+                                rawCompletedRakats = autoDetectedRakats,
                                 masbuqOffset = masbuqOffset,
                                 isManualEntry = false,
                                 correctionEvents = corrections,
@@ -2341,7 +2351,7 @@ private fun SessionScreen(
                     } else {
                         sessionDiscarded = true
                         PrayerHistoryRepository.deleteSession(activeSessionId)
-                        SessionAuditRepository.deleteAudit(activeSessionId)
+                        SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
                     }
                     showReviewModal = false
                     onBack()
@@ -2350,12 +2360,58 @@ private fun SessionScreen(
                     sessionDiscarded = true
                     sessionReviewedAndFinalized = true
                     PrayerHistoryRepository.deleteSession(activeSessionId)
-                    SessionAuditRepository.deleteAudit(activeSessionId)
+                    SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
                     showReviewModal = false
                     onBack()
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun SettingsGearIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val outerR = size.minDimension * 0.44f
+        val innerR = size.minDimension * 0.27f
+        val strokeW = size.minDimension * 0.11f
+
+        // 8 crisp gear teeth
+        for (i in 0 until 8) {
+            val angle = i * (PI / 4.0)
+            val start = Offset(
+                x = center.x + (innerR * 1.15f) * cos(angle).toFloat(),
+                y = center.y + (innerR * 1.15f) * sin(angle).toFloat(),
+            )
+            val end = Offset(
+                x = center.x + outerR * cos(angle).toFloat(),
+                y = center.y + outerR * sin(angle).toFloat(),
+            )
+            drawLine(
+                color = color,
+                start = start,
+                end = end,
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round,
+            )
+        }
+        // Main ring
+        drawCircle(
+            color = color,
+            radius = innerR * 1.18f,
+            center = center,
+            style = Stroke(width = strokeW),
+        )
+        // Center pivot dot
+        drawCircle(
+            color = color,
+            radius = strokeW * 0.55f,
+            center = center,
+        )
     }
 }
 

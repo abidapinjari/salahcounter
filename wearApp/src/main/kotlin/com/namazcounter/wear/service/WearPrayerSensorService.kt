@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 import com.namazcounter.domain.CaptureSource
+import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.CounterState
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHistoryRepository
@@ -78,8 +79,10 @@ class WearPrayerSensorService : Service(), SensorEventListener {
     private var activeMasbuqOffset: Int = 0
     private var activeIsTaraweeh: Boolean = false
     private var activeTaraweehSetIndex: Int = 1
+    private var activeTaraweehPriorRakats: Int = 0
     private var checkpointSequence: Long = 0L
     private var lastOngoingCompleted: Int = -1
+    private var lastCheckpointSajdasInCurrent: Int = 0
     private var lastMissedSujoodWarnings: Int = 0
     private var lastUiPushMs: Long = 0L
     private var lastLiveMirrorPushMs: Long = 0L
@@ -145,6 +148,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 val resumeSessionId = intent.getStringExtra(EXTRA_SESSION_ID)
                 val isTaraweeh = intent.getBooleanExtra(EXTRA_IS_TARAWEEH, prayer.id == "taraweeh")
                 val taraweehSetIndex = intent.getIntExtra(EXTRA_TARAWEEH_SET_INDEX, 1).coerceAtLeast(1)
+                val taraweehPriorRakats = intent.getIntExtra(EXTRA_TARAWEEH_PRIOR_RAKATS, 0).coerceAtLeast(0)
+                val wasInterruptedUncertain = intent.getBooleanExtra(EXTRA_INITIAL_CONFIDENCE_UNCERTAIN, false)
                 val recordCsv = intent.getBooleanExtra(EXTRA_RECORD_CSV, false) &&
                     DebugCsvRecorder.isFeatureAvailable
                 startTracking(
@@ -154,6 +159,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                     resumeSessionId = resumeSessionId,
                     isTaraweeh = isTaraweeh,
                     taraweehSetIndex = taraweehSetIndex,
+                    taraweehPriorRakats = taraweehPriorRakats,
+                    wasInterruptedUncertain = wasInterruptedUncertain,
                     recordCsv = recordCsv,
                 )
                 return START_NOT_STICKY
@@ -180,6 +187,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         resumeSessionId: String?,
         isTaraweeh: Boolean,
         taraweehSetIndex: Int,
+        taraweehPriorRakats: Int,
+        wasInterruptedUncertain: Boolean,
         recordCsv: Boolean,
     ) {
         // Tear down any previous run cleanly before starting a new session
@@ -191,7 +200,9 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         activeMasbuqOffset = masbuqOffset
         activeIsTaraweeh = isTaraweeh
         activeTaraweehSetIndex = taraweehSetIndex
+        activeTaraweehPriorRakats = if (isTaraweeh) taraweehPriorRakats.coerceAtLeast(0) else 0
         checkpointSequence = 0L
+        lastCheckpointSajdasInCurrent = 0
         lastMissedSujoodWarnings = 0
         lastUiPushMs = 0L
         lastLiveMirrorPushMs = 0L
@@ -212,9 +223,15 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             handStyle = handStyle,
         )
 
+        val initialConfidence = if (wasInterruptedUncertain) {
+            CounterConfidence.UNCERTAIN
+        } else {
+            CounterConfidence.HIGH
+        }
         val newEngine = WatchPrayerRecognitionEngine(
             config = config,
             anchors = anchors,
+            initialConfidence = initialConfidence,
         )
 
         val startingCompleted = when {
@@ -283,6 +300,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 taraweehSetIndex = taraweehSetIndex,
                 isRecordingCsv = recordingUuid != null,
                 recordingUuid = recordingUuid,
+                initialConfidence = initialConfidence,
+                taraweehPriorCompletedRakats = activeTaraweehPriorRakats,
             )
 
             WearSyncManager.sendLiveMirrorBestEffort(
@@ -422,6 +441,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 checkpoint = cp,
                 masbuqOffset = activeMasbuqOffset,
                 taraweehSetIndex = activeTaraweehSetIndex,
+                taraweehPriorCompletedRakats = if (activeIsTaraweeh) activeTaraweehPriorRakats else 0,
             )
             // Pause sensors & foreground service cleanly so W7 can Resume, Review, or Discard
             pauseForGapOnSensorThread()
@@ -434,7 +454,10 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         }
 
         val wallNow = System.currentTimeMillis()
-        if (step.postureChanged || (wallNow - lastCheckpointSaveMs) >= CHECKPOINT_INTERVAL_MS) {
+        // Persist immediately on Sujood state changes (and rakat completion above); otherwise 30s heartbeat
+        if (c.sajdasInCurrent != lastCheckpointSajdasInCurrent ||
+            (wallNow - lastCheckpointSaveMs) >= CHECKPOINT_INTERVAL_MS
+        ) {
             persistCheckpoint(c, wallNow)
         }
 
@@ -481,6 +504,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         val eng = engine ?: return
         val nowWall = System.currentTimeMillis()
         val c = eng.currentSnapshot.counter
+        val priorBeforeSet = activeTaraweehPriorRakats
         if (c.completed > 0) {
             val setSessionId = activeSessionId.ifBlank { UUID.randomUUID().toString() }
             PrayerHistoryRepository.upsertSession(
@@ -504,15 +528,18 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                     missedSujoodWarnings = c.missedSujoodWarnings,
                     isTaraweeh = true,
                     taraweehSetIndex = activeTaraweehSetIndex,
+                    taraweehPriorCompletedRakats = priorBeforeSet,
                     masbuqOffset = activeMasbuqOffset,
                 ),
                 timestampMillis = nowWall,
             )
+            activeTaraweehPriorRakats += c.completed
         }
         activeTaraweehSetIndex += 1
         activeSessionId = UUID.randomUUID().toString()
         activeSessionStartedWallMs = nowWall
         lastOngoingCompleted = 0
+        lastCheckpointSajdasInCurrent = 0
         lastMissedSujoodWarnings = 0
         eng.reset()
         persistCheckpoint(eng.currentSnapshot.counter, nowWall)
@@ -522,6 +549,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             newSessionId = activeSessionId,
             newSetIndex = activeTaraweehSetIndex,
             targetRakats = activePrayer.rakats,
+            taraweehPriorCompletedRakats = activeTaraweehPriorRakats,
         )
     }
 
@@ -555,6 +583,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
 
     private fun persistCheckpoint(counter: CounterState, wallNowMs: Long): SessionCheckpoint {
         lastCheckpointSaveMs = wallNowMs
+        lastCheckpointSajdasInCurrent = counter.sajdasInCurrent
         checkpointSequence += 1L
         val cp = SessionCheckpoint(
             sessionId = activeSessionId.ifBlank { UUID.randomUUID().toString() },
@@ -576,6 +605,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             checkpoint = cp,
             masbuqOffset = activeMasbuqOffset,
             taraweehSetIndex = if (activeIsTaraweeh) activeTaraweehSetIndex else 0,
+            taraweehPriorCompletedRakats = if (activeIsTaraweeh) activeTaraweehPriorRakats else 0,
         )
         return cp
     }
@@ -649,6 +679,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 missedSujoodWarnings = result.missedSujoodWarnings,
                 isTaraweeh = activeIsTaraweeh,
                 taraweehSetIndex = if (activeIsTaraweeh) activeTaraweehSetIndex else 0,
+                taraweehPriorCompletedRakats = if (activeIsTaraweeh) activeTaraweehPriorRakats else 0,
                 masbuqOffset = activeMasbuqOffset,
             )
         } else {
@@ -763,7 +794,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             .setContentText(contentText)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_WORKOUT)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSilent(true)
 
@@ -808,6 +839,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_IS_TARAWEEH = "extra_is_taraweeh"
         const val EXTRA_TARAWEEH_SET_INDEX = "extra_taraweeh_set_index"
+        const val EXTRA_TARAWEEH_PRIOR_RAKATS = "extra_taraweeh_prior_rakats"
+        const val EXTRA_INITIAL_CONFIDENCE_UNCERTAIN = "extra_initial_confidence_uncertain"
         const val EXTRA_RECORD_CSV = "extra_record_csv"
         const val EXTRA_ROUTE_TO_REVIEW = "extra_route_to_review"
 
@@ -824,7 +857,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         private const val MAX_REPORT_LATENCY_US = 0
         private const val UI_THROTTLE_MS = 250L
         private const val LIVE_MIRROR_THROTTLE_MS = 1_000L
-        private const val CHECKPOINT_INTERVAL_MS = 5_000L
+        private const val CHECKPOINT_INTERVAL_MS = 30_000L
 
         fun start(
             context: Context,
@@ -834,6 +867,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             resumeSessionId: String? = null,
             isTaraweeh: Boolean = prayer.id == "taraweeh",
             taraweehSetIndex: Int = 1,
+            taraweehPriorCompletedRakats: Int = 0,
+            wasInterruptedUncertain: Boolean = false,
             recordCsv: Boolean = false,
         ) {
             val intent = Intent(context, WearPrayerSensorService::class.java).apply {
@@ -848,6 +883,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 }
                 putExtra(EXTRA_IS_TARAWEEH, isTaraweeh)
                 putExtra(EXTRA_TARAWEEH_SET_INDEX, taraweehSetIndex.coerceAtLeast(1))
+                putExtra(EXTRA_TARAWEEH_PRIOR_RAKATS, taraweehPriorCompletedRakats.coerceAtLeast(0))
+                putExtra(EXTRA_INITIAL_CONFIDENCE_UNCERTAIN, wasInterruptedUncertain)
                 putExtra(EXTRA_RECORD_CSV, recordCsv)
             }
             ContextCompat.startForegroundService(context, intent)

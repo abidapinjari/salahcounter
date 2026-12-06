@@ -115,6 +115,7 @@ class WearMainActivity : ComponentActivity() {
                 },
                 onSaveCalibration = { record ->
                     WearSessionCoordinator.onCalibrationSaved(record)
+                    WearSyncManager.pushCalibrationProfile(this, record)
                 },
                 onResumeFromW7 = {
                     val modal = WearSessionCoordinator.onResumeFromW7()
@@ -132,6 +133,8 @@ class WearMainActivity : ComponentActivity() {
                             resumeSessionId = cp.sessionId,
                             isTaraweeh = cp.prayerId == "taraweeh",
                             taraweehSetIndex = modal.taraweehSetIndex.coerceAtLeast(1),
+                            taraweehPriorCompletedRakats = modal.taraweehPriorCompletedRakats,
+                            wasInterruptedUncertain = true,
                             recordCsv = recordCsv,
                         )
                     }

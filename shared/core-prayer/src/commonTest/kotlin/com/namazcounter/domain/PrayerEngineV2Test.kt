@@ -122,4 +122,51 @@ class PrayerEngineV2Test {
         assertEquals(Posture.JALSA, duringGrace.snapshot.uiPosture)
         assertEquals(PostureLabel.TASHAHHUD, duringGrace.snapshot.stableLabel)
     }
+
+    @Test
+    fun watchEngineRetainsUncertainConfidenceAcrossResumedSession() {
+        val dhuhr = Prayers.all.first { it.id == "dhuhr_fard" }
+        val anchors = WatchPostureAnchors(
+            qiyam = Vec3(0f, 1f, 0f),
+            ruku = Vec3(1f, 0f, 0f),
+            sajda = Vec3(0f, 0f, -1f),
+            jalsa = Vec3(0f, 0f, 1f),
+            handStyle = PrayerHandStyle.FOLDED_CHEST,
+        )
+        val engine = WatchPrayerRecognitionEngine(
+            config = SessionConfig(prayer = dhuhr, captureSource = CaptureSource.WATCH_WRIST),
+            anchors = anchors,
+            initialConfidence = CounterConfidence.UNCERTAIN,
+        )
+        // Resume at Rakat 3 (2 completed prior to W7 interruption)
+        engine.startFrom(3)
+        assertEquals(2, engine.currentSnapshot.counter.completed)
+        assertEquals(CounterConfidence.UNCERTAIN, engine.currentSnapshot.counter.confidence)
+
+        // Feed one clean full rakat via Watch posture anchors (Qiyam -> Ruku -> Sajda1 -> Jalsa -> Sajda2 -> Jalsa)
+        var t = 1_000L
+        fun feedAnchor(g: Vec3, durationMs: Long = 1_200L) {
+            val end = t + durationMs
+            while (t <= end) {
+                engine.processSample(
+                    gx = g.x * 9.81f, gy = g.y * 9.81f, gz = g.z * 9.81f,
+                    ax = 0f, ay = 0f, az = 0f,
+                    wx = 0f, wy = 0f, wz = 0f,
+                    nowMs = t,
+                )
+                t += 40L
+            }
+        }
+        feedAnchor(anchors.qiyam)
+        feedAnchor(anchors.ruku)
+        feedAnchor(anchors.sajda)
+        feedAnchor(anchors.jalsa)
+        feedAnchor(anchors.sajda)
+        feedAnchor(anchors.jalsa)
+
+        val result = engine.stopSession(endedAtMs = t)
+        assertEquals(3, result.completedRakats)
+        // Confidence MUST stay UNCERTAIN all the way into W4 Review
+        assertEquals(CounterConfidence.UNCERTAIN, result.confidence)
+    }
 }

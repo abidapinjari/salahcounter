@@ -132,6 +132,7 @@ object WearCheckpointStore {
     private const val KEY_ACTIVE_CHECKPOINT = "wear_active_session_checkpoint_json"
     private const val KEY_CHECKPOINT_MASBUQ = "wear_checkpoint_masbuq_offset"
     private const val KEY_CHECKPOINT_TARAWEEH_SET = "wear_checkpoint_taraweeh_set_index"
+    private const val KEY_CHECKPOINT_TARAWEEH_PRIOR_RAKATS = "wear_checkpoint_taraweeh_prior_rakats"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -142,16 +143,22 @@ object WearCheckpointStore {
         val checkpoint: SessionCheckpoint,
         val masbuqOffset: Int = 0,
         val taraweehSetIndex: Int = 0,
+        val taraweehPriorCompletedRakats: Int = 0,
     )
 
     fun save(
         checkpoint: SessionCheckpoint,
         masbuqOffset: Int = 0,
         taraweehSetIndex: Int = 0,
+        taraweehPriorCompletedRakats: Int = 0,
     ) {
         AppPreferences.setString(KEY_ACTIVE_CHECKPOINT, json.encodeToString(checkpoint))
         AppPreferences.setString(KEY_CHECKPOINT_MASBUQ, masbuqOffset.coerceIn(0, 3).toString())
         AppPreferences.setString(KEY_CHECKPOINT_TARAWEEH_SET, taraweehSetIndex.coerceAtLeast(0).toString())
+        AppPreferences.setString(
+            KEY_CHECKPOINT_TARAWEEH_PRIOR_RAKATS,
+            taraweehPriorCompletedRakats.coerceAtLeast(0).toString(),
+        )
     }
 
     /**
@@ -174,10 +181,13 @@ object WearCheckpointStore {
         }
         val masbuq = AppPreferences.getString(KEY_CHECKPOINT_MASBUQ, "0").toIntOrNull()?.coerceIn(0, 3) ?: 0
         val setIdx = AppPreferences.getString(KEY_CHECKPOINT_TARAWEEH_SET, "0").toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val priorRakats = AppPreferences.getString(KEY_CHECKPOINT_TARAWEEH_PRIOR_RAKATS, "0")
+            .toIntOrNull()?.coerceAtLeast(0) ?: 0
         return StoredCheckpoint(
             checkpoint = parsed,
             masbuqOffset = masbuq,
             taraweehSetIndex = setIdx,
+            taraweehPriorCompletedRakats = priorRakats,
         )
     }
 
@@ -185,6 +195,7 @@ object WearCheckpointStore {
         AppPreferences.setString(KEY_ACTIVE_CHECKPOINT, "")
         AppPreferences.setString(KEY_CHECKPOINT_MASBUQ, "0")
         AppPreferences.setString(KEY_CHECKPOINT_TARAWEEH_SET, "0")
+        AppPreferences.setString(KEY_CHECKPOINT_TARAWEEH_PRIOR_RAKATS, "0")
     }
 }
 

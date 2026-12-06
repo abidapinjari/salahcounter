@@ -69,19 +69,21 @@ fun WearActivePrayerScreen(
     val strings = LocalWearStrings.current
     val context = LocalContext.current
 
-    // Pure low-bit OLED Ambient Mode face when watch dims into always-on ambient
-    if (state.ambient.isAmbient) {
-        WearAmbientPrayerFace(state = state)
-        return
-    }
-
-    // Floor/sleeve touch-lock: auto-engages after 3s of active prayer so mat contact never misfires controls
+    // Hoisted ABOVE ambient return so entering/exiting Ambient Mode NEVER resets floor/sleeve touch-lock.
     var isTouchLocked by remember(state.activeSessionId) { mutableStateOf(false) }
+    var lockWindowElapsed by remember(state.activeSessionId) { mutableStateOf(false) }
     var showLockHint by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeSessionId) {
         delay(3_000L)
+        lockWindowElapsed = true
         isTouchLocked = true
+    }
+
+    LaunchedEffect(state.ambient.isAmbient) {
+        if (!state.ambient.isAmbient && lockWindowElapsed) {
+            isTouchLocked = true
+        }
     }
 
     LaunchedEffect(showLockHint) {
@@ -89,6 +91,12 @@ fun WearActivePrayerScreen(
             delay(1_400L)
             showLockHint = false
         }
+    }
+
+    // Pure low-bit OLED Ambient Mode face when watch dims into always-on ambient
+    if (state.ambient.isAmbient) {
+        WearAmbientPrayerFace(state = state)
+        return
     }
 
     val countColor = when {
@@ -143,6 +151,16 @@ fun WearActivePrayerScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (state.isTaraweehSession) {
+                        Text(
+                            text = "${strings.taraweehTotalPrefix}: ${state.taraweehCumulativeRakats}",
+                            style = MaterialTheme.typography.caption3,
+                            color = WearPalette.CompletedEmerald,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("w3_taraweeh_cumulative_total"),
+                        )
+                    }
                     if (state.missedSujoodWarnings > 0 && state.settings.missedSujoodWarningEnabled) {
                         StatusBadge(
                             text = strings.missedSujoodBadge,
@@ -294,6 +312,14 @@ private fun WearAmbientPrayerFace(state: WearSessionUiState) {
                     color = ambientDimWhite,
                     textAlign = TextAlign.Center,
                 )
+                if (state.isTaraweehSession && state.taraweehCumulativeRakats > state.completedRakats) {
+                    Text(
+                        text = "${LocalWearStrings.current.taraweehTotalPrefix}: ${state.taraweehCumulativeRakats}",
+                        style = MaterialTheme.typography.caption3,
+                        color = Color(0xFF8C96A0),
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 SujoodDotsRow(
                     sajdasInCurrent = state.sajdasInCurrent,

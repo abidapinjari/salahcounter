@@ -284,7 +284,65 @@ class WearPhase3BTest {
             for (mode in WearHapticMode.entries) {
                 assertTrue(s.hapticModeName(mode).isNotBlank())
             }
+            assertTrue(s.changeFitHandStyle.isNotBlank())
+            assertTrue(s.taraweehTotalPrefix.isNotBlank())
         }
+    }
+
+    @Test
+    fun taraweehCumulativeTotalTracksAcrossSetsCheckpointAndW5Summary() {
+        val now = 1_700_050_000_000L
+        val taraweeh = Prayers.all.first { it.id == "taraweeh" }.copy(rakats = 2)
+
+        // Persist checkpoint during Set #3 after 4 prior rakats completed (Sets #1 and #2)
+        val cp = SessionCheckpoint(
+            sessionId = "taraweeh-set-3",
+            prayerId = taraweeh.id,
+            prayerName = taraweeh.name,
+            targetRakats = 2,
+            completedRakats = 1,
+            sajdasInCurrent = 0,
+            rukuSeenInCurrent = false,
+            captureSourceKey = CaptureSource.WATCH_WRIST.storageKey,
+            startedAtMs = now,
+            updatedAtMs = now + 40_000L,
+            sequenceNumber = 4L,
+        )
+        WearCheckpointStore.save(
+            checkpoint = cp,
+            masbuqOffset = 0,
+            taraweehSetIndex = 3,
+            taraweehPriorCompletedRakats = 4,
+        )
+
+        val recoveredNav = WearNavigationController(initialNowMs = now + 60_000L)
+        assertEquals(WearRoute.W7_INTERRUPTION, recoveredNav.state.currentRoute)
+        val modal = recoveredNav.state.interruption
+        assertNotNull(modal)
+        assertEquals(3, modal.taraweehSetIndex)
+        assertEquals(4, modal.taraweehPriorCompletedRakats)
+
+        // Review Set #3 completing 2/2 -> cumulative total MUST be 4 + 2 = 6
+        recoveredNav.onStopPrayerToReview(
+            ReviewDraft(
+                sessionId = "taraweeh-set-3",
+                prayer = taraweeh,
+                rawCompletedRakats = 2,
+                adjustedCompletedRakats = 2,
+                targetRakats = 2,
+                isTaraweeh = true,
+                taraweehSetIndex = 3,
+                taraweehPriorCompletedRakats = 4,
+            ),
+        )
+        assertEquals(6, recoveredNav.state.reviewDraft?.taraweehCumulativeRakats)
+        val saved = recoveredNav.saveReview(nowMs = now + 90_000L)
+        assertNotNull(saved)
+        assertEquals(WearRoute.W5_SAVED, recoveredNav.state.currentRoute)
+        assertTrue(
+            recoveredNav.state.lastSavedSummary.contains("Total: 6"),
+            "Expected W5 summary to contain cumulative total, got: ${recoveredNav.state.lastSavedSummary}",
+        )
     }
 
     private fun feedStillHold(

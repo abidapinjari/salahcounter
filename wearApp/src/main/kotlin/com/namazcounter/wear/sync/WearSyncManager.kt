@@ -40,6 +40,7 @@ object WearSyncManager {
     private const val KEY_SEQUENCE = "seq"
     private const val KEY_UPDATED_AT = "updated_at_ms"
     private const val PREF_SYNC_SEQ_COUNTER = "wear_sync_seq_counter"
+    internal const val NODE_CACHE_TTL_MS = 20_000L
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -47,8 +48,29 @@ object WearSyncManager {
     }
     private val sequenceLock = Any()
     private val sequenceCounter = AtomicLong(0L)
+    private val nodeCacheLock = Any()
+    private var cachedNodeIds: List<String> = emptyList()
+    private var nodeCacheUpdatedAtMs: Long = -1L
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "WearSyncIoThread").apply { isDaemon = true }
+    }
+
+    internal fun resolveCachedNodeIds(nowMs: Long): List<String>? = synchronized(nodeCacheLock) {
+        if (nodeCacheUpdatedAtMs >= 0L && (nowMs - nodeCacheUpdatedAtMs) in 0L until NODE_CACHE_TTL_MS) {
+            cachedNodeIds
+        } else {
+            null
+        }
+    }
+
+    internal fun updateNodeCache(nodeIds: List<String>, nowMs: Long) = synchronized(nodeCacheLock) {
+        cachedNodeIds = nodeIds
+        nodeCacheUpdatedAtMs = nowMs
+    }
+
+    fun invalidateNodeCache() = synchronized(nodeCacheLock) {
+        cachedNodeIds = emptyList()
+        nodeCacheUpdatedAtMs = -1L
     }
 
     private fun nextSequenceNumber(): Long = synchronized(sequenceLock) {
@@ -144,7 +166,35 @@ object WearSyncManager {
     ).withComputedChecksum()
 
     /**
+     * Publishes a newly saved [WearCalibrationRecord] immediately to Phone via Wear DataClient
+     * (`/rakaat/config`) without waiting for the next completed prayer session.
+     */
+    fun pushCalibrationProfile(
+        context: Context,
+        record: WearCalibrationRecord,
+    ): CalibrationProfile {
+        val profile = requireNotNull(buildCalibrationProfile(record))
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val serialized = json.encodeToString(profile)
+                val checksum = Sha256.hex(serialized.encodeToByteArray())
+                val req = PutDataMapRequest.create(WearDataLayerPaths.CONFIG_DATA_PATH).apply {
+                    dataMap.putString(KEY_PAYLOAD_JSON, serialized)
+                    dataMap.putString(KEY_CHECKSUM, checksum)
+                    dataMap.putLong(KEY_UPDATED_AT, record.calibratedAtMs)
+                }.asPutDataRequest().setUrgent()
+                Wearable.getDataClient(appCtx).putDataItem(req)
+            } catch (_: Throwable) {
+                // Standalone offline Watch: swallow Play Services / Bluetooth unavailability cleanly
+            }
+        }
+        return profile
+    }
+
+    /**
      * Best-effort live count mirror to connected Phone node via MessageClient (`/rakaat/live_mirror`).
+     * Uses a 20-second node-ID cache to avoid polling Play Services `connectedNodes` every second.
      * Never blocks the sensor thread; Bluetooth drops are silently ignored.
      */
     fun sendLiveMirrorBestEffort(
@@ -176,12 +226,27 @@ object WearSyncManager {
         ioExecutor.execute {
             try {
                 val bytes = json.encodeToString(payload).encodeToByteArray()
-                Wearable.getNodeClient(appCtx).connectedNodes.addOnSuccessListener { nodes ->
-                    val messageClient = Wearable.getMessageClient(appCtx)
-                    for (node in nodes) {
-                        messageClient.sendMessage(node.id, WearDataLayerPaths.LIVE_MIRROR_PATH, bytes)
+                val messageClient = Wearable.getMessageClient(appCtx)
+                val freshNodes = resolveCachedNodeIds(nowMs)
+                if (freshNodes != null) {
+                    for (nodeId in freshNodes) {
+                        messageClient.sendMessage(nodeId, WearDataLayerPaths.LIVE_MIRROR_PATH, bytes)
+                            .addOnFailureListener { invalidateNodeCache() }
                     }
+                    return@execute
                 }
+                Wearable.getNodeClient(appCtx).connectedNodes
+                    .addOnSuccessListener { nodes ->
+                        val ids = nodes.map { it.id }
+                        updateNodeCache(ids, System.currentTimeMillis())
+                        for (nodeId in ids) {
+                            messageClient.sendMessage(nodeId, WearDataLayerPaths.LIVE_MIRROR_PATH, bytes)
+                                .addOnFailureListener { invalidateNodeCache() }
+                        }
+                    }
+                    .addOnFailureListener {
+                        invalidateNodeCache()
+                    }
             } catch (_: Throwable) {
                 // Best-effort only: Bluetooth drop NEVER affects Watch
             }

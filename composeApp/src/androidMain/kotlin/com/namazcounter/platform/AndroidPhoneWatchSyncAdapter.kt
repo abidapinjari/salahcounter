@@ -1,7 +1,9 @@
 package com.namazcounter.platform
 
 import android.content.Context
+import android.content.Intent
 import android.speech.tts.TextToSpeech
+import androidx.core.content.FileProvider
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
@@ -9,11 +11,11 @@ import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
+import com.namazcounter.domain.CalibrationProfile
 import com.namazcounter.domain.DebugTraceAckPayload
 import com.namazcounter.domain.LaunchWatchCommand
 import com.namazcounter.domain.LiveMirrorPayload
 import com.namazcounter.domain.SessionAuditRepository
-import com.namazcounter.domain.SessionSequenceDeduplicator
 import com.namazcounter.domain.SessionSyncDecision
 import com.namazcounter.domain.Sha256
 import com.namazcounter.domain.SyncedSessionPayload
@@ -45,6 +47,7 @@ import java.util.concurrent.Executors
 object AndroidPhoneWatchSyncAdapter {
 
     private const val KEY_PAYLOAD_JSON = "payload_json"
+    private const val KEY_CHECKSUM = "sha256"
     private const val MAX_TRACE_BYTES = 20 * 1024 * 1024 // 20 MB defensive ceiling
 
     private val json = Json {
@@ -52,7 +55,6 @@ object AndroidPhoneWatchSyncAdapter {
         encodeDefaults = true
     }
 
-    private val deduplicator = SessionSequenceDeduplicator()
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "PhoneWatchSyncIo").apply { isDaemon = true }
     }
@@ -71,6 +73,9 @@ object AndroidPhoneWatchSyncAdapter {
 
     @Volatile
     private var pendingSpeech: String? = null
+
+    @Volatile
+    private var pendingSpeechLanguageCode: String = "en"
 
     private val _state = MutableStateFlow(
         WatchConnectionState(
@@ -196,17 +201,26 @@ object AndroidPhoneWatchSyncAdapter {
 
     private fun ingestDataItem(item: DataItem) {
         val path = item.uri.path ?: return
-        if (!path.startsWith(WearDataLayerPaths.SESSION_DATA_PREFIX)) return
-        val payloadJson = try {
-            DataMapItem.fromDataItem(item).dataMap.getString(KEY_PAYLOAD_JSON)
+        val dataMap = try {
+            DataMapItem.fromDataItem(item).dataMap
         } catch (_: Throwable) {
-            null
-        } ?: return
-        processIncomingSessionJson(payloadJson)
+            return
+        }
+        val payloadJson = dataMap.getString(KEY_PAYLOAD_JSON) ?: return
+        when {
+            path.startsWith(WearDataLayerPaths.SESSION_DATA_PREFIX) -> {
+                processIncomingSessionJson(payloadJson)
+            }
+            path == WearDataLayerPaths.CONFIG_DATA_PATH -> {
+                val expectedSha = dataMap.getString(KEY_CHECKSUM)
+                processIncomingConfigJson(payloadJson, expectedSha)
+            }
+        }
     }
 
     /**
-     * Parses, SHA-256-verifies, and deduplicates an incoming Watch session JSON payload.
+     * Parses, SHA-256-verifies, and deduplicates an incoming Watch session JSON payload using the
+     * durable [SessionAuditRepository.persistentDeduplicator] (backed by AppPreferences + tombstones).
      * Exposed as a pure testable entry point for JVM/Robolectric unit tests.
      */
     fun processIncomingSessionJson(payloadJson: String): SessionSyncDecision {
@@ -215,9 +229,10 @@ object AndroidPhoneWatchSyncAdapter {
         } catch (_: Throwable) {
             return SessionSyncDecision.INVALID_CHECKSUM
         }
-        val decision = synchronized(deduplicator) {
-            SessionAuditRepository.applySyncedSession(payload, deduplicator)
-        }
+        val decision = SessionAuditRepository.applySyncedSession(
+            payload = payload,
+            deduplicator = SessionAuditRepository.persistentDeduplicator,
+        )
         if (decision == SessionSyncDecision.ACCEPTED) {
             _state.update {
                 it.copy(
@@ -227,6 +242,34 @@ object AndroidPhoneWatchSyncAdapter {
             }
         }
         return decision
+    }
+
+    /**
+     * Parses, optionally SHA-256-verifies, and persists an incoming Watch [CalibrationProfile]
+     * sent over `/rakaat/config` immediately after W6 calibration completes.
+     */
+    fun processIncomingConfigJson(
+        profileJson: String,
+        expectedSha256: String? = null,
+    ): Boolean {
+        if (!expectedSha256.isNullOrBlank()) {
+            val actual = Sha256.hex(profileJson.encodeToByteArray())
+            if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                return false
+            }
+        }
+        val profile = try {
+            json.decodeFromString<CalibrationProfile>(profileJson)
+        } catch (_: Throwable) {
+            return false
+        }
+        SessionAuditRepository.saveSyncedCalibrationProfile(profile)
+        _state.update {
+            it.copy(
+                lastStatusMessage = "Synced Watch calibration (${profile.wristSideKey ?: "left"} wrist)",
+            )
+        }
+        return true
     }
 
     fun onMessageReceived(event: MessageEvent) {
@@ -404,34 +447,51 @@ object AndroidPhoneWatchSyncAdapter {
         }
     }
 
-    fun speakCoachPrompt(text: String) {
+    fun speakCoachPrompt(text: String, languageCode: String = "en") {
         val ctx = appContext ?: return
         if (text.isBlank()) return
+        val normalizedLang = languageCode.ifBlank { "en" }
         val engine = tts
         if (engine != null && ttsReady) {
+            applyTtsLocale(engine, normalizedLang)
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "cal_coach")
             return
         }
         pendingSpeech = text
+        pendingSpeechLanguageCode = normalizedLang
         if (engine == null) {
             try {
                 tts = TextToSpeech(ctx) { status ->
                     if (status == TextToSpeech.SUCCESS) {
                         ttsReady = true
-                        try {
-                            tts?.language = Locale.getDefault()
-                        } catch (_: Throwable) {
-                        }
-                        val queued = pendingSpeech
-                        pendingSpeech = null
-                        if (!queued.isNullOrBlank()) {
-                            tts?.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "cal_coach")
+                        val readyEngine = tts
+                        if (readyEngine != null) {
+                            applyTtsLocale(readyEngine, pendingSpeechLanguageCode)
+                            val queued = pendingSpeech
+                            pendingSpeech = null
+                            if (!queued.isNullOrBlank()) {
+                                readyEngine.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "cal_coach")
+                            }
                         }
                     }
                 }
             } catch (_: Throwable) {
                 pendingSpeech = null
             }
+        }
+    }
+
+    private fun applyTtsLocale(engine: TextToSpeech, languageCode: String) {
+        try {
+            val targetLocale = Locale.forLanguageTag(languageCode)
+            val availability = engine.isLanguageAvailable(targetLocale)
+            if (availability >= TextToSpeech.LANG_AVAILABLE) {
+                engine.language = targetLocale
+            } else {
+                engine.language = Locale.getDefault()
+            }
+        } catch (_: Throwable) {
+            // Keep default engine locale if language pack is unavailable offline
         }
     }
 
@@ -443,30 +503,66 @@ object AndroidPhoneWatchSyncAdapter {
         }
     }
 
-    fun exportTextToLocalFile(filename: String, content: String): String? {
+    /** Releases on-device TextToSpeech engine resources when MainActivity is destroyed. */
+    fun shutdown() {
+        pendingSpeech = null
+        ttsReady = false
+        val engine = tts
+        tts = null
+        try {
+            engine?.stop()
+            engine?.shutdown()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun exportTextToLocalFile(
+        filename: String,
+        content: String,
+        mimeType: String = "text/plain",
+        shareViaSheet: Boolean = true,
+    ): String? {
         val ctx = appContext ?: return null
         val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
         return try {
             val dir = File(ctx.filesDir, "exports").apply { mkdirs() }
             val out = File(dir, safeName)
             out.writeText(content)
+            if (shareViaSheet) {
+                try {
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = mimeType
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, safeName)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(sendIntent, "Share $safeName").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(chooser)
+                } catch (_: Throwable) {
+                    // File is already safely written to app-private exports/; ignore if headless/no share handler
+                }
+            }
             out.absolutePath
         } catch (_: Throwable) {
             null
         }
     }
 
-    /** Clears in-memory deduplicator state (used on full local data wipe & unit tests). */
+    /** Resets persistent deduplicator & tombstones for clean unit test isolation. */
     fun resetDeduplicatorForTestsOrWipe() {
-        synchronized(deduplicator) {
-            deduplicator.clear()
-        }
+        SessionAuditRepository.resetDeduplicatorAndTombstonesForTests()
         _state.update { it.copy(liveMirror = null, syncedSessionCount = 0, receivedTraceCount = 0) }
     }
 
-    /** Clears in-memory sync deduplication state and deletes local exported files & diagnostic traces. */
+    /**
+     * Clears transient mirror/counters and deletes local exported files & diagnostic traces.
+     * Deliberately preserves persisted delete tombstones so Watch DataItems never resurrect wiped sessions.
+     */
     fun clearAllSyncedStateAndFiles() {
-        resetDeduplicatorForTestsOrWipe()
+        _state.update { it.copy(liveMirror = null, syncedSessionCount = 0, receivedTraceCount = 0) }
         val ctx = appContext ?: return
         ioExecutor.execute {
             try {

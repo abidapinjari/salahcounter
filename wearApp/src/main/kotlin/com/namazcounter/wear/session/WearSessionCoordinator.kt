@@ -44,6 +44,7 @@ data class WearSessionUiState(
     val activePrayer: Prayer = Prayers.all.first(),
     val isTaraweehSession: Boolean = false,
     val taraweehSetIndex: Int = 1,
+    val taraweehPriorCompletedRakats: Int = 0,
     val completedRakats: Int = 0,
     val targetRakats: Int = 2,
     val sajdasInCurrent: Int = 0,
@@ -64,6 +65,12 @@ data class WearSessionUiState(
     val wristSide: WristSide get() = settings.wristSide
     val crownOrientation: CrownOrientation get() = settings.crownOrientation
     val handStyle: PrayerHandStyle get() = settings.handStyle
+    val taraweehCumulativeRakats: Int
+        get() = if (isTaraweehSession) {
+            (taraweehPriorCompletedRakats + completedRakats).coerceAtLeast(0)
+        } else {
+            completedRakats
+        }
 }
 
 /**
@@ -318,6 +325,8 @@ object WearSessionCoordinator {
         taraweehSetIndex: Int,
         isRecordingCsv: Boolean,
         recordingUuid: String?,
+        initialConfidence: CounterConfidence = CounterConfidence.HIGH,
+        taraweehPriorCompletedRakats: Int = 0,
     ) {
         navController.enterActiveSession(
             PrayerSelection(
@@ -337,11 +346,12 @@ object WearSessionCoordinator {
                 masbuqOffset = masbuqOffset,
                 isTaraweehSession = isTaraweeh,
                 taraweehSetIndex = taraweehSetIndex,
+                taraweehPriorCompletedRakats = if (isTaraweeh) taraweehPriorCompletedRakats.coerceAtLeast(0) else 0,
                 completedRakats = initialCompleted,
                 targetRakats = prayer.rakats,
                 sajdasInCurrent = 0,
                 currentPosture = PostureLabel.UNKNOWN,
-                confidence = CounterConfidence.HIGH,
+                confidence = initialConfidence,
                 missedSujoodWarnings = 0,
                 isActivelyRecordingCsv = isRecordingCsv,
                 activeRecordingUuid = recordingUuid,
@@ -385,11 +395,13 @@ object WearSessionCoordinator {
         newSessionId: String,
         newSetIndex: Int,
         targetRakats: Int,
+        taraweehPriorCompletedRakats: Int = 0,
     ) {
         _state.update {
             it.copy(
                 activeSessionId = newSessionId,
                 taraweehSetIndex = newSetIndex,
+                taraweehPriorCompletedRakats = taraweehPriorCompletedRakats.coerceAtLeast(0),
                 completedRakats = 0,
                 targetRakats = targetRakats,
                 sajdasInCurrent = 0,
@@ -404,12 +416,14 @@ object WearSessionCoordinator {
         checkpoint: SessionCheckpoint,
         masbuqOffset: Int,
         taraweehSetIndex: Int,
+        taraweehPriorCompletedRakats: Int = 0,
     ) {
         navController.onSessionInterrupted(
             reason = InterruptionReason.SENSOR_GAP,
             checkpoint = checkpoint,
             masbuqOffset = masbuqOffset,
             taraweehSetIndex = taraweehSetIndex,
+            taraweehPriorCompletedRakats = taraweehPriorCompletedRakats,
         )
         _state.update {
             it.copy(

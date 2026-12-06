@@ -108,4 +108,5 @@ android {
 
 dependencies {
     implementation(project(":composeApp"))
+    implementation(libs.androidx.core.ktx)
 }

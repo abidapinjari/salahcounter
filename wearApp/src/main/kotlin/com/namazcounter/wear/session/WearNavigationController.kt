@@ -62,9 +62,16 @@ data class ReviewDraft(
     val accuracyFeedback: AccuracyFeedback = AccuracyFeedback.UNSET,
     val isTaraweeh: Boolean = false,
     val taraweehSetIndex: Int = 0,
+    val taraweehPriorCompletedRakats: Int = 0,
     val masbuqOffset: Int = 0,
 ) {
     val netDelta: Int get() = adjustedCompletedRakats - rawCompletedRakats
+    val taraweehCumulativeRakats: Int
+        get() = if (isTaraweeh) {
+            (taraweehPriorCompletedRakats + adjustedCompletedRakats).coerceAtLeast(0)
+        } else {
+            adjustedCompletedRakats
+        }
 
     /**
      * Applies a non-destructive +/- adjustment and appends a [CorrectionEvent] if the clamped value changes.
@@ -105,6 +112,7 @@ data class InterruptionModalState(
     val checkpoint: SessionCheckpoint,
     val masbuqOffset: Int = 0,
     val taraweehSetIndex: Int = 0,
+    val taraweehPriorCompletedRakats: Int = 0,
 )
 
 /**
@@ -155,6 +163,7 @@ class WearNavigationController(
                     checkpoint = recoverable.checkpoint,
                     masbuqOffset = recoverable.masbuqOffset,
                     taraweehSetIndex = recoverable.taraweehSetIndex,
+                    taraweehPriorCompletedRakats = recoverable.taraweehPriorCompletedRakats,
                 ),
             )
         } else {
@@ -260,11 +269,13 @@ class WearNavigationController(
         checkpoint: SessionCheckpoint,
         masbuqOffset: Int = 0,
         taraweehSetIndex: Int = 0,
+        taraweehPriorCompletedRakats: Int = 0,
     ) {
         WearCheckpointStore.save(
             checkpoint = checkpoint,
             masbuqOffset = masbuqOffset,
             taraweehSetIndex = taraweehSetIndex,
+            taraweehPriorCompletedRakats = taraweehPriorCompletedRakats,
         )
         state = state.copy(
             backStack = listOf(WearRoute.W7_INTERRUPTION),
@@ -273,6 +284,7 @@ class WearNavigationController(
                 checkpoint = checkpoint,
                 masbuqOffset = masbuqOffset,
                 taraweehSetIndex = taraweehSetIndex,
+                taraweehPriorCompletedRakats = taraweehPriorCompletedRakats,
             ),
         )
     }
@@ -318,6 +330,7 @@ class WearNavigationController(
             missedSujoodWarnings = 0,
             isTaraweeh = cp.prayerId == "taraweeh",
             taraweehSetIndex = modal.taraweehSetIndex,
+            taraweehPriorCompletedRakats = modal.taraweehPriorCompletedRakats,
             masbuqOffset = modal.masbuqOffset,
         )
         state = state.copy(
@@ -381,7 +394,12 @@ class WearNavigationController(
         }
         WearCorrectionStore.appendAll(draft.correctionEvents)
         WearCheckpointStore.clear()
-        val summary = "${draft.prayer.name} ${draft.adjustedCompletedRakats}/${draft.targetRakats}"
+        val summary = if (draft.isTaraweeh) {
+            val setLabel = if (draft.taraweehSetIndex > 0) " #${draft.taraweehSetIndex}" else ""
+            "${draft.prayer.name}$setLabel ${draft.adjustedCompletedRakats}/${draft.targetRakats} (Total: ${draft.taraweehCumulativeRakats})"
+        } else {
+            "${draft.prayer.name} ${draft.adjustedCompletedRakats}/${draft.targetRakats}"
+        }
         state = state.copy(
             backStack = listOf(WearRoute.W5_SAVED),
             reviewDraft = null,

@@ -68,8 +68,9 @@ data class CounterState(
 class RakatCounter(
     target: Int,
     private val allowRiseRearm: Boolean = false,
+    initialConfidence: CounterConfidence = CounterConfidence.HIGH,
 ) {
-    var state = CounterState(target = target.coerceIn(1, 12))
+    var state = CounterState(target = target.coerceIn(1, 12), confidence = initialConfidence)
         private set
 
     /** Optional listener invoked immediately when a [MissedSujoodWarning] is emitted. */

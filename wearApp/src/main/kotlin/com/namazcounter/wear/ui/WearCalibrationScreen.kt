@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -125,6 +126,18 @@ fun WearCalibrationScreen(
     // Live IMU listener active during CAPTURE_HOLD (while isHolding) and GUIDED_2_RAKAAH_CHECK
     val needsLiveSensors = (stage == CalibrationStage.CAPTURE_HOLD && isHolding) ||
         stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK
+
+    // Prevent Watch display from timing out mid-hold or during the 2-Rakaah guided check
+    val view = LocalView.current
+    DisposableEffect(view, needsLiveSensors) {
+        val previousKeepScreenOn = view.keepScreenOn
+        if (needsLiveSensors) {
+            view.keepScreenOn = true
+        }
+        onDispose {
+            view.keepScreenOn = previousKeepScreenOn
+        }
+    }
 
     DisposableEffect(needsLiveSensors, stage, postureIndex, readyAnchors, wrist, crown, handStyle) {
         if (!needsLiveSensors) {
@@ -499,59 +512,108 @@ fun WearCalibrationScreen(
         }
 
         CalibrationStage.SEPARATION_ERROR -> {
+            val listState = rememberScalingLazyListState()
+            val focusRequester = rememberActiveFocusRequester()
+
             Scaffold(
                 timeText = { TimeText() },
+                positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
                 modifier = Modifier
                     .fillMaxSize()
                     .background(WearPalette.OledBlack),
             ) {
-                Column(
+                ScalingLazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 14.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween,
+                        .rotaryScrollable(
+                            behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+                            focusRequester = focusRequester,
+                        )
+                        .padding(horizontal = 10.dp),
+                    state = listState,
+                    autoCentering = AutoCenteringParams(itemIndex = 1),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = strings.separationTooClose,
-                        style = MaterialTheme.typography.title3,
-                        color = WearPalette.WarningAmber,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.testTag("w6_separation_warning"),
-                    )
-                    Text(
-                        text = separationWarning.orEmpty(),
-                        style = MaterialTheme.typography.caption3,
-                        color = WearPalette.TextSecondary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Chip(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .testTag("w6_retry_all_button"),
-                        onClick = {
-                            calibrationSession.reset()
-                            postureIndex = 0
-                            holdError = null
-                            separationWarning = null
-                            stage = CalibrationStage.CAPTURE_HOLD
-                        },
-                        colors = ChipDefaults.primaryChipColors(
-                            backgroundColor = WearPalette.CyanPrimary,
-                            contentColor = WearPalette.OledBlack,
-                        ),
-                        label = {
-                            Text(
-                                text = strings.retryPosture,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        },
-                    )
+                    item {
+                        Text(
+                            text = strings.separationTooClose,
+                            style = MaterialTheme.typography.title3,
+                            color = WearPalette.WarningAmber,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("w6_separation_warning"),
+                        )
+                    }
+                    item {
+                        Text(
+                            text = separationWarning.orEmpty(),
+                            style = MaterialTheme.typography.caption3,
+                            color = WearPalette.TextSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    item {
+                        Chip(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("w6_retry_all_button"),
+                            onClick = {
+                                calibrationSession.reset()
+                                postureIndex = 0
+                                holdError = null
+                                separationWarning = null
+                                stage = CalibrationStage.CAPTURE_HOLD
+                            },
+                            colors = ChipDefaults.primaryChipColors(
+                                backgroundColor = WearPalette.CyanPrimary,
+                                contentColor = WearPalette.OledBlack,
+                            ),
+                            label = {
+                                Text(
+                                    text = strings.retryPosture,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            },
+                        )
+                    }
+                    item {
+                        Chip(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("w6_change_fit_button"),
+                            onClick = {
+                                calibrationSession.reset()
+                                postureIndex = 0
+                                holdError = null
+                                holdElapsedMs = 0L
+                                isHolding = false
+                                separationWarning = null
+                                stage = CalibrationStage.SETUP
+                            },
+                            colors = ChipDefaults.secondaryChipColors(
+                                backgroundColor = WearPalette.SurfaceDark,
+                                contentColor = WearPalette.TextPrimary,
+                            ),
+                            label = {
+                                Text(
+                                    text = strings.changeFitHandStyle,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }

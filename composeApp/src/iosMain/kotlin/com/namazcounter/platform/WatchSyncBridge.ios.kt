@@ -1,8 +1,15 @@
 package com.namazcounter.platform
 
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import platform.Foundation.NSString
+import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.create
+import platform.Foundation.writeToFile
 
 /**
  * Graceful no-op iOS stub until Phase 8 (WatchConnectivity / watchOS companion).
@@ -40,7 +47,7 @@ actual object PhoneWatchSyncBridge {
         // No-op on iOS until Phase 8
     }
 
-    actual fun speakCoachPrompt(text: String) {
+    actual fun speakCoachPrompt(text: String, languageCode: String) {
         // Visual prompts remain active on screen; iOS AVSpeechSynthesizer wired in Phase 8
     }
 
@@ -48,8 +55,28 @@ actual object PhoneWatchSyncBridge {
         // No-op
     }
 
-    actual fun exportTextToLocalFile(filename: String, content: String): String? =
-        "Ready ($filename, ${content.length} chars)"
+    @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+    actual fun exportTextToLocalFile(
+        filename: String,
+        content: String,
+        mimeType: String,
+        shareViaSheet: Boolean,
+    ): String? {
+        val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return try {
+            val path = NSTemporaryDirectory() + safeName
+            val nsText = NSString.create(string = content)
+            val ok = nsText.writeToFile(
+                path = path,
+                atomically = true,
+                encoding = NSUTF8StringEncoding,
+                error = null,
+            )
+            if (ok) path else "Ready ($safeName, ${content.length} chars)"
+        } catch (_: Throwable) {
+            "Ready ($safeName, ${content.length} chars)"
+        }
+    }
 
     actual fun clearSyncedStateAndFiles() {
         // No-op on iOS until Phase 8

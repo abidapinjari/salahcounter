@@ -12,14 +12,18 @@ import com.namazcounter.platform.AppPreferences
 import com.namazcounter.wear.WearMainActivity
 import com.namazcounter.wear.service.WearPrayerSensorService
 import com.namazcounter.wear.session.PrayerSelection
+import com.namazcounter.wear.session.WearRoute
 import com.namazcounter.wear.session.WearSessionCoordinator
+import com.namazcounter.wear.session.WearSessionUiState
 import kotlinx.serialization.json.Json
 
 /**
  * Receives companion commands and debug-trace acknowledgements from Phone over Wear MessageClient.
  *
- * - `/rakaat/launch_watch`: Opens `WearMainActivity` with pre-selected prayer & Masbuq offset.
- * - `/rakaat/calibration_coach`: Opens `WearMainActivity` directly onto W6 Calibration Wizard.
+ * - `/rakaat/launch_watch`: Opens `WearMainActivity` with pre-selected prayer & Masbuq offset
+ *   (strictly ignored if an active prayer, unreviewed W4 draft, or W7 interruption modal is open).
+ * - `/rakaat/calibration_coach`: Opens `WearMainActivity` directly onto W6 Calibration Wizard
+ *   (strictly ignored if an active prayer, unreviewed W4 draft, or W7 interruption modal is open).
  * - `/rakaat/debug_trace_ack`: Verifies checksum and auto-deletes acknowledged debug CSV on Watch.
  */
 class WearCommandListenerService : WearableListenerService() {
@@ -31,6 +35,9 @@ class WearCommandListenerService : WearableListenerService() {
         WearSessionCoordinator.loadPreferences(filesDir)
         when (messageEvent.path) {
             WearDataLayerPaths.LAUNCH_WATCH_PATH -> {
+                if (shouldIgnoreRemoteCommand(WearSessionCoordinator.state.value)) {
+                    return
+                }
                 val cmd = try {
                     json.decodeFromString<LaunchWatchCommand>(messageEvent.data.decodeToString())
                 } catch (_: Throwable) {
@@ -63,6 +70,9 @@ class WearCommandListenerService : WearableListenerService() {
                 launchWatchActivity()
             }
             WearDataLayerPaths.CALIBRATION_COACH_PATH -> {
+                if (shouldIgnoreRemoteCommand(WearSessionCoordinator.state.value)) {
+                    return
+                }
                 WearSessionCoordinator.openCalibration()
                 launchWatchActivity()
             }
@@ -85,5 +95,22 @@ class WearCommandListenerService : WearableListenerService() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         startActivity(intent)
+    }
+
+    companion object {
+        /**
+         * Returns `true` when remote Phone launch/calibration commands MUST be ignored so they never
+         * overwrite an in-progress prayer (W3), an unreviewed prayer draft (W4), or a recovery modal (W7).
+         */
+        fun shouldIgnoreRemoteCommand(state: WearSessionUiState): Boolean {
+            if (state.isTracking) return true
+            return when (state.nav.currentRoute) {
+                WearRoute.W3_ACTIVE,
+                WearRoute.W4_REVIEW,
+                WearRoute.W7_INTERRUPTION,
+                -> true
+                else -> false
+            }
+        }
     }
 }

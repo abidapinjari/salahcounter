@@ -30,8 +30,13 @@ expect object PhoneWatchSyncBridge {
     fun refreshConnection()
     fun launchPrayerOnWatch(prayerId: String, prayerName: String, targetRakats: Int, masbuqOffset: Int)
     fun openWatchCalibrationCoach()
-    fun speakCoachPrompt(text: String)
+    fun speakCoachPrompt(text: String, languageCode: String = "en")
     fun stopCoachSpeech()
-    fun exportTextToLocalFile(filename: String, content: String): String?
+    fun exportTextToLocalFile(
+        filename: String,
+        content: String,
+        mimeType: String = "text/plain",
+        shareViaSheet: Boolean = true,
+    ): String?
     fun clearSyncedStateAndFiles()
 }

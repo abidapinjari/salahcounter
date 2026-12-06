@@ -1,6 +1,7 @@
 package com.namazcounter.domain
 
 import com.namazcounter.platform.AppPreferences
+import com.namazcounter.platform.PlatformLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.Json
  */
 object WearDataLayerPaths {
     const val SESSION_DATA_PREFIX = "/rakaat/session/"
+    const val CONFIG_DATA_PATH = "/rakaat/config"
     const val LIVE_MIRROR_PATH = "/rakaat/live_mirror"
     const val LAUNCH_WATCH_PATH = "/rakaat/launch_watch"
     const val CALIBRATION_COACH_PATH = "/rakaat/calibration_coach"
@@ -238,40 +240,140 @@ data class DebugTraceAckPayload(
 enum class SessionSyncDecision {
     ACCEPTED,
     DUPLICATE_OR_STALE,
+    DELETED_TOMBSTONE,
     INVALID_CHECKSUM,
 }
 
 /**
- * Deduplicates synced sessions by `(sessionId, sequenceNumber)` and verifies SHA-256 integrity.
+ * Thread-safe deduplicator for synced Watch sessions by `(sessionId, sequenceNumber)` and
+ * deleted-session tombstones, with optional durable persistence in [AppPreferences] so
+ * app restarts and `pullExistingDataItems()` never resurrect deleted sessions or overwrite user edits.
  */
 class SessionSequenceDeduplicator(
     private val maxTrackedSessions: Int = 512,
+    private val persistToPreferences: Boolean = false,
+    private val sequencePrefsKey: String = DEFAULT_SEQUENCES_KEY,
+    private val tombstonePrefsKey: String = DEFAULT_TOMBSTONES_KEY,
 ) {
+    private val lock = PlatformLock()
+    private val json = Json { ignoreUnknownKeys = true }
     private val highestSequenceBySession = LinkedHashMap<String, Long>()
+    private val deletedTombstones = LinkedHashSet<String>()
+    private var isLoaded = !persistToPreferences
 
-    fun evaluate(payload: SyncedSessionPayload): SessionSyncDecision {
+    private fun ensureLoadedLocked() {
+        if (isLoaded) return
+        isLoaded = true
+        highestSequenceBySession.clear()
+        deletedTombstones.clear()
+        val rawSeq = AppPreferences.getString(sequencePrefsKey, "")
+        if (rawSeq.isNotBlank()) {
+            try {
+                val decoded = json.decodeFromString<Map<String, Long>>(rawSeq)
+                decoded.forEach { (k, v) -> highestSequenceBySession[k] = v }
+            } catch (_: Throwable) {
+                // Ignore corrupt legacy entry gracefully
+            }
+        }
+        val rawTombs = AppPreferences.getString(tombstonePrefsKey, "")
+        if (rawTombs.isNotBlank()) {
+            try {
+                val decoded = json.decodeFromString<List<String>>(rawTombs)
+                decoded.forEach { if (it.isNotBlank()) deletedTombstones.add(it) }
+            } catch (_: Throwable) {
+                // Ignore corrupt legacy entry gracefully
+            }
+        }
+    }
+
+    private fun persistLocked() {
+        if (!persistToPreferences) return
+        AppPreferences.setString(sequencePrefsKey, json.encodeToString(highestSequenceBySession.toMap()))
+        AppPreferences.setString(tombstonePrefsKey, json.encodeToString(deletedTombstones.toList()))
+    }
+
+    fun evaluate(payload: SyncedSessionPayload): SessionSyncDecision = lock.withLock {
+        ensureLoadedLocked()
         if (payload.sessionId.isBlank() || payload.sequenceNumber < 0L) {
-            return SessionSyncDecision.INVALID_CHECKSUM
+            return@withLock SessionSyncDecision.INVALID_CHECKSUM
         }
         if (!payload.hasValidChecksum()) {
-            return SessionSyncDecision.INVALID_CHECKSUM
+            return@withLock SessionSyncDecision.INVALID_CHECKSUM
+        }
+        if (deletedTombstones.contains(payload.sessionId)) {
+            return@withLock SessionSyncDecision.DELETED_TOMBSTONE
         }
         val prevSeq = highestSequenceBySession[payload.sessionId]
         if (prevSeq != null && payload.sequenceNumber <= prevSeq) {
-            return SessionSyncDecision.DUPLICATE_OR_STALE
+            return@withLock SessionSyncDecision.DUPLICATE_OR_STALE
         }
         highestSequenceBySession[payload.sessionId] = payload.sequenceNumber
         while (highestSequenceBySession.size > maxTrackedSessions) {
             val oldestKey = highestSequenceBySession.keys.firstOrNull() ?: break
             highestSequenceBySession.remove(oldestKey)
         }
-        return SessionSyncDecision.ACCEPTED
+        persistLocked()
+        SessionSyncDecision.ACCEPTED
     }
 
-    fun highestSequenceFor(sessionId: String): Long? = highestSequenceBySession[sessionId]
+    /** Records a permanent tombstone so future DataClient pulls never resurrect a deleted session. */
+    fun recordTombstone(sessionId: String) = lock.withLock {
+        if (sessionId.isBlank()) return@withLock
+        ensureLoadedLocked()
+        deletedTombstones.add(sessionId)
+        while (deletedTombstones.size > maxTrackedSessions) {
+            val oldest = deletedTombstones.firstOrNull() ?: break
+            deletedTombstones.remove(oldest)
+        }
+        persistLocked()
+    }
 
-    fun clear() {
+    fun recordTombstones(sessionIds: Collection<String>) = lock.withLock {
+        if (sessionIds.isEmpty()) return@withLock
+        ensureLoadedLocked()
+        var changed = false
+        for (id in sessionIds) {
+            if (id.isNotBlank() && deletedTombstones.add(id)) {
+                changed = true
+            }
+        }
+        while (deletedTombstones.size > maxTrackedSessions) {
+            val oldest = deletedTombstones.firstOrNull() ?: break
+            deletedTombstones.remove(oldest)
+        }
+        if (changed) {
+            persistLocked()
+        }
+    }
+
+    fun isTombstoned(sessionId: String): Boolean = lock.withLock {
+        ensureLoadedLocked()
+        deletedTombstones.contains(sessionId)
+    }
+
+    fun highestSequenceFor(sessionId: String): Long? = lock.withLock {
+        ensureLoadedLocked()
+        highestSequenceBySession[sessionId]
+    }
+
+    fun reloadFromStorage() = lock.withLock {
+        if (!persistToPreferences) return@withLock
+        isLoaded = false
+        ensureLoadedLocked()
+    }
+
+    fun clear(clearTombstones: Boolean = true) = lock.withLock {
+        ensureLoadedLocked()
         highestSequenceBySession.clear()
+        if (clearTombstones) {
+            deletedTombstones.clear()
+        }
+        persistLocked()
+    }
+
+    companion object {
+        const val DEFAULT_SEQUENCES_KEY = "wear_sync_dedup_sequences_v1"
+        const val DEFAULT_TOMBSTONES_KEY = "wear_sync_deleted_tombstones_v1"
     }
 }
 
@@ -323,19 +425,26 @@ data class HistoryExportRow(
 )
 
 /**
- * Cross-platform local repository for session audit trails, Watch-synced [CalibrationProfile]s,
- * opt-in diagnostics toggle (OFF by default), and JSON/CSV history export.
+ * Thread-safe cross-platform local repository for session audit trails, persistent Watch-sync
+ * deduplication & deletion tombstones, Watch-synced [CalibrationProfile]s, opt-in diagnostics
+ * toggle (OFF by default), and JSON/CSV history export.
  */
 object SessionAuditRepository {
     private const val KEY_AUDIT_MAP = "session_audit_metadata_json"
     private const val KEY_SYNCED_CALIBRATION = "synced_watch_calibration_profile_json"
     private const val KEY_OPT_IN_DIAGNOSTICS = "opt_in_diagnostics_enabled"
 
+    private val lock = PlatformLock()
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         prettyPrint = true
     }
+
+    /**
+     * AppPreferences-backed deduplicator & deletion-tombstone registry shared across restarts.
+     */
+    val persistentDeduplicator = SessionSequenceDeduplicator(persistToPreferences = true)
 
     private var isLoaded = false
     private val metadataById = LinkedHashMap<String, SessionAuditMetadata>()
@@ -343,11 +452,11 @@ object SessionAuditRepository {
 
     val metadata: StateFlow<Map<String, SessionAuditMetadata>>
         get() {
-            ensureLoaded()
+            lock.withLock { ensureLoadedLocked() }
             return _metadata.asStateFlow()
         }
 
-    private fun ensureLoaded() {
+    private fun ensureLoadedLocked() {
         if (isLoaded) return
         isLoaded = true
         metadataById.clear()
@@ -363,38 +472,55 @@ object SessionAuditRepository {
         _metadata.value = metadataById.toMap()
     }
 
-    private fun persist() {
+    private fun persistLocked() {
         val list = metadataById.values.toList().takeLast(500)
         AppPreferences.setString(KEY_AUDIT_MAP, json.encodeToString(list))
         _metadata.value = metadataById.toMap()
     }
 
-    fun upsertAudit(audit: SessionAuditMetadata) {
-        ensureLoaded()
+    fun upsertAudit(audit: SessionAuditMetadata) = lock.withLock {
+        ensureLoadedLocked()
         metadataById[audit.sessionId] = audit
-        persist()
+        persistLocked()
     }
 
-    fun getAudit(sessionId: String): SessionAuditMetadata? {
-        ensureLoaded()
-        return metadataById[sessionId]
+    fun getAudit(sessionId: String): SessionAuditMetadata? = lock.withLock {
+        ensureLoadedLocked()
+        metadataById[sessionId]
     }
 
-    fun deleteAudit(sessionId: String) {
-        ensureLoaded()
-        if (metadataById.remove(sessionId) != null) {
-            persist()
+    /**
+     * Deletes audit metadata for [sessionId]. When [recordTombstone] is true (default), also
+     * records a persistent tombstone so Watch DataClient pulls on future restarts never resurrect it.
+     */
+    fun deleteAudit(sessionId: String, recordTombstone: Boolean = true) = lock.withLock {
+        ensureLoadedLocked()
+        val removed = metadataById.remove(sessionId) != null
+        if (removed) {
+            persistLocked()
+        }
+        if (recordTombstone && sessionId.isNotBlank()) {
+            persistentDeduplicator.recordTombstone(sessionId)
         }
     }
 
-    fun saveSyncedCalibrationProfile(profile: CalibrationProfile) {
+    /**
+     * Atomically deletes a prayer session from history + audit metadata and records a persistent
+     * tombstone so `pullExistingDataItems()` on next restart never resurrects it.
+     */
+    fun deleteSessionWithTombstone(sessionId: String) = lock.withLock {
+        PrayerHistoryRepository.deleteSession(sessionId)
+        deleteAudit(sessionId, recordTombstone = true)
+    }
+
+    fun saveSyncedCalibrationProfile(profile: CalibrationProfile) = lock.withLock {
         AppPreferences.setString(KEY_SYNCED_CALIBRATION, json.encodeToString(profile))
     }
 
-    fun loadSyncedCalibrationProfile(): CalibrationProfile? {
+    fun loadSyncedCalibrationProfile(): CalibrationProfile? = lock.withLock {
         val raw = AppPreferences.getString(KEY_SYNCED_CALIBRATION, "")
-        if (raw.isBlank()) return null
-        return try {
+        if (raw.isBlank()) return@withLock null
+        try {
             json.decodeFromString<CalibrationProfile>(raw)
         } catch (_: Throwable) {
             null
@@ -402,22 +528,24 @@ object SessionAuditRepository {
     }
 
     /** Opt-in diagnostics toggle (STRICTLY OFF by default). */
-    fun isOptInDiagnosticsEnabled(): Boolean =
+    fun isOptInDiagnosticsEnabled(): Boolean = lock.withLock {
         AppPreferences.getBoolean(KEY_OPT_IN_DIAGNOSTICS, false)
+    }
 
-    fun setOptInDiagnosticsEnabled(enabled: Boolean) {
+    fun setOptInDiagnosticsEnabled(enabled: Boolean) = lock.withLock {
         AppPreferences.setBoolean(KEY_OPT_IN_DIAGNOSTICS, enabled)
     }
 
     /**
      * Applies a verified [SyncedSessionPayload] into both [PrayerHistoryRepository] and [SessionAuditRepository].
+     * Defaults to [persistentDeduplicator] so sequence numbers & tombstones survive process restarts.
      */
     fun applySyncedSession(
         payload: SyncedSessionPayload,
-        deduplicator: SessionSequenceDeduplicator,
-    ): SessionSyncDecision {
+        deduplicator: SessionSequenceDeduplicator = persistentDeduplicator,
+    ): SessionSyncDecision = lock.withLock {
         val decision = deduplicator.evaluate(payload)
-        if (decision != SessionSyncDecision.ACCEPTED) return decision
+        if (decision != SessionSyncDecision.ACCEPTED) return@withLock decision
 
         PrayerHistoryRepository.upsertSession(
             sessionId = payload.sessionId,
@@ -438,12 +566,12 @@ object SessionAuditRepository {
             ),
         )
         payload.calibrationProfile?.let { saveSyncedCalibrationProfile(it) }
-        return SessionSyncDecision.ACCEPTED
+        SessionSyncDecision.ACCEPTED
     }
 
     /** Exports all local prayer history + audit metadata as deterministic formatted JSON. */
-    fun exportHistoryAsJson(nowMs: Long): String {
-        ensureLoaded()
+    fun exportHistoryAsJson(nowMs: Long): String = lock.withLock {
+        ensureLoadedLocked()
         val rows = PrayerHistoryRepository.getAll().map { rec ->
             val audit = metadataById[rec.id]
             HistoryExportRow(
@@ -462,12 +590,12 @@ object SessionAuditRepository {
                 correctionEvents = audit?.correctionEvents ?: emptyList(),
             )
         }
-        return json.encodeToString(HistoryExportBundle(exportedAtMs = nowMs, sessions = rows))
+        json.encodeToString(HistoryExportBundle(exportedAtMs = nowMs, sessions = rows))
     }
 
     /** Exports all local prayer history + audit metadata as RFC-4180 CSV. */
-    fun exportHistoryAsCsv(): String {
-        ensureLoaded()
+    fun exportHistoryAsCsv(): String = lock.withLock {
+        ensureLoadedLocked()
         val sb = StringBuilder()
         sb.appendLine("session_id,prayer_name,completed_rakats,target_rakats,raw_completed_rakats,missed_ruku,source,confidence,manual_entry,corrections_count,timestamp_ms,date,time")
         for (rec in PrayerHistoryRepository.getAll()) {
@@ -486,13 +614,23 @@ object SessionAuditRepository {
                 .append(csvEscape(rec.dateLabel)).append(',')
                 .appendLine(csvEscape(rec.timeLabel))
         }
-        return sb.toString()
+        sb.toString()
     }
 
-    /** Deletes ALL local prayer history, audit metadata, and synced profiles. */
-    fun clearAllLocalData() {
+    /**
+     * Deletes ALL local prayer history, audit metadata, and synced profiles.
+     * Records tombstones for all cleared session IDs before wiping so Watch DataClient items
+     * cannot resurrect deleted sessions on the next app launch.
+     */
+    fun clearAllLocalData() = lock.withLock {
+        ensureLoadedLocked()
+        val idsToTombstone = LinkedHashSet<String>()
+        PrayerHistoryRepository.getAll().forEach { idsToTombstone.add(it.id) }
+        idsToTombstone.addAll(metadataById.keys)
+        if (idsToTombstone.isNotEmpty()) {
+            persistentDeduplicator.recordTombstones(idsToTombstone)
+        }
         PrayerHistoryRepository.clearAll()
-        ensureLoaded()
         metadataById.clear()
         AppPreferences.setString(KEY_AUDIT_MAP, "")
         AppPreferences.setString(KEY_SYNCED_CALIBRATION, "")
@@ -500,9 +638,15 @@ object SessionAuditRepository {
         _metadata.value = emptyMap()
     }
 
-    fun reloadFromStorage() {
+    /** Clears persistent deduplicator & tombstones (for deterministic unit test isolation only). */
+    fun resetDeduplicatorAndTombstonesForTests() = lock.withLock {
+        persistentDeduplicator.clear(clearTombstones = true)
+    }
+
+    fun reloadFromStorage() = lock.withLock {
         isLoaded = false
-        ensureLoaded()
+        ensureLoadedLocked()
+        persistentDeduplicator.reloadFromStorage()
     }
 
     private fun csvEscape(value: String): String {

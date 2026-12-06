@@ -420,11 +420,18 @@ fun PhonePostSessionReviewModal(
     targetRakats: Int,
     confidence: CounterConfidence,
     captureSource: CaptureSource,
+    initialAdjustedRakats: Int = rawCompletedRakats,
+    initialCorrections: List<CorrectionEvent> = emptyList(),
+    onResume: () -> Unit = {},
     onSave: (finalRakats: Int, corrections: List<CorrectionEvent>) -> Unit,
     onDiscard: () -> Unit,
 ) {
-    var adjustedRakats by remember(sessionId) { mutableStateOf(rawCompletedRakats.coerceIn(0, 20)) }
-    var corrections by remember(sessionId) { mutableStateOf<List<CorrectionEvent>>(emptyList()) }
+    var adjustedRakats by remember(sessionId, initialAdjustedRakats) {
+        mutableStateOf(initialAdjustedRakats.coerceIn(0, 20))
+    }
+    var corrections by remember(sessionId, initialCorrections) {
+        mutableStateOf(initialCorrections)
+    }
 
     fun applyDelta(delta: Int) {
         val next = (adjustedRakats + delta).coerceIn(0, 20)
@@ -442,7 +449,7 @@ fun PhonePostSessionReviewModal(
         corrections = corrections + ev
     }
 
-    ModalOverlayContainer(onDismiss = { onSave(adjustedRakats, corrections) }) {
+    ModalOverlayContainer(onDismiss = onResume) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -521,7 +528,7 @@ fun PhonePostSessionReviewModal(
                         fontWeight = FontWeight.ExtraBold,
                         color = AppTheme.TextPrimary,
                     )
-                    if (adjustedRakats != rawCompletedRakats) {
+                    if (adjustedRakats != rawCompletedRakats || corrections.isNotEmpty()) {
                         Text(
                             text = "Detected: $rawCompletedRakats (${corrections.size} edit${if (corrections.size == 1) "" else "s"})",
                             fontSize = 11.sp,
@@ -596,6 +603,25 @@ fun PhonePostSessionReviewModal(
                         color = Color.White,
                     )
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("review_resume_button")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTheme.PillBackground)
+                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onResume),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Resume Prayer",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.TextPrimary,
+                )
             }
         }
     }
@@ -1150,9 +1176,14 @@ fun CalibrationCoachModal(
     var autoSpeak by remember { mutableStateOf(true) }
     val step = CALIBRATION_COACH_STEPS[stepIndex]
 
-    LaunchedEffect(stepIndex, autoSpeak) {
+    val currentLangCode = AppLocale.currentLanguage.code
+
+    LaunchedEffect(stepIndex, autoSpeak, currentLangCode) {
         if (autoSpeak) {
-            PhoneWatchSyncBridge.speakCoachPrompt("${step.title}. ${step.prompt}")
+            PhoneWatchSyncBridge.speakCoachPrompt(
+                text = "${step.title}. ${step.prompt}",
+                languageCode = currentLangCode,
+            )
         }
     }
 
@@ -1234,7 +1265,12 @@ fun CalibrationCoachModal(
                         .clip(RoundedCornerShape(12.dp))
                         .background(AppTheme.PillBackground)
                         .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(12.dp))
-                        .clickable { PhoneWatchSyncBridge.speakCoachPrompt("${step.title}. ${step.prompt}") },
+                        .clickable {
+                            PhoneWatchSyncBridge.speakCoachPrompt(
+                                text = "${step.title}. ${step.prompt}",
+                                languageCode = currentLangCode,
+                            )
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(text = "🔊 Speak Prompt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.ElectricBlueTop)
@@ -1316,6 +1352,8 @@ fun CalibrationCoachModal(
  */
 @Composable
 fun PrivacyAndSettingsModal(
+    onOpenLanguageSelector: () -> Unit = {},
+    onOpenGuide: () -> Unit = {},
     onDataDeleted: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1328,19 +1366,143 @@ fun PrivacyAndSettingsModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 580.dp)
+                .heightIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
                 .testTag("privacy_settings_modal")
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "⚙️ Privacy & Settings",
-                fontSize = 18.sp,
+                text = "Settings & Privacy",
+                fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = AppTheme.TextPrimary,
             )
 
+            // Appearance, Language & Setup Guide section (moved from Home header for a clean Home screen)
+            Text(
+                text = "Appearance & Preferences",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppTheme.TextSecondary,
+            )
+
+            // Dark / Light Sanctuary Theme Toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .testTag("settings_theme_toggle_row")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTheme.PillBackground)
+                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                    .clickable { AppTheme.toggleTheme() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Appearance",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary,
+                    )
+                    Text(
+                        text = if (AppTheme.isDark) "Dark Sanctuary" else "Light Sanctuary",
+                        fontSize = 11.5.sp,
+                        color = AppTheme.TextSecondary,
+                    )
+                }
+                Switch(
+                    checked = AppTheme.isDark,
+                    onCheckedChange = { AppTheme.toggleTheme() },
+                    modifier = Modifier.testTag("settings_theme_switch"),
+                )
+            }
+
+            // Language Selector Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .testTag("settings_language_button")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTheme.PillBackground)
+                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenLanguageSelector)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "Language",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary,
+                    )
+                    Text(
+                        text = "English • العربية • हिन्दी • اردو",
+                        fontSize = 11.sp,
+                        color = AppTheme.TextSecondary,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = AppLocale.currentLanguage.nativeName,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.ElectricBlueTop,
+                    )
+                    Text(
+                        text = "›",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextSecondary,
+                    )
+                }
+            }
+
+            // Setup Guide / Onboarding Walkthrough Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .testTag("settings_setup_guide_button")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTheme.PillBackground)
+                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenGuide)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "Setup Guide",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary,
+                    )
+                    Text(
+                        text = "Review placement & tracking tips",
+                        fontSize = 11.5.sp,
+                        color = AppTheme.TextSecondary,
+                    )
+                }
+                Text(
+                    text = "›",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.TextSecondary,
+                )
+            }
+
+            // Privacy & Offline Guarantee
             Text(
                 text = "100% On-Device & Offline — zero internet permission, zero cloud uploads, zero analytics.",
                 fontSize = 12.sp,
@@ -1356,9 +1518,9 @@ fun PrivacyAndSettingsModal(
                 )
             }
 
-            // Export History (JSON / CSV)
+            // Export History (JSON / CSV) with native Android share sheet
             Text(
-                text = "Export Local History",
+                text = "Export & Share Local History",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 color = AppTheme.TextPrimary,
@@ -1378,9 +1540,14 @@ fun PrivacyAndSettingsModal(
                         .clickable {
                             val now = currentTimeMillis()
                             val jsonText = SessionAuditRepository.exportHistoryAsJson(now)
-                            val savedPath = PhoneWatchSyncBridge.exportTextToLocalFile("namaz_history_$now.json", jsonText)
+                            val savedPath = PhoneWatchSyncBridge.exportTextToLocalFile(
+                                filename = "namaz_history_$now.json",
+                                content = jsonText,
+                                mimeType = "application/json",
+                                shareViaSheet = true,
+                            )
                             exportStatus = if (savedPath != null) {
-                                "JSON exported (${jsonText.length} bytes) → $savedPath"
+                                "JSON saved & ready to share (${jsonText.length} bytes) → $savedPath"
                             } else {
                                 "JSON generated (${jsonText.length} bytes)"
                             }
@@ -1401,9 +1568,14 @@ fun PrivacyAndSettingsModal(
                         .clickable {
                             val now = currentTimeMillis()
                             val csvText = SessionAuditRepository.exportHistoryAsCsv()
-                            val savedPath = PhoneWatchSyncBridge.exportTextToLocalFile("namaz_history_$now.csv", csvText)
+                            val savedPath = PhoneWatchSyncBridge.exportTextToLocalFile(
+                                filename = "namaz_history_$now.csv",
+                                content = csvText,
+                                mimeType = "text/csv",
+                                shareViaSheet = true,
+                            )
                             exportStatus = if (savedPath != null) {
-                                "CSV exported (${csvText.length} bytes) → $savedPath"
+                                "CSV saved & ready to share (${csvText.length} bytes) → $savedPath"
                             } else {
                                 "CSV generated (${csvText.length} bytes)"
                             }

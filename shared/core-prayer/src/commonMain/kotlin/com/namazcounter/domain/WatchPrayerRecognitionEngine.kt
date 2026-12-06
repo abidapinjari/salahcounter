@@ -18,6 +18,7 @@ class WatchPrayerRecognitionEngine(
     gapMaxMs: Long = 1_000L,
     minSampleRateHz: Float = 10f,
     lowRateDurationMs: Long = 2_000L,
+    initialConfidence: CounterConfidence = CounterConfidence.HIGH,
 ) : PrayerRecognitionEngine {
 
     private val features = WindowedMotionFeatures(capacity = 64, windowDurationMs = 500L)
@@ -39,6 +40,7 @@ class WatchPrayerRecognitionEngine(
     private val counter = RakatCounter(
         target = config.prayer.rakats,
         allowRiseRearm = true,
+        initialConfidence = initialConfidence,
     )
 
     private var startedAtMs: Long = -1L

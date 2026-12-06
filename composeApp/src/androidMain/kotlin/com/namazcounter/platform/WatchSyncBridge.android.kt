@@ -28,16 +28,25 @@ actual object PhoneWatchSyncBridge {
         AndroidPhoneWatchSyncAdapter.openWatchCalibrationCoach()
     }
 
-    actual fun speakCoachPrompt(text: String) {
-        AndroidPhoneWatchSyncAdapter.speakCoachPrompt(text)
+    actual fun speakCoachPrompt(text: String, languageCode: String) {
+        AndroidPhoneWatchSyncAdapter.speakCoachPrompt(text, languageCode)
     }
 
     actual fun stopCoachSpeech() {
         AndroidPhoneWatchSyncAdapter.stopCoachSpeech()
     }
 
-    actual fun exportTextToLocalFile(filename: String, content: String): String? =
-        AndroidPhoneWatchSyncAdapter.exportTextToLocalFile(filename, content)
+    actual fun exportTextToLocalFile(
+        filename: String,
+        content: String,
+        mimeType: String,
+        shareViaSheet: Boolean,
+    ): String? = AndroidPhoneWatchSyncAdapter.exportTextToLocalFile(
+        filename = filename,
+        content = content,
+        mimeType = mimeType,
+        shareViaSheet = shareViaSheet,
+    )
 
     actual fun clearSyncedStateAndFiles() {
         AndroidPhoneWatchSyncAdapter.clearAllSyncedStateAndFiles()

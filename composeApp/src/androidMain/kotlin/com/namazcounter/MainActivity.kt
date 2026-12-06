@@ -27,4 +27,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AndroidPhoneWatchSyncAdapter.refreshConnection()
     }
+
+    override fun onDestroy() {
+        AndroidPhoneWatchSyncAdapter.shutdown()
+        super.onDestroy()
+    }
 }
