@@ -413,6 +413,13 @@ interface AppStrings {
     val debugEmptyLogHint: String
     val notificationPermissionHint: String
     val notificationPermissionAllow: String
+
+    // Camera Multi-Person Selection & Worshipper Lock
+    val cameraSelectPersonPrompt: String
+    val cameraPersonLockedBadge: String
+    val cameraSwitchPersonAction: String
+    val cameraTargetLostHint: String
+    val cameraPersonLabel: String
 }
 
 /**

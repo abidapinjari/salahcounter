@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,19 +73,139 @@ import com.namazcounter.wear.session.WearCalibrationRecord
 import com.namazcounter.wear.session.WearSessionUiState
 import java.util.concurrent.atomic.AtomicBoolean
 
-private enum class CalibrationStage {
+internal enum class CalibrationStage {
     SETUP,
     CAPTURE_HOLD,
     SEPARATION_ERROR,
     GUIDED_2_RAKAAH_CHECK,
 }
 
-private val CALIBRATION_POSTURES = listOf(
+internal val CALIBRATION_POSTURES = listOf(
     Posture.QIYAM,
     Posture.RUKU,
     Posture.SAJDA,
     Posture.JALSA,
 )
+
+/**
+ * Retained UI state holder for W6 Calibration so wizard progress (stage, postureIndex, holds,
+ * calibrated anchors, and CalibrationSession) survives recompositions cleanly and is directly testable.
+ */
+@Stable
+internal class WearCalibrationUiStateHolder(
+    initialWrist: WristSide,
+    initialCrown: CrownOrientation,
+    initialHandStyle: PrayerHandStyle,
+) {
+    var wrist by mutableStateOf(initialWrist)
+    var crown by mutableStateOf(initialCrown)
+    var handStyle by mutableStateOf(initialHandStyle)
+
+    var stage by mutableStateOf(CalibrationStage.SETUP)
+    var postureIndex by mutableIntStateOf(0)
+    var isHolding by mutableStateOf(false)
+    var holdElapsedMs by mutableLongStateOf(0L)
+    var holdInTrim by mutableStateOf(true)
+    var holdError by mutableStateOf<String?>(null)
+
+    var separationWarning by mutableStateOf<String?>(null)
+    var readyAnchors by mutableStateOf<WatchPostureAnchors?>(null)
+    var readyMinSepDeg by mutableFloatStateOf(0f)
+
+    var checkCompletedRakats by mutableIntStateOf(0)
+    var checkCurrentPosture by mutableStateOf(PostureLabel.UNKNOWN)
+
+    private var sessionWrist: WristSide = initialWrist
+    private var sessionCrown: CrownOrientation = initialCrown
+    private var sessionHandStyle: PrayerHandStyle = initialHandStyle
+    private var session: CalibrationSession = CalibrationSession(
+        wrist = initialWrist,
+        crown = initialCrown,
+        handStyle = initialHandStyle,
+    )
+
+    val calibrationSession: CalibrationSession
+        get() {
+            if (sessionWrist != wrist || sessionCrown != crown || sessionHandStyle != handStyle) {
+                sessionWrist = wrist
+                sessionCrown = crown
+                sessionHandStyle = handStyle
+                session = CalibrationSession(
+                    wrist = wrist,
+                    crown = crown,
+                    handStyle = handStyle,
+                )
+            }
+            return session
+        }
+
+    val needsLiveSensors: Boolean
+        get() = (stage == CalibrationStage.CAPTURE_HOLD && isHolding) ||
+            stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK
+
+    fun beginHolds() {
+        calibrationSession.reset()
+        postureIndex = 0
+        holdError = null
+        holdElapsedMs = 0L
+        holdInTrim = true
+        isHolding = false
+        stage = CalibrationStage.CAPTURE_HOLD
+    }
+
+    fun startHold() {
+        holdError = null
+        holdElapsedMs = 0L
+        holdInTrim = true
+        isHolding = true
+    }
+
+    fun retryAllHolds() {
+        calibrationSession.reset()
+        postureIndex = 0
+        holdError = null
+        holdElapsedMs = 0L
+        holdInTrim = true
+        isHolding = false
+        separationWarning = null
+        stage = CalibrationStage.CAPTURE_HOLD
+    }
+
+    fun returnToSetup() {
+        calibrationSession.reset()
+        postureIndex = 0
+        holdError = null
+        holdElapsedMs = 0L
+        holdInTrim = true
+        isHolding = false
+        separationWarning = null
+        readyAnchors = null
+        readyMinSepDeg = 0f
+        checkCompletedRakats = 0
+        checkCurrentPosture = PostureLabel.UNKNOWN
+        stage = CalibrationStage.SETUP
+    }
+
+    /**
+     * Handles hardware Back during active live IMU capture so the sensor thread stops cleanly
+     * without abruptly tearing down W6 or losing prior captured postures.
+     * @return true if Back was consumed internally; false if W6 should pop back to W1/W2.
+     */
+    fun cancelActiveHoldOrStepBack(): Boolean = when {
+        stage == CalibrationStage.CAPTURE_HOLD && isHolding -> {
+            isHolding = false
+            holdElapsedMs = 0L
+            holdInTrim = true
+            holdError = null
+            true
+        }
+        stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK -> {
+            returnToSetup()
+            true
+        }
+        else -> false
+    }
+}
 
 /**
  * W6: Guided Calibration Wizard on pure `#000000` OLED canvas.
@@ -102,36 +225,35 @@ fun WearCalibrationScreen(
     val strings = LocalWearStrings.current
     val context = LocalContext.current
 
-    var wrist by remember { mutableStateOf(state.wristSide) }
-    var crown by remember { mutableStateOf(state.crownOrientation) }
-    var handStyle by remember { mutableStateOf(state.handStyle) }
-
-    var stage by remember { mutableStateOf(CalibrationStage.SETUP) }
-    var postureIndex by remember { mutableIntStateOf(0) }
-    var isHolding by remember { mutableStateOf(false) }
-    var holdElapsedMs by remember { mutableLongStateOf(0L) }
-    var holdInTrim by remember { mutableStateOf(true) }
-    var holdError by remember { mutableStateOf<String?>(null) }
-
-    var separationWarning by remember { mutableStateOf<String?>(null) }
-    var readyAnchors by remember { mutableStateOf<WatchPostureAnchors?>(null) }
-    var readyMinSepDeg by remember { mutableStateOf(0f) }
-
-    // 2-Rakaah guided check live state
-    var checkCompletedRakats by remember { mutableIntStateOf(0) }
-    var checkCurrentPosture by remember { mutableStateOf(PostureLabel.UNKNOWN) }
-
-    val calibrationSession = remember(wrist, crown, handStyle) {
-        CalibrationSession(
-            wrist = wrist,
-            crown = crown,
-            handStyle = handStyle,
+    val holder = remember {
+        WearCalibrationUiStateHolder(
+            initialWrist = state.wristSide,
+            initialCrown = state.crownOrientation,
+            initialHandStyle = state.handStyle,
         )
     }
 
-    // Live IMU listener active during CAPTURE_HOLD (while isHolding) and GUIDED_2_RAKAAH_CHECK
-    val needsLiveSensors = (stage == CalibrationStage.CAPTURE_HOLD && isHolding) ||
-        stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK
+    val wrist = holder.wrist
+    val crown = holder.crown
+    val handStyle = holder.handStyle
+    val stage = holder.stage
+    val postureIndex = holder.postureIndex
+    val isHolding = holder.isHolding
+    val holdElapsedMs = holder.holdElapsedMs
+    val holdInTrim = holder.holdInTrim
+    val holdError = holder.holdError
+    val separationWarning = holder.separationWarning
+    val readyAnchors = holder.readyAnchors
+    val readyMinSepDeg = holder.readyMinSepDeg
+    val checkCompletedRakats = holder.checkCompletedRakats
+    val checkCurrentPosture = holder.checkCurrentPosture
+    val calibrationSession = holder.calibrationSession
+    val needsLiveSensors = holder.needsLiveSensors
+
+    // Intercept hardware Back during active IMU capture/check to stop sensors cleanly without exiting W6
+    BackHandler(enabled = needsLiveSensors) {
+        holder.cancelActiveHoldOrStepBack()
+    }
 
     DisposableEffect(needsLiveSensors) {
         onCalibrationActiveChanged(needsLiveSensors)
@@ -158,8 +280,8 @@ fun WearCalibrationScreen(
             val gSensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)
                 ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             if (sm == null || gSensor == null) {
-                holdError = strings.sensorMissingError
-                isHolding = false
+                holder.holdError = strings.sensorMissingError
+                holder.isHolding = false
                 onDispose { }
             } else {
                 val mainHandler = Handler(Looper.getMainLooper())
@@ -244,8 +366,8 @@ fun WearCalibrationScreen(
                                 val trimSnapshot = status.inEntryTrim
                                 mainHandler.post {
                                     if (!disposed.get()) {
-                                        holdElapsedMs = elapsedSnapshot
-                                        holdInTrim = trimSnapshot
+                                        holder.holdElapsedMs = elapsedSnapshot
+                                        holder.holdInTrim = trimSnapshot
                                     }
                                 }
                             }
@@ -263,30 +385,30 @@ fun WearCalibrationScreen(
                                 }
                                 mainHandler.post {
                                     if (disposed.get()) return@post
-                                    isHolding = false
+                                    holder.isHolding = false
                                     when (res) {
                                         is PostureCalibrationResult.Accepted -> {
-                                            holdError = null
+                                            holder.holdError = null
                                             WearHapticEngine.vibratePattern(context, WearHapticEngine.calibrationAcceptWaveform())
                                             if (postureIndex + 1 < CALIBRATION_POSTURES.size) {
-                                                postureIndex += 1
-                                                holdElapsedMs = 0L
+                                                holder.postureIndex += 1
+                                                holder.holdElapsedMs = 0L
                                             } else {
                                                 when (finalResult) {
                                                     is CalibrationSessionResult.Ready -> {
-                                                        readyAnchors = finalResult.anchors
-                                                        readyMinSepDeg = finalResult.minPairSeparationDeg
-                                                        checkCompletedRakats = 0
-                                                        checkCurrentPosture = PostureLabel.UNKNOWN
-                                                        stage = CalibrationStage.GUIDED_2_RAKAAH_CHECK
+                                                        holder.readyAnchors = finalResult.anchors
+                                                        holder.readyMinSepDeg = finalResult.minPairSeparationDeg
+                                                        holder.checkCompletedRakats = 0
+                                                        holder.checkCurrentPosture = PostureLabel.UNKNOWN
+                                                        holder.stage = CalibrationStage.GUIDED_2_RAKAAH_CHECK
                                                     }
                                                     is CalibrationSessionResult.Rejected -> {
                                                         WearHapticEngine.vibratePattern(
                                                             context,
                                                             WearHapticEngine.calibrationRejectWaveform(),
                                                         )
-                                                        separationWarning = finalResult.reason
-                                                        stage = CalibrationStage.SEPARATION_ERROR
+                                                        holder.separationWarning = finalResult.reason
+                                                        holder.stage = CalibrationStage.SEPARATION_ERROR
                                                     }
                                                     null -> Unit
                                                 }
@@ -297,8 +419,8 @@ fun WearCalibrationScreen(
                                                 context,
                                                 WearHapticEngine.calibrationRejectWaveform(),
                                             )
-                                            holdError = res.reason
-                                            holdElapsedMs = 0L
+                                            holder.holdError = res.reason
+                                            holder.holdElapsedMs = 0L
                                         }
                                     }
                                 }
@@ -317,8 +439,8 @@ fun WearCalibrationScreen(
                                 lastUiProgressPostMs = nowMs
                                 mainHandler.post {
                                     if (!disposed.get()) {
-                                        checkCompletedRakats = completed
-                                        checkCurrentPosture = stableLabel
+                                        holder.checkCompletedRakats = completed
+                                        holder.checkCurrentPosture = stableLabel
                                         if (rakatJustDone) {
                                             WearHapticEngine.vibratePattern(context, WearHapticEngine.calibrationAcceptWaveform())
                                         }
@@ -394,7 +516,7 @@ fun WearCalibrationScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("w6_wrist_chip"),
                             onClick = {
-                                wrist = if (wrist == WristSide.LEFT) WristSide.RIGHT else WristSide.LEFT
+                                holder.wrist = if (wrist == WristSide.LEFT) WristSide.RIGHT else WristSide.LEFT
                             },
                             colors = ChipDefaults.secondaryChipColors(backgroundColor = WearPalette.SurfaceDark),
                             label = { Text("${strings.wristLabel}: ${strings.wristName(wrist)}", maxLines = 1) },
@@ -409,7 +531,7 @@ fun WearCalibrationScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("w6_crown_chip"),
                             onClick = {
-                                crown = if (crown == CrownOrientation.CROWN_RIGHT) {
+                                holder.crown = if (crown == CrownOrientation.CROWN_RIGHT) {
                                     CrownOrientation.CROWN_LEFT
                                 } else {
                                     CrownOrientation.CROWN_RIGHT
@@ -428,7 +550,7 @@ fun WearCalibrationScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("w6_hand_style_chip"),
                             onClick = {
-                                handStyle = when (handStyle) {
+                                holder.handStyle = when (handStyle) {
                                     PrayerHandStyle.FOLDED_CHEST -> PrayerHandStyle.FOLDED_NAVEL
                                     PrayerHandStyle.FOLDED_NAVEL -> PrayerHandStyle.HANDS_AT_SIDES
                                     PrayerHandStyle.HANDS_AT_SIDES -> PrayerHandStyle.FOLDED_CHEST
@@ -453,14 +575,7 @@ fun WearCalibrationScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = 50.dp)
                                 .testTag("w6_begin_holds_button"),
-                            onClick = {
-                                calibrationSession.reset()
-                                postureIndex = 0
-                                holdError = null
-                                holdElapsedMs = 0L
-                                isHolding = false
-                                stage = CalibrationStage.CAPTURE_HOLD
-                            },
+                            onClick = { holder.beginHolds() },
                             colors = ChipDefaults.primaryChipColors(
                                 backgroundColor = WearPalette.CyanPrimary,
                                 contentColor = WearPalette.OledBlack,
@@ -550,12 +665,7 @@ fun WearCalibrationScreen(
                             .heightIn(min = 50.dp)
                             .testTag("w6_hold_action_button"),
                         enabled = !isHolding,
-                        onClick = {
-                            holdError = null
-                            holdElapsedMs = 0L
-                            holdInTrim = true
-                            isHolding = true
-                        },
+                        onClick = { holder.startHold() },
                         colors = ChipDefaults.primaryChipColors(
                             backgroundColor = if (holdError != null) WearPalette.WarningAmber else WearPalette.CompletedEmerald,
                             contentColor = WearPalette.OledBlack,
@@ -624,13 +734,7 @@ fun WearCalibrationScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = 50.dp)
                                 .testTag("w6_retry_all_button"),
-                            onClick = {
-                                calibrationSession.reset()
-                                postureIndex = 0
-                                holdError = null
-                                separationWarning = null
-                                stage = CalibrationStage.CAPTURE_HOLD
-                            },
+                            onClick = { holder.retryAllHolds() },
                             colors = ChipDefaults.primaryChipColors(
                                 backgroundColor = WearPalette.CyanPrimary,
                                 contentColor = WearPalette.OledBlack,
@@ -651,15 +755,7 @@ fun WearCalibrationScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("w6_change_fit_button"),
-                            onClick = {
-                                calibrationSession.reset()
-                                postureIndex = 0
-                                holdError = null
-                                holdElapsedMs = 0L
-                                isHolding = false
-                                separationWarning = null
-                                stage = CalibrationStage.SETUP
-                            },
+                            onClick = { holder.returnToSetup() },
                             colors = ChipDefaults.secondaryChipColors(
                                 backgroundColor = WearPalette.SurfaceDark,
                                 contentColor = WearPalette.TextPrimary,

@@ -19,8 +19,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
+import androidx.compose.runtime.key
+import androidx.wear.compose.foundation.BasicSwipeToDismissBox
 import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
-import androidx.wear.compose.material.SwipeToDismissBox
 import com.namazcounter.wear.session.AccuracyFeedback
 import com.namazcounter.wear.session.PrayerSelection
 import com.namazcounter.wear.session.WearCalibrationRecord
@@ -49,11 +50,20 @@ internal fun canComposeSwipeBack(
 ): Boolean {
     if (isBackLocked) return false
     if (route == WearRoute.W6_CALIBRATION && isCalibrationHoldActive) return false
-    return route == WearRoute.W2_PRECHECK ||
+    return usesComposeSwipeContainer(route)
+}
+
+/**
+ * Pure structural policy: determines whether a route is hosted inside a persistent
+ * [BasicSwipeToDismissBox] container. Depends STRICTLY on [route] (never on transient hold flags
+ * like `isCalibrationHoldActive`) so toggling `userSwipeEnabled` NEVER switches Compose call sites
+ * or tears down [WearCalibrationScreen] state/sensors mid-calibration.
+ */
+internal fun usesComposeSwipeContainer(route: WearRoute): Boolean =
+    route == WearRoute.W2_PRECHECK ||
         route == WearRoute.W5_SAVED ||
         route == WearRoute.W6_CALIBRATION ||
         route == WearRoute.W8_SETTINGS
-}
 
 /**
  * Root Wear OS Composable routing all 8 standalone screens (W1–W8) on pure `#000000` OLED canvas:
@@ -288,13 +298,13 @@ fun WearAppRoot(
                     }
                 }
 
-                if (canSwipeBack) {
-                    androidx.compose.runtime.key(route) {
+                if (usesComposeSwipeContainer(route)) {
+                    key(route) {
                         val swipeState = rememberSwipeToDismissBoxState()
-                        SwipeToDismissBox(
+                        BasicSwipeToDismissBox(
                             onDismissed = if (route == WearRoute.W5_SAVED) onSavedAutoReturn else onBackOrSwipeDismiss,
                             state = swipeState,
-                            hasBackground = true,
+                            userSwipeEnabled = canSwipeBack,
                         ) { isBackground ->
                             if (isBackground) {
                                 Box(
@@ -308,7 +318,7 @@ fun WearAppRoot(
                         }
                     }
                 } else {
-                    // W1 (native exit), W3/W4/W7 (locked), and active W6 calibration hold: zero Compose SwipeToDismissBox wrapper
+                    // W1 (native exit) and W3/W4/W7 (locked): zero Compose swipe container
                     CurrentRouteContent()
                 }
             }

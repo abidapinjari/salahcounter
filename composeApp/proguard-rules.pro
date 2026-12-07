@@ -19,6 +19,10 @@
 -keepnames,allowoptimization class com.namazcounter.domain.PostureClassifier
 -keepnames,allowoptimization class com.namazcounter.domain.PostureStabilizer
 -keepnames,allowoptimization class com.namazcounter.domain.PersonFittingDetector
+-keepnames,allowoptimization class com.namazcounter.domain.WorshipperTracker
+-keepnames,allowoptimization class com.namazcounter.domain.NormalizedBounds
+-keepnames,allowoptimization class com.namazcounter.domain.DetectedPerson
+-keepnames,allowoptimization class com.namazcounter.domain.MultiPersonTrackState
 -keepnames,allowoptimization class com.namazcounter.domain.SensorFusionPostureClassifier
 -keepnames,allowoptimization class com.namazcounter.domain.PocketEnclosureDetector
 -keepnames,allowoptimization class com.namazcounter.domain.CameraContextGuard

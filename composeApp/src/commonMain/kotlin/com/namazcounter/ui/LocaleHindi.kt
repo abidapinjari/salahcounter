@@ -341,4 +341,9 @@ object HindiStrings : AppStrings {
     override val debugEmptyLogHint = "रीयल-टाइम फ़्यूज़न ईवेंट देखने के लिए फ़ोन हिलाएँ, झुकाएँ या प्रॉक्सिमिटी सेंसर ढकें…"
     override val notificationPermissionHint = "सूचनाएँ लॉक-स्क्रीन पर नमाज़ की प्रगति और सेंसर-गैप अलर्ट दिखाती हैं। अस्वीकार करने पर भी गिनती जारी रहती है।"
     override val notificationPermissionAllow = "अनुमति दें"
+    override val cameraSelectPersonPrompt = "नमाज़ पढ़ने वाले व्यक्ति पर टैप करें"
+    override val cameraPersonLockedBadge = "ट्रैकिंग लॉक है"
+    override val cameraSwitchPersonAction = "बदलें"
+    override val cameraTargetLostHint = "नमाज़ी फ़्रेम से बाहर — गिनती रुकी है"
+    override val cameraPersonLabel = "व्यक्ति %d"
 }

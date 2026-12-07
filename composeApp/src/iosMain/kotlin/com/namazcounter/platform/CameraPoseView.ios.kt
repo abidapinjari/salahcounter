@@ -248,7 +248,7 @@ private fun resolveVisionOrientation(
 private class VisionPoseSampleDelegate(
     private val isFrontCamera: () -> Boolean,
     private val fallbackInterfaceOrientation: () -> UIInterfaceOrientation,
-    private val onPoseMain: (PoseFrame?) -> Unit,
+    private val onPosesMain: (List<PoseFrame>) -> Unit,
 ) : NSObject(), AVCaptureVideoDataOutputSampleBufferDelegateProtocol {
 
     private var lastProcessedMs: Long = 0L
@@ -291,7 +291,7 @@ private class VisionPoseSampleDelegate(
             fallbackInterfaceOrientation = fallbackInterfaceOrientation(),
         )
 
-        val frame: PoseFrame? = try {
+        val frames: List<PoseFrame> = try {
             val handler = VNImageRequestHandler(
                 cVPixelBuffer = pixelBuffer,
                 orientation = orientation,
@@ -299,22 +299,20 @@ private class VisionPoseSampleDelegate(
             )
             val performed = handler.performRequests(listOf(poseRequest), error = null)
             if (!performed) {
-                null
+                emptyList()
             } else {
-                val observation = (poseRequest.results as? List<*>)
-                    ?.firstOrNull() as? VNHumanBodyPoseObservation
-                if (observation == null) {
-                    null
-                } else {
-                    mapObservationToPoseFrame(observation, nowMs)
-                }
+                val observations = (poseRequest.results as? List<*>)
+                    ?.filterIsInstance<VNHumanBodyPoseObservation>()
+                    ?.take(4)
+                    .orEmpty()
+                observations.mapNotNull { obs -> mapObservationToPoseFrame(obs, nowMs) }
             }
         } catch (_: Throwable) {
-            null
+            emptyList()
         }
 
         dispatch_async(dispatch_get_main_queue()) {
-            onPoseMain(frame)
+            onPosesMain(frames)
         }
     }
 
@@ -376,9 +374,12 @@ actual fun CameraPoseView(
     modifier: Modifier,
     useFrontCamera: Boolean,
     onPose: (PoseFrame?) -> Unit,
+    onPoses: ((List<PoseFrame>) -> Unit)?,
+    lockedTargetFrame: PoseFrame?,
 ) {
     val strings = LocalAppStrings.current
     val latestOnPose by rememberUpdatedState(onPose)
+    val latestOnPoses by rememberUpdatedState(onPoses)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
     val latestUseFront by rememberUpdatedState(useFrontCamera)
 
@@ -405,7 +406,13 @@ actual fun CameraPoseView(
                 for ((label, frameGenerator) in sequence) {
                     currentPhaseLabel = "Rakat $rakat: $label"
                     repeat(11) {
-                        latestOnPose(frameGenerator())
+                        val simFrame = frameGenerator()
+                        val multiCb = latestOnPoses
+                        if (multiCb != null) {
+                            multiCb(listOf(simFrame))
+                        } else {
+                            latestOnPose(simFrame)
+                        }
                         delay(100)
                     }
                 }
@@ -585,7 +592,14 @@ actual fun CameraPoseView(
         VisionPoseSampleDelegate(
             isFrontCamera = { latestUseFront },
             fallbackInterfaceOrientation = { orientationLock.withLock { cachedOrientation.value } },
-            onPoseMain = { frame -> latestOnPose(frame) },
+            onPosesMain = { frames ->
+                val multiCb = latestOnPoses
+                if (multiCb != null) {
+                    multiCb(frames)
+                } else {
+                    latestOnPose(frames.firstOrNull())
+                }
+            },
         )
     }
 

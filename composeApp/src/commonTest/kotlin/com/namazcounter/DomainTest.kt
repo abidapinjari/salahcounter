@@ -1367,6 +1367,12 @@ class SettingsLocalizationParityTest {
                 // Android 13+ Notification Permission Rationale
                 "notificationPermissionHint" to strings.notificationPermissionHint,
                 "notificationPermissionAllow" to strings.notificationPermissionAllow,
+                // Camera Multi-Person Selection & Worshipper Lock
+                "cameraSelectPersonPrompt" to strings.cameraSelectPersonPrompt,
+                "cameraPersonLockedBadge" to strings.cameraPersonLockedBadge,
+                "cameraSwitchPersonAction" to strings.cameraSwitchPersonAction,
+                "cameraTargetLostHint" to strings.cameraTargetLostHint,
+                "cameraPersonLabel" to strings.cameraPersonLabel,
             )
 
             fields.forEach { (key, value) ->
@@ -1448,7 +1454,16 @@ class SettingsLocalizationParityTest {
                 assertTrue(strings.watchLastSyncedPrefix != com.namazcounter.ui.EnglishStrings.watchLastSyncedPrefix, "Locale '$code' watchLastSyncedPrefix not translated")
                 assertTrue(strings.notificationPermissionHint != com.namazcounter.ui.EnglishStrings.notificationPermissionHint, "Locale '$code' notificationPermissionHint not translated")
                 assertTrue(strings.notificationPermissionAllow != com.namazcounter.ui.EnglishStrings.notificationPermissionAllow, "Locale '$code' notificationPermissionAllow not translated")
+                assertTrue(strings.cameraSelectPersonPrompt != com.namazcounter.ui.EnglishStrings.cameraSelectPersonPrompt, "Locale '$code' cameraSelectPersonPrompt not translated")
+                assertTrue(strings.cameraPersonLockedBadge != com.namazcounter.ui.EnglishStrings.cameraPersonLockedBadge, "Locale '$code' cameraPersonLockedBadge not translated")
+                assertTrue(strings.cameraSwitchPersonAction != com.namazcounter.ui.EnglishStrings.cameraSwitchPersonAction, "Locale '$code' cameraSwitchPersonAction not translated")
+                assertTrue(strings.cameraTargetLostHint != com.namazcounter.ui.EnglishStrings.cameraTargetLostHint, "Locale '$code' cameraTargetLostHint not translated")
+                assertTrue(strings.cameraPersonLabel != com.namazcounter.ui.EnglishStrings.cameraPersonLabel, "Locale '$code' cameraPersonLabel not translated")
             }
+            assertTrue(
+                strings.cameraPersonLabel.contains("%d"),
+                "Locale '$code' cameraPersonLabel missing %d placeholder",
+            )
         }
     }
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,10 +44,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -53,18 +57,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.namazcounter.domain.CameraGuardReason
 import com.namazcounter.domain.CameraGuardState
+import com.namazcounter.domain.MultiPersonTrackState
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.SensorEngineStatus
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.TrackingMode
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * Compact 4-mode tracking selector shown on the Prayer Picker screen.
@@ -139,6 +147,7 @@ fun TrackingModeSelectorBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .testTag("tracking_mode_${mode.storageKey}")
                         .clip(RoundedCornerShape(12.dp))
                         .background(bgColor)
@@ -177,6 +186,7 @@ fun TrackingModeSelectorBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .testTag("tracking_mode_watch")
                         .clip(RoundedCornerShape(12.dp))
                         .background(bgColor)
@@ -223,12 +233,14 @@ fun TrackingModeSelectorBar(
                 Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("picker_sensor_diagnostics_button")
                         .clip(RoundedCornerShape(10.dp))
                         .background(AppTheme.PillBackground)
                         .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                         .clickable(onClick = onInspectSensors)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "📡 ${sensorHealth.usableCount}/7",
@@ -373,12 +385,14 @@ fun CameraGuardBanner(
                     val strings = LocalAppStrings.current
                     Box(
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("switch_to_pocket_button")
                             .clip(RoundedCornerShape(12.dp))
                             .background(AppTheme.AccentEmerald.copy(alpha = 0.22f))
                             .border(1.dp, AppTheme.AccentEmerald, RoundedCornerShape(12.dp))
                             .clickable(onClick = onSwitchToPocket)
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = strings.guardSwitchPocket,
@@ -884,3 +898,154 @@ fun PocketTouchLockShield(
         }
     }
 }
+
+/**
+ * Interactive multi-person worshipper selection & sticky-lock overlay for Camera Mode.
+ * - When 2+ people appear with no lock yet (`needsSelection == true`), outlines each person
+ *   and allows tapping directly on the person or their accessible `>= 48dp` numbered badge
+ *   to lock tracking strictly onto the praying worshipper.
+ * - When a worshipper is locked, draws a calm emerald frame around only that person (ignoring
+ *   bystanders) and shows a hold-count notice if the locked person temporarily steps out of view.
+ */
+@Composable
+fun CameraPersonSelectorOverlay(
+    trackState: MultiPersonTrackState,
+    onSelectPersonId: (Int) -> Unit,
+    onSelectAtNormalized: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    val latestOnSelectAt by rememberUpdatedState(onSelectAtNormalized)
+    val showSelectionUi = trackState.needsSelection && trackState.people.size >= 2
+    val showLockedBracket = !showSelectionUi && trackState.lockedTrackId != null && trackState.people.isNotEmpty()
+    val showLostNotice = trackState.isTargetTemporarilyLost
+
+    if (!showSelectionUi && !showLockedBracket && !showLostNotice) return
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (showSelectionUi) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            if (size.width > 0 && size.height > 0) {
+                                val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                val ny = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                latestOnSelectAt(nx, ny)
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+        // Draw crisp corner-bracket frames around detected people in normalized viewfinder space
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 2.5.dp.toPx()
+            val cornerRadiusPx = 14.dp.toPx()
+
+            trackState.people.forEach { person ->
+                val isLocked = person.isLockedTarget
+                if (!showSelectionUi && !isLocked && trackState.people.size < 2) return@forEach
+
+                val left = person.bounds.minX * size.width
+                val top = person.bounds.minY * size.height
+                val boxW = (person.bounds.width * size.width).coerceAtLeast(48.dp.toPx())
+                val boxH = (person.bounds.height * size.height).coerceAtLeast(64.dp.toPx())
+
+                val borderColor = when {
+                    isLocked -> Color(0xFF10B981)
+                    showSelectionUi -> Color(0xFF38BDF8)
+                    else -> Color.White.copy(alpha = 0.24f)
+                }
+                val fillAlpha = when {
+                    isLocked -> 0.08f
+                    showSelectionUi -> 0.14f
+                    else -> 0.0f
+                }
+
+                if (fillAlpha > 0f) {
+                    drawRoundRect(
+                        color = borderColor.copy(alpha = fillAlpha),
+                        topLeft = Offset(left, top),
+                        size = Size(boxW, boxH),
+                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    )
+                }
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(left, top),
+                    size = Size(boxW, boxH),
+                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    style = Stroke(width = if (isLocked || showSelectionUi) strokePx else 1.2.dp.toPx()),
+                )
+            }
+        }
+
+        // Tappable >= 48dp badges over each detected person when selecting who is praying
+        if (showSelectionUi) {
+            val badgeHalfW = with(density) { 54.dp.toPx() }
+            val badgeH = with(density) { 48.dp.toPx() }
+            trackState.people.forEachIndexed { idx, person ->
+                val rawX = (person.bounds.centerX * widthPx) - badgeHalfW
+                val rawY = (person.bounds.minY * heightPx) - badgeH * 0.25f
+                val clampedX = rawX.coerceIn(8f, (widthPx - badgeHalfW * 2f - 8f).coerceAtLeast(8f)).roundToInt()
+                val clampedY = rawY.coerceIn(84f, (heightPx - badgeH - 96f).coerceAtLeast(84f)).roundToInt()
+
+                Box(
+                    modifier = Modifier
+                        .absoluteOffset { IntOffset(clampedX, clampedY) }
+                        .defaultMinSize(minWidth = 104.dp, minHeight = 48.dp)
+                        .testTag("camera_person_badge_${idx + 1}")
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF0284C7).copy(alpha = 0.90f))
+                        .border(1.4.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                        .clickable { onSelectPersonId(person.trackId) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✓ ${strings.cameraPersonLabel.replace("%d", "${idx + 1}")}",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Top prompt banner when awaiting user selection or holding during temporary target loss
+        if (showSelectionUi || showLostNotice) {
+            val accent = if (showSelectionUi) AppTheme.ElectricBlueTop else AppTheme.AccentAmber
+            val bannerText = if (showSelectionUi) strings.cameraSelectPersonPrompt else strings.cameraTargetLostHint
+            val bannerTag = if (showSelectionUi) "camera_select_person_prompt" else "camera_target_lost_banner"
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .safeDrawingPadding()
+                    .padding(top = 68.dp, start = 16.dp, end = 16.dp)
+                    .testTag(bannerTag)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0B1320).copy(alpha = 0.88f))
+                    .border(1.3.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = if (showSelectionUi) "👆 $bannerText" else "⏳ $bannerText",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+

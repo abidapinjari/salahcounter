@@ -100,7 +100,9 @@ android {
             "DebugProbesKt.bin",
             "kotlin-tooling-metadata.json",
             "google/**/*.proto",
-            "/*.properties",
+            "firebase-*.properties",
+            "transport-*.properties",
+            "core-common.properties",
             "**/*.kotlin_builtins",
         )
     }
@@ -108,6 +110,10 @@ android {
     lint {
         abortOnError = true
         checkReleaseBuilds = false
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 

@@ -341,4 +341,9 @@ object EnglishStrings : AppStrings {
     override val debugEmptyLogHint = "Move phone, tilt, or cover proximity sensor to inspect real-time fusion events…"
     override val notificationPermissionHint = "Notifications show lock-screen prayer progress and sensor-gap alerts. Counting works even if declined."
     override val notificationPermissionAllow = "Allow"
+    override val cameraSelectPersonPrompt = "Tap the person who is praying"
+    override val cameraPersonLockedBadge = "Tracking Locked"
+    override val cameraSwitchPersonAction = "Switch"
+    override val cameraTargetLostHint = "Worshipper out of view — holding count"
+    override val cameraPersonLabel = "Person %d"
 }

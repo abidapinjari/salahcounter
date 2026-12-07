@@ -341,4 +341,9 @@ object ArabicStrings : AppStrings {
     override val debugEmptyLogHint = "حرّك الهاتف أو أمِله أو غطِّ حساس القرب لمعاينة أحداث الدمج الفورية…"
     override val notificationPermissionHint = "تُظهر الإشعارات تقدّم الصلاة على شاشة القفل وتنبيهات انقطاع الحساس. يستمر العدّ حتى لو رُفضت."
     override val notificationPermissionAllow = "سماح"
+    override val cameraSelectPersonPrompt = "انقر على الشخص الذي يصلي"
+    override val cameraPersonLockedBadge = "تم قفل التتبع"
+    override val cameraSwitchPersonAction = "تبديل"
+    override val cameraTargetLostHint = "المصلي خارج الإطار — العدّ متوقف مؤقتاً"
+    override val cameraPersonLabel = "الشخص %d"
 }

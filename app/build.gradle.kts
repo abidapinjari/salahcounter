@@ -46,9 +46,15 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "1.0.0"
-        if (prodAbiOnly) {
-            ndk {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
+
+    if (prodAbiOnly) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a")
+                isUniversalApk = false
             }
         }
     }
@@ -117,7 +123,9 @@ android {
             "DebugProbesKt.bin",
             "kotlin-tooling-metadata.json",
             "google/**/*.proto",
-            "/*.properties",
+            "firebase-*.properties",
+            "transport-*.properties",
+            "core-common.properties",
             "**/*.kotlin_builtins",
         )
         jniLibs {

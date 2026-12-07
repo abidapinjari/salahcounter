@@ -30,6 +30,7 @@ import com.namazcounter.wear.session.WearRoute
 import com.namazcounter.wear.session.WearSettingsStore
 import com.namazcounter.wear.session.WearUserSettings
 import com.namazcounter.wear.ui.WearLocalization
+import kotlinx.coroutines.launch
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -492,5 +493,121 @@ class WearPhase3BTest {
         )
         assertFalse(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W7_INTERRUPTION, isBackLocked = true))
         assertTrue(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W8_SETTINGS, isBackLocked = false))
+
+        // Structural container policy depends strictly on route, never on transient hold flags
+        assertTrue(com.namazcounter.wear.ui.usesComposeSwipeContainer(WearRoute.W6_CALIBRATION))
+        assertFalse(com.namazcounter.wear.ui.usesComposeSwipeContainer(WearRoute.W1_PICKER))
+        assertFalse(com.namazcounter.wear.ui.usesComposeSwipeContainer(WearRoute.W3_ACTIVE))
+    }
+
+    @Test
+    fun w6CalibrationPreservesStateAcrossRecompositionWhenHoldTogglesSwipeLock() {
+        val routeState = androidx.compose.runtime.mutableStateOf(WearRoute.W6_CALIBRATION)
+        var capturedHolder: com.namazcounter.wear.ui.WearCalibrationUiStateHolder? = null
+        var compositionDisposals = 0
+        var lastUserSwipeEnabled = true
+
+        val testClock = object : androidx.compose.runtime.MonotonicFrameClock {
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R = onFrame(0L)
+        }
+        val recomposerContext = kotlinx.coroutines.Dispatchers.Unconfined + testClock
+        val recomposer = androidx.compose.runtime.Recomposer(recomposerContext)
+        val applier = object : androidx.compose.runtime.AbstractApplier<Unit>(Unit) {
+            override fun insertTopDown(index: Int, instance: Unit) = Unit
+            override fun insertBottomUp(index: Int, instance: Unit) = Unit
+            override fun remove(index: Int, count: Int) = Unit
+            override fun move(from: Int, to: Int, count: Int) = Unit
+            override fun onClear() = Unit
+        }
+        val composition = androidx.compose.runtime.Composition(applier, recomposer)
+
+        try {
+            val recomposerJob = kotlinx.coroutines.CoroutineScope(recomposerContext).launch {
+                recomposer.runRecomposeAndApplyChanges()
+            }
+            composition.setContent {
+                val route = routeState.value
+                val isCalibrationHoldActiveState = androidx.compose.runtime.remember(route) {
+                    androidx.compose.runtime.mutableStateOf(false)
+                }
+                val canSwipeBack = com.namazcounter.wear.ui.canComposeSwipeBack(
+                    route = route,
+                    isBackLocked = false,
+                    isCalibrationHoldActive = isCalibrationHoldActiveState.value,
+                )
+                lastUserSwipeEnabled = canSwipeBack
+
+                if (com.namazcounter.wear.ui.usesComposeSwipeContainer(route)) {
+                    androidx.compose.runtime.key(route) {
+                        // Single persistent composition slot matching WearAppRoot's BasicSwipeToDismissBox
+                        val holder = androidx.compose.runtime.remember {
+                            com.namazcounter.wear.ui.WearCalibrationUiStateHolder(
+                                initialWrist = WristSide.LEFT,
+                                initialCrown = CrownOrientation.CROWN_RIGHT,
+                                initialHandStyle = PrayerHandStyle.FOLDED_CHEST,
+                            )
+                        }
+                        capturedHolder = holder
+                        androidx.compose.runtime.DisposableEffect(Unit) {
+                            onDispose { compositionDisposals += 1 }
+                        }
+                        androidx.compose.runtime.DisposableEffect(holder.needsLiveSensors) {
+                            isCalibrationHoldActiveState.value = holder.needsLiveSensors
+                            onDispose { isCalibrationHoldActiveState.value = false }
+                        }
+                    }
+                }
+            }
+
+            val holder = assertNotNull(capturedHolder)
+            assertEquals(com.namazcounter.wear.ui.CalibrationStage.SETUP, holder.stage)
+            assertTrue(lastUserSwipeEnabled)
+            assertEquals(0, compositionDisposals)
+
+            // Enter CAPTURE_HOLD and start live hold: needsLiveSensors false -> true, userSwipeEnabled true -> false
+            holder.beginHolds()
+            holder.postureIndex = 2
+            holder.startHold()
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+
+            assertEquals(0, compositionDisposals, "W6 must NOT dispose when starting an active hold")
+            assertEquals(com.namazcounter.wear.ui.CalibrationStage.CAPTURE_HOLD, holder.stage)
+            assertEquals(2, holder.postureIndex)
+            assertTrue(holder.isHolding)
+            assertTrue(holder.needsLiveSensors)
+            assertFalse(lastUserSwipeEnabled, "Swipe-to-dismiss must lock during active IMU hold")
+
+            // Back during active hold cancels ONLY the active hold without losing postureIndex or exiting W6
+            assertTrue(holder.cancelActiveHoldOrStepBack())
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            assertEquals(0, compositionDisposals)
+            assertEquals(com.namazcounter.wear.ui.CalibrationStage.CAPTURE_HOLD, holder.stage)
+            assertEquals(2, holder.postureIndex)
+            assertFalse(holder.isHolding)
+            assertTrue(lastUserSwipeEnabled, "Swipe-to-dismiss must re-enable once hold stops")
+
+            // Transition into GUIDED_2_RAKAAH_CHECK with anchors -> preserves anchors and locks swipe
+            val anchors = com.namazcounter.domain.WatchPostureAnchors.defaultFor(PrayerHandStyle.FOLDED_CHEST)
+            holder.readyAnchors = anchors
+            holder.readyMinSepDeg = 42f
+            holder.stage = com.namazcounter.wear.ui.CalibrationStage.GUIDED_2_RAKAAH_CHECK
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+
+            assertEquals(0, compositionDisposals)
+            assertEquals(com.namazcounter.wear.ui.CalibrationStage.GUIDED_2_RAKAAH_CHECK, holder.stage)
+            assertEquals(anchors, holder.readyAnchors)
+            assertFalse(lastUserSwipeEnabled)
+
+            // Back during 2-Rakaah check stops sensors and returns cleanly to SETUP
+            assertTrue(holder.cancelActiveHoldOrStepBack())
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            assertEquals(com.namazcounter.wear.ui.CalibrationStage.SETUP, holder.stage)
+            assertFalse(holder.cancelActiveHoldOrStepBack(), "Back on SETUP must delegate to W6 exit")
+
+            recomposerJob.cancel()
+        } finally {
+            composition.dispose()
+            recomposer.close()
+        }
     }
 }

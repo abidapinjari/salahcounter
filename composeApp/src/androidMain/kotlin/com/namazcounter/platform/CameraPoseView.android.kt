@@ -81,6 +81,8 @@ actual fun CameraPoseView(
     modifier: Modifier,
     useFrontCamera: Boolean,
     onPose: (PoseFrame?) -> Unit,
+    onPoses: ((List<PoseFrame>) -> Unit)?,
+    lockedTargetFrame: PoseFrame?,
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -95,6 +97,8 @@ actual fun CameraPoseView(
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
 
     val latestOnPose by rememberUpdatedState(onPose)
+    val latestOnPoses by rememberUpdatedState(onPoses)
+    val latestLockedTargetFrame by rememberUpdatedState(lockedTargetFrame)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
     val latestStrings by rememberUpdatedState(strings)
     val previewView = remember {
@@ -137,12 +141,16 @@ actual fun CameraPoseView(
             }
         }
 
-        val onResult: (PoseFrame?) -> Unit = { frame ->
-            if (frame == null) {
+        val onResult: (List<PoseFrame>) -> Unit = { poses ->
+            // Run ~1.5m auto-zoom ONLY on the locked worshipper (never zooming out for bystanders)
+            val zoomFrame = when {
+                latestOnPoses != null -> latestLockedTargetFrame ?: poses.singleOrNull()
+                else -> poses.firstOrNull()
+            }
+            if (zoomFrame == null) {
                 notFittingConsecutiveFrames = 0
-                main.post { if (!closed.get()) latestOnPose(null) }
             } else {
-                val needsZoom = PersonFittingDetector.shouldZoomOut(frame)
+                val needsZoom = PersonFittingDetector.shouldZoomOut(zoomFrame)
                 if (needsZoom) {
                     notFittingConsecutiveFrames++
                 } else {
@@ -159,7 +167,7 @@ actual fun CameraPoseView(
                         val minHardwareZoom = zoom.minZoomRatio
                         // Calculate safe, bounded zoom ratio (maintains ~1.5m envelope around worshipper,
                         // avoiding over-zooming out into wide room space where other people could enter).
-                        val targetZoom = PersonFittingDetector.calculateSafeZoomRatio(currentZoom, minHardwareZoom, frame)
+                        val targetZoom = PersonFittingDetector.calculateSafeZoomRatio(currentZoom, minHardwareZoom, zoomFrame)
                         if (targetZoom < currentZoom - 0.02f) {
                             cam.cameraControl.setZoomRatio(targetZoom)
                             lastZoomAdjustmentTime = now
@@ -167,8 +175,17 @@ actual fun CameraPoseView(
                         }
                     }
                 }
+            }
 
-                main.post { if (!closed.get()) latestOnPose(frame) }
+            main.post {
+                if (!closed.get()) {
+                    val multiCallback = latestOnPoses
+                    if (multiCallback != null) {
+                        multiCallback(poses)
+                    } else {
+                        latestOnPose(poses.firstOrNull())
+                    }
+                }
             }
         }
 
@@ -180,7 +197,12 @@ actual fun CameraPoseView(
                     modelLoadFailed.set(true)
                     fail(latestStrings.cameraInitErrorModelMissing)
                 } else {
-                    val lm = createLandmarker(context, buffer, onResult)
+                    val lm = createLandmarker(
+                        context = context,
+                        model = buffer,
+                        mirrorX = useFrontCamera,
+                        onResult = onResult,
+                    )
                     synchronized(landmarkerLock) {
                         if (closed.get()) {
                             lm.close()
@@ -367,26 +389,40 @@ private fun loadModel(context: Context): ByteBuffer? {
     }
 }
 
-private fun createLandmarker(context: Context, model: ByteBuffer, onResult: (PoseFrame?) -> Unit): PoseLandmarker {
+private fun createLandmarker(
+    context: Context,
+    model: ByteBuffer,
+    mirrorX: Boolean,
+    onResult: (List<PoseFrame>) -> Unit,
+): PoseLandmarker {
     val options = PoseLandmarker.PoseLandmarkerOptions.builder()
         .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(model).build())
         .setRunningMode(RunningMode.LIVE_STREAM)
-        .setNumPoses(1)
+        .setNumPoses(4)
         .setMinPoseDetectionConfidence(0.55f)
         .setMinPosePresenceConfidence(0.55f)
         .setMinTrackingConfidence(0.55f)
         .setResultListener { result, _ ->
             val landmarksList = result.landmarks()
-            val pose = landmarksList.firstOrNull()
-            if (pose == null) {
-                onResult(null)
+            if (landmarksList.isEmpty()) {
+                onResult(emptyList())
             } else {
-                onResult(
+                val nowMs = System.currentTimeMillis()
+                val frames = landmarksList.map { pose ->
                     PoseFrame(
-                        landmarks = pose.map { Landmark(it.x(), it.y(), it.z(), it.visibility().orElse(0f)) },
-                        timestampMs = System.currentTimeMillis(),
+                        landmarks = pose.map {
+                            val rawX = it.x().coerceIn(0f, 1f)
+                            Landmark(
+                                x = if (mirrorX) (1f - rawX) else rawX,
+                                y = it.y().coerceIn(0f, 1f),
+                                z = it.z(),
+                                visibility = it.visibility().orElse(0f),
+                            )
+                        },
+                        timestampMs = nowMs,
                     )
-                )
+                }
+                onResult(frames)
             }
         }
         .setErrorListener { e -> android.util.Log.e(TAG, "MediaPipe error: ${e.message}") }

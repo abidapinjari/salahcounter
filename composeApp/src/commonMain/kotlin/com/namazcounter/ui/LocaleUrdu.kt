@@ -341,4 +341,9 @@ object UrduStrings : AppStrings {
     override val debugEmptyLogHint = "براہِ راست فیوژن ایونٹس دیکھنے کیلئے فون ہلائیں، جھکائیں یا پراکسیمیٹی سینسر ڈھانپیں…"
     override val notificationPermissionHint = "اطلاعات لاک اسکرین پر نماز کی پیشرفت اور سینسر وقفے کی تنبیہات دکھاتی ہیں۔ انکار پر بھی گنتی جاری رہتی ہے۔"
     override val notificationPermissionAllow = "اجازت دیں"
+    override val cameraSelectPersonPrompt = "نماز پڑھنے والے شخص پر ٹیپ کریں"
+    override val cameraPersonLockedBadge = "ٹریکنگ لاک ہے"
+    override val cameraSwitchPersonAction = "بدلیں"
+    override val cameraTargetLostHint = "نمازی فریم سے باہر — گنتی رکی ہوئی ہے"
+    override val cameraPersonLabel = "شخص %d"
 }

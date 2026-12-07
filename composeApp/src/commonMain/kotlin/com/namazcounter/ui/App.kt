@@ -86,6 +86,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import com.namazcounter.domain.MatchStatus
+import com.namazcounter.domain.MultiPersonTrackState
 import com.namazcounter.domain.Phase
 import com.namazcounter.domain.PocketDetectionResult
 import com.namazcounter.domain.PocketEnclosureDetector
@@ -104,6 +105,7 @@ import com.namazcounter.domain.SessionAuditMetadata
 import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.SessionEvent
 import com.namazcounter.domain.TrackingMode
+import com.namazcounter.domain.WorshipperTracker
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.CameraPoseView
 import com.namazcounter.platform.PhoneWatchSyncBridge
@@ -642,12 +644,14 @@ private fun PrayerPickerScreen(
                                     ) {
                                         Box(
                                             modifier = Modifier
+                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                                 .testTag("history_manual_add_button")
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(AppTheme.ElectricBlueTop.copy(alpha = 0.18f))
                                                 .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(12.dp))
                                                 .clickable { showManualEntry = true }
-                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
                                                 text = strings.historyLogButton,
@@ -660,6 +664,7 @@ private fun PrayerPickerScreen(
                                         if (historyRecords.isNotEmpty()) {
                                             Box(
                                                 modifier = Modifier
+                                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                                     .testTag("history_clear_all_button")
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(
@@ -678,7 +683,8 @@ private fun PrayerPickerScreen(
                                                             confirmClearHistory = true
                                                         }
                                                     }
-                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
                                                     text = if (confirmClearHistory) strings.historyConfirmClear else strings.historyClearAll,
@@ -847,7 +853,7 @@ private fun PrayerPickerScreen(
 
                                         Box(
                                             modifier = Modifier
-                                                .size(40.dp)
+                                                .size(48.dp)
                                                 .clip(CircleShape)
                                                 .clickable {
                                                     SessionAuditRepository.deleteSessionWithTombstone(rec.id)
@@ -1424,6 +1430,8 @@ private fun SessionScreen(
     val initialSensorHealth = remember { probeDeviceSensorHealth() }
     val cameraGuard = remember(session) { CameraContextGuard() }
     var guardState by remember(session) { mutableStateOf(CameraGuardState()) }
+    val worshipperTracker = remember(session) { WorshipperTracker() }
+    var trackState by remember(session) { mutableStateOf(MultiPersonTrackState()) }
 
     val sensorClassifier = remember(session, trackingMode) {
         SensorFusionPostureClassifier(trackingMode)
@@ -1669,6 +1677,8 @@ private fun SessionScreen(
         if (!trackingMode.usesCamera) {
             pausedByCamera = false
             guardState = CameraGuardState()
+            worshipperTracker.reset()
+            trackState = MultiPersonTrackState()
             syncPauseState()
             // Request Android 13+ POST_NOTIFICATIONS once for the ongoing lock-screen status card;
             // foreground sensor tracking degrades gracefully and keeps counting even if declined.
@@ -1683,6 +1693,8 @@ private fun SessionScreen(
             pocketShieldActive = false
             cameraGuard.reset()
             guardState = CameraGuardState()
+            worshipperTracker.reset()
+            trackState = MultiPersonTrackState()
             syncPauseState()
         }
     }
@@ -1804,6 +1816,7 @@ private fun SessionScreen(
     ) {
         val isCompactHeight = maxHeight < 520.dp
         val isSensorSideBySide = !trackingMode.usesCamera && isCompactHeight
+        val isCameraLandscape = trackingMode.usesCamera && isCompactHeight
 
         val onRecalibrateSensors: () -> Unit = {
             sensorClassifier.reset()
@@ -1820,7 +1833,27 @@ private fun SessionScreen(
         }
 
         if (trackingMode.usesCamera) {
-            // Live Camera Viewfinder with MediaPipe Pose Estimation + Context Guard
+            // Live Camera Viewfinder with Multi-Person Worshipper Lock + Context Guard
+            val handleCameraPoses: (List<com.namazcounter.domain.PoseFrame>) -> Unit = { poses ->
+                if (!session.state.value.paused) {
+                    val now = currentTimeMillis()
+                    val updatedTrack = worshipperTracker.update(poses, now)
+                    trackState = updatedTrack
+                    val targetFrame = updatedTrack.lockedFrame
+                    if (updatedTrack.needsSelection || updatedTrack.isTargetTemporarilyLost) {
+                        session.holdForContextGuard()
+                    } else {
+                        val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now)
+                        guardState = updatedGuard
+                        if (updatedGuard.isBlockingCounting) {
+                            session.holdForContextGuard()
+                        } else {
+                            session.onFrame(targetFrame, now)
+                        }
+                    }
+                }
+            }
+
             CompositionLocalProvider(
                 LocalOnCameraInterrupted provides { interrupted ->
                     pausedByCamera = interrupted
@@ -1830,25 +1863,40 @@ private fun SessionScreen(
                 CameraPoseView(
                     modifier = Modifier.fillMaxSize(),
                     useFrontCamera = front,
+                    lockedTargetFrame = trackState.lockedFrame,
+                    onPoses = handleCameraPoses,
                     onPose = { frame ->
-                        if (!session.state.value.paused) {
-                            val now = currentTimeMillis()
-                            val updatedGuard = cameraGuard.onPoseFrame(frame, now)
-                            guardState = updatedGuard
-                            if (updatedGuard.isBlockingCounting) {
-                                session.holdForContextGuard()
-                            } else {
-                                session.onFrame(frame, now)
-                            }
-                        }
-                    }
+                        handleCameraPoses(if (frame != null) listOf(frame) else emptyList())
+                    },
                 )
             }
 
-            // Viewfinder reticle overlay
+            // Viewfinder reticle overlay (hidden while awaiting multi-person selection or target lost)
             WaitingViewfinderOverlay(
-                personVisible = state.personVisible && !guardState.isBlockingCounting,
-                isWaiting = !state.paused && c.phase == Phase.WAITING && !guardState.isBlockingCounting
+                personVisible = state.personVisible && !guardState.isBlockingCounting && !trackState.needsSelection && !trackState.isTargetTemporarilyLost,
+                isWaiting = !state.paused && c.phase == Phase.WAITING && !guardState.isBlockingCounting && !trackState.needsSelection && !trackState.isTargetTemporarilyLost
+            )
+
+            // Multi-person worshipper selector & sticky emerald tracking lock overlay
+            CameraPersonSelectorOverlay(
+                trackState = trackState,
+                onSelectPersonId = { trackId ->
+                    val now = currentTimeMillis()
+                    guardState = cameraGuard.onUserInteracted(now)
+                    session.holdForContextGuard()
+                    trackState = worshipperTracker.selectPersonById(trackId)
+                    debugLogs = debugLogBuffer.add("TARGET", "Locked worshipper #$trackId", now)
+                },
+                onSelectAtNormalized = { nx, ny ->
+                    val now = currentTimeMillis()
+                    val updated = worshipperTracker.selectPersonAt(nx, ny)
+                    if (updated.lockedTrackId != null && updated.lockedTrackId != trackState.lockedTrackId) {
+                        guardState = cameraGuard.onUserInteracted(now)
+                        session.holdForContextGuard()
+                        trackState = updated
+                        debugLogs = debugLogBuffer.add("TARGET", "Locked worshipper #${updated.lockedTrackId}", now)
+                    }
+                },
             )
         } else if (isSensorSideBySide) {
             // Full-bleed calm backdrop behind unobstructed landscape side-by-side sensor & HUD panes
@@ -1888,6 +1936,7 @@ private fun SessionScreen(
                 ) {
                     Box(
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("session_back_button")
                             .clip(RoundedCornerShape(14.dp))
                             .background(AppTheme.PillBackground)
@@ -1900,7 +1949,8 @@ private fun SessionScreen(
                                     onBack()
                                 }
                             }
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         val backChevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "›" else "‹"
                         Text(
@@ -1914,6 +1964,8 @@ private fun SessionScreen(
                     val targetStatusColor = when {
                         state.paused -> AppTheme.AccentAmber
                         trackingMode.usesCamera && guardState.isBlockingCounting -> AppTheme.AccentAmber
+                        trackingMode.usesCamera && trackState.needsSelection -> AppTheme.ElectricBlueTop
+                        trackingMode.usesCamera && trackState.isTargetTemporarilyLost -> AppTheme.AccentAmber
                         trackingMode.usesCamera && state.personVisible -> Color(0xFF059669)
                         !trackingMode.usesCamera && sensorStatus.isWalkingRejected -> AppTheme.AccentAmber
                         !trackingMode.usesCamera && sensorStatus.isCalibrated -> Color(0xFF059669)
@@ -1935,6 +1987,9 @@ private fun SessionScreen(
                             CameraGuardReason.SENSOR_COVERED -> strings.sessionStatusCovered
                             CameraGuardReason.CLEAR -> strings.inFrame
                         }
+                        trackingMode.usesCamera && trackState.needsSelection -> "${trackState.people.size} • ${strings.cameraSwitchPersonAction}"
+                        trackingMode.usesCamera && trackState.isTargetTemporarilyLost -> strings.stepBack
+                        trackingMode.usesCamera && trackState.lockedTrackId != null && state.personVisible -> strings.cameraPersonLockedBadge
                         trackingMode.usesCamera && state.personVisible -> strings.inFrame
                         trackingMode.usesCamera -> strings.stepBack
                         sensorStatus.isWalkingRejected -> strings.sessionStatusMoving
@@ -1955,6 +2010,7 @@ private fun SessionScreen(
                             progress = when {
                                 state.paused -> 0.25f
                                 trackingMode.usesCamera && guardState.isBlockingCounting -> 0.35f
+                                trackingMode.usesCamera && (trackState.needsSelection || trackState.isTargetTemporarilyLost) -> 0.45f
                                 trackingMode.usesCamera && state.personVisible -> 1.0f
                                 !trackingMode.usesCamera && sensorStatus.isCalibrated -> 1.0f
                                 !trackingMode.usesCamera -> sensorStatus.calibrationProgress.coerceIn(0.2f, 0.95f)
@@ -1989,6 +2045,7 @@ private fun SessionScreen(
                     if (trackingMode.usesCamera) {
                         Box(
                             modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("camera_flip_button")
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(AppTheme.PillBackground)
@@ -1996,9 +2053,12 @@ private fun SessionScreen(
                                 .clickable {
                                     guardState = cameraGuard.onUserInteracted(currentTimeMillis())
                                     session.holdForContextGuard()
+                                    worshipperTracker.reset()
+                                    trackState = MultiPersonTrackState()
                                     front = !front
                                 }
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = if (front) strings.cameraRear else strings.cameraFlip,
@@ -2022,6 +2082,7 @@ private fun SessionScreen(
                         }
                         Box(
                             modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("session_mode_cycle_button")
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(AppTheme.PillBackground)
@@ -2030,7 +2091,8 @@ private fun SessionScreen(
                                     onTrackingModeChange(nextMode)
                                     session.holdForContextGuard()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = "$currentModeShort ⇄",
@@ -2074,7 +2136,7 @@ private fun SessionScreen(
             // BOTTOM SECTION: Floating Semi-Transparent HUD with Sequential Action Carousel + Controls
             Box(
                 modifier = modifier,
-                contentAlignment = if (isSensorSideBySide) Alignment.Center else Alignment.BottomCenter,
+                contentAlignment = if (isSensorSideBySide || isCameraLandscape) Alignment.Center else Alignment.BottomCenter,
             ) {
             SmoothEntrance(
                 delayMillis = 90,
@@ -2107,9 +2169,10 @@ private fun SessionScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "${strings.getPrayerName(prayer.id, prayer.name)} • ${prayer.rakats} ${strings.rakatsLabel}",
-                                    fontSize = 12.5.sp,
+                                    fontSize = if (isCameraLandscape) 11.5.sp else 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = AppTheme.TextSecondary
+                                    color = AppTheme.TextSecondary,
+                                    maxLines = 1,
                                 )
                                 if (isTaraweeh) {
                                     Text(
@@ -2135,9 +2198,39 @@ private fun SessionScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                // Real-time Sensor Debug Overlay toggle (accessible in both Camera and Sensor modes)
+                                // Switch Worshipper button when a target is locked in Camera Mode (>= 48dp touch target)
+                                if (trackingMode.usesCamera && trackState.lockedTrackId != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("camera_switch_person_button")
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(AppTheme.AccentEmerald.copy(alpha = 0.18f))
+                                            .border(1.dp, AppTheme.AccentEmerald, RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                val now = currentTimeMillis()
+                                                guardState = cameraGuard.onUserInteracted(now)
+                                                session.holdForContextGuard()
+                                                trackState = worshipperTracker.unlockTarget()
+                                                debugLogs = debugLogBuffer.add("TARGET", "Worshipper lock cleared for re-selection", now)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "🔒 ${strings.cameraSwitchPersonAction}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = AppTheme.AccentEmerald,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+
+                                // Real-time Sensor Debug Overlay toggle (accessible >= 48dp touch target)
                                 Box(
                                     modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .testTag("open_sensor_debug_button")
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(AppTheme.PillBackground)
@@ -2148,42 +2241,44 @@ private fun SessionScreen(
                                 ) {
                                     Text(
                                         text = "📡",
-                                        fontSize = 12.sp
+                                        fontSize = 14.sp
                                     )
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(AppTheme.PillBackground)
-                                        .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        PostureMiniAvatar(
-                                            posture = state.posture,
-                                            modifier = Modifier.size(18.dp),
-                                            color = postureAvatarColor
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        AnimatedContent(
-                                            targetState = strings.getPostureName(state.posture),
-                                            transitionSpec = {
-                                                (fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                                                    slideInVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { it / 3 })
-                                                    .togetherWith(
-                                                        fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                                                            slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 3 }
-                                                    )
-                                            },
-                                            label = "posture_pill_label"
-                                        ) { postureName ->
-                                            Text(
-                                                text = postureName,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = AppTheme.TextPrimary
+                                if (!isCameraLandscape) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AppTheme.PillBackground)
+                                            .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            PostureMiniAvatar(
+                                                posture = state.posture,
+                                                modifier = Modifier.size(18.dp),
+                                                color = postureAvatarColor
                                             )
+                                            Spacer(Modifier.width(6.dp))
+                                            AnimatedContent(
+                                                targetState = strings.getPostureName(state.posture),
+                                                transitionSpec = {
+                                                    (fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                                        slideInVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { it / 3 })
+                                                        .togetherWith(
+                                                            fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                                                                slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 3 }
+                                                        )
+                                                },
+                                                label = "posture_pill_label"
+                                            ) { postureName ->
+                                                Text(
+                                                    text = postureName,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = AppTheme.TextPrimary
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2369,18 +2464,18 @@ private fun SessionScreen(
                 // Quick Adjustment Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCameraLandscape) 6.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Tactile −1 Button
+                    // Tactile −1 Button (>= 48dp accessible touch target)
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("session_minus_button")
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .background(AppTheme.PillBackground)
-                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(22.dp))
+                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(24.dp))
                             .clickable {
                                 val now = currentTimeMillis()
                                 if (trackingMode.usesCamera) {
@@ -2413,20 +2508,20 @@ private fun SessionScreen(
                         )
                     }
 
-                    // Semi-transparent +1 Button with Radiant Aqua Gradient (preserving user instruction for transparency)
+                    // Semi-transparent +1 Button with Radiant Aqua Gradient (>= 48dp accessible touch target)
                     Box(
                         modifier = Modifier
                             .weight(1.3f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("session_plus_button")
                             .coloredShadow(
                                 color = AppTheme.ElectricBlueShadow,
                                 alpha = 0.35f,
-                                borderRadius = 22.dp,
+                                borderRadius = 24.dp,
                                 shadowRadius = 10.dp,
                                 offsetY = 3.dp
                             )
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(
@@ -2435,7 +2530,7 @@ private fun SessionScreen(
                                     )
                                 )
                             )
-                            .border(1.2.dp, Color.White.copy(alpha = 0.60f), RoundedCornerShape(22.dp))
+                            .border(1.2.dp, Color.White.copy(alpha = 0.60f), RoundedCornerShape(24.dp))
                             .clickable {
                                 val now = currentTimeMillis()
                                 if (trackingMode.usesCamera) {
@@ -2473,15 +2568,15 @@ private fun SessionScreen(
                         )
                     }
 
-                    // Tactile Reset Button
+                    // Tactile Reset Button (>= 48dp accessible touch target)
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("session_reset_button")
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .background(if (AppTheme.isDark) Color(0xFF7F1D1D).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.85f))
-                            .border(1.2.dp, AppTheme.AccentRose.copy(alpha = 0.50f), RoundedCornerShape(22.dp))
+                            .border(1.2.dp, AppTheme.AccentRose.copy(alpha = 0.50f), RoundedCornerShape(24.dp))
                             .clickable {
                                 // Only save to History if real rakats were performed beyond the initial Masbuq offset
                                 val latest = session.state.value.counter
@@ -2505,6 +2600,8 @@ private fun SessionScreen(
                                 liveCorrectionEvents = emptyList()
                                 cameraGuard.reset()
                                 guardState = CameraGuardState()
+                                worshipperTracker.reset()
+                                trackState = MultiPersonTrackState()
                                 sensorClassifier.reset()
                                 wasCalibrated = false
                                 val currentHealth = latestSnapshot?.health ?: initialSensorHealth
@@ -2525,8 +2622,9 @@ private fun SessionScreen(
                         Text(
                             text = strings.resetButton,
                             color = AppTheme.AccentRose,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = if (isCameraLandscape) 11.5.sp else 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -2535,7 +2633,34 @@ private fun SessionScreen(
             }
         }
 
-        if (isSensorSideBySide) {
+        if (isCameraLandscape) {
+            // Compact Landscape Camera Mode: end-docked translucent HUD rail (~30% width) keeping
+            // ~68–72% of the live CameraPoseView completely unobstructed from top to bottom.
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopStart,
+                ) {
+                    SessionTopSection()
+                }
+                SessionBottomHudSection(
+                    modifier = Modifier
+                        .widthIn(min = 216.dp, max = 256.dp)
+                        .fillMaxWidth(0.32f)
+                        .fillMaxHeight()
+                        .testTag("camera_landscape_hud_rail"),
+                )
+            }
+        } else if (isSensorSideBySide) {
             Column(
                 modifier = Modifier
                     .widthIn(max = 860.dp)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -99,20 +100,21 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
     }
 
     NeoTactileBackground {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding(),
             contentAlignment = Alignment.Center
         ) {
+            val isCompactHeight = maxHeight < 520.dp
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 520.dp)
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = if (isCompactHeight) 16.dp else 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(if (isCompactHeight) 4.dp else 16.dp))
 
                 HorizontalPager(
                     state = pagerState,
@@ -143,6 +145,7 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                         strings.continueButton
                     },
                     isLastPage = pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1,
+                    isCompactHeight = isCompactHeight,
                     onBack = { navigateToPage(pagerState.currentPage - 1) },
                     onSkip = onFinish,
                     onPrimaryClick = {
@@ -590,15 +593,16 @@ private fun OnboardingV2SlideScaffold(
 ) {
     val scrollState = rememberScrollState()
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
+        val isCompact = maxHeight < 420.dp
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
-                .padding(vertical = 8.dp),
+                .padding(vertical = if (isCompact) 4.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Architectural Glass Animation Viewport (clean 1.dp hairline, no loud neon ring)
@@ -612,13 +616,13 @@ private fun OnboardingV2SlideScaffold(
                         brush = AppTheme.GlassStroke,
                         shape = RoundedCornerShape(24.dp)
                     )
-                    .padding(10.dp),
+                    .padding(if (isCompact) 6.dp else 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 viewport()
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (isCompact) 12.dp else 24.dp))
 
             // Restrained Warm-Gold Section Eyebrow
             Text(
@@ -632,7 +636,7 @@ private fun OnboardingV2SlideScaffold(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
 
             // Crisp Display Title
             AnimatedContent(
@@ -645,17 +649,17 @@ private fun OnboardingV2SlideScaffold(
             ) { animatedTitle ->
                 Text(
                     text = animatedTitle,
-                    fontSize = 24.sp,
+                    fontSize = if (isCompact) 20.sp else 24.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = AppTheme.TextPrimary,
                     textAlign = TextAlign.Center,
-                    lineHeight = 30.sp,
+                    lineHeight = if (isCompact) 25.sp else 30.sp,
                     letterSpacing = (-0.4).sp,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (isCompact) 6.dp else 10.dp))
 
             // Generously Leaded Editorial Body Copy
             AnimatedContent(
@@ -668,17 +672,17 @@ private fun OnboardingV2SlideScaffold(
             ) { animatedDesc ->
                 Text(
                     text = animatedDesc,
-                    fontSize = 14.sp,
+                    fontSize = if (isCompact) 13.sp else 14.sp,
                     color = AppTheme.TextSecondary,
                     textAlign = TextAlign.Center,
-                    lineHeight = 21.sp,
+                    lineHeight = if (isCompact) 18.sp else 21.sp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp)
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (isCompact) 12.dp else 20.dp))
 
             controls()
         }
@@ -741,9 +745,11 @@ private fun OnboardingFocusChip(
             Text(
                 text = text,
                 color = labelColor,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -758,6 +764,7 @@ private fun OnboardingV2BottomDock(
     skipLabel: String,
     primaryLabel: String,
     isLastPage: Boolean,
+    isCompactHeight: Boolean = false,
     onBack: () -> Unit,
     onSkip: () -> Unit,
     onPrimaryClick: () -> Unit,
@@ -765,13 +772,16 @@ private fun OnboardingV2BottomDock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp, bottom = 20.dp),
+            .padding(
+                top = if (isCompactHeight) 6.dp else 12.dp,
+                bottom = if (isCompactHeight) 8.dp else 20.dp,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         AnimatedPageIndicator(
             pageCount = pageCount,
             currentPage = currentPage,
-            modifier = Modifier.padding(bottom = 18.dp)
+            modifier = Modifier.padding(bottom = if (isCompactHeight) 8.dp else 18.dp)
         )
 
         Row(
