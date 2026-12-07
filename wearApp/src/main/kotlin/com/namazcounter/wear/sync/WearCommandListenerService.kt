@@ -1,5 +1,6 @@
 package com.namazcounter.wear.sync
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
@@ -78,6 +79,10 @@ class WearCommandListenerService : WearableListenerService() {
         }
     }
 
+    // FLAG_ACTIVITY_NEW_TASK is required by Android whenever starting an Activity from a Service
+    // context; WearMainActivity declares launchMode="singleTop" and taskAffinity="" in the
+    // manifest so Wear Recents never duplicates tasks.
+    @SuppressLint("WearRecents")
     private fun launchWatchActivity(configureExtras: Intent.() -> Unit): Boolean {
         val intent = Intent(this, WearMainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

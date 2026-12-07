@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import platform.Foundation.NSLocale
+import platform.Foundation.NSLog
 import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.Foundation.preferredLanguages
@@ -91,9 +92,18 @@ actual object PlatformStoreActions {
         }
     }
 
+    private var loggedMissingAppStoreId = false
+
     @OptIn(ExperimentalForeignApi::class)
     actual fun openStoreForUpdates() {
         runOnMain {
+            if (APP_STORE_CONNECT_APP_ID.isBlank() && !loggedMissingAppStoreId) {
+                loggedMissingAppStoreId = true
+                NSLog(
+                    "%@",
+                    "[NamazCounter] Pre-GA notice: APP_STORE_CONNECT_APP_ID is blank in PlatformStoreActions.ios.kt; falling back to App Store search URL until GA numeric App ID is populated.",
+                )
+            }
             try {
                 val url = NSURL.URLWithString(appStoreUpdateUrl) ?: return@runOnMain
                 UIApplication.sharedApplication.openURL(

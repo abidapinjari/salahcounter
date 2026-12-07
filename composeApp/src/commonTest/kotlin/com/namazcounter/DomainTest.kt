@@ -1516,6 +1516,39 @@ class PhoneFeedbackPreferencesTest {
     }
 }
 
+class NotificationPermissionFallbackTest {
+    @Test fun opensSettingsOnlyWhenRequestedOnceAndRationaleNotShown() {
+        assertFalse(
+            com.namazcounter.ui.shouldOpenNotificationSettingsInsteadOfPrompt(
+                hasRequestedOnce = false,
+                shouldShowRationale = false,
+            ),
+            "First-time request must use the system permission prompt",
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldOpenNotificationSettingsInsteadOfPrompt(
+                hasRequestedOnce = false,
+                shouldShowRationale = true,
+            ),
+            "Unrequested state with rationale must still use the system permission prompt",
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldOpenNotificationSettingsInsteadOfPrompt(
+                hasRequestedOnce = true,
+                shouldShowRationale = true,
+            ),
+            "After a single denial (shouldShowRationale == true), allow Android's second-chance system prompt",
+        )
+        assertTrue(
+            com.namazcounter.ui.shouldOpenNotificationSettingsInsteadOfPrompt(
+                hasRequestedOnce = true,
+                shouldShowRationale = false,
+            ),
+            "After permanent denial (hasRequestedOnce && !shouldShowRationale), route directly to OS Notification Settings",
+        )
+    }
+}
+
 
 
 

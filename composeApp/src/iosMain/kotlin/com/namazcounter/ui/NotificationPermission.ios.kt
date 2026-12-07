@@ -10,6 +10,7 @@ actual fun rememberNotificationPermissionState(): NotificationPermissionState {
             override val isRequiredOnPlatform: Boolean = false
             override val isGranted: Boolean = true
             override val hasRequestedOnce: Boolean = true
+            override val shouldShowRationale: Boolean = false
             override fun launchPermissionRequest() {}
         }
     }

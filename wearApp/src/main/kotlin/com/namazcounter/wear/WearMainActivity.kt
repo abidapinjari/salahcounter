@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import com.namazcounter.platform.AppPreferences
 import com.namazcounter.wear.service.WearPrayerSensorService
 import com.namazcounter.wear.session.PrayerSelection
 import com.namazcounter.wear.session.WearAmbientState
+import com.namazcounter.wear.session.WearRoute
 import com.namazcounter.wear.session.WearSessionCoordinator
 import com.namazcounter.wear.sync.WearCommandListenerService
 import com.namazcounter.wear.sync.WearSyncManager
@@ -90,6 +92,19 @@ class WearMainActivity : ComponentActivity() {
 
         setContent {
             val state by WearSessionCoordinator.state.collectAsStateWithLifecycle()
+            // Prompt for POST_NOTIFICATIONS before prayer starts (on W2 Pre-Check, or W1 when 1-Tap Quick Start
+            // bypasses W2) so entering W3 Active Prayer is never interrupted by a system permission dialog.
+            LaunchedEffect(state.nav.currentRoute, state.settings.quickStartEnabled, state.isTracking) {
+                if (
+                    !state.isTracking &&
+                    (
+                        state.nav.currentRoute == WearRoute.W2_PRECHECK ||
+                            (state.nav.currentRoute == WearRoute.W1_PICKER && state.settings.quickStartEnabled)
+                        )
+                ) {
+                    requestNotificationPermissionIfNeeded(force = false)
+                }
+            }
             WearAppRoot(
                 state = state,
                 needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission,
@@ -145,7 +160,6 @@ class WearMainActivity : ComponentActivity() {
                             ?.copy(rakats = cp.targetRakats.coerceIn(1, 20))
                             ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats.coerceIn(1, 20))
                         val recordCsv = state.debugRecorderEnabled && state.debugRecorderAvailable
-                        requestNotificationPermissionIfNeeded(force = false)
                         WearPrayerSensorService.start(
                             context = this,
                             prayer = prayer,
@@ -279,7 +293,6 @@ class WearMainActivity : ComponentActivity() {
     }
 
     private fun startPrayerService(selection: PrayerSelection) {
-        requestNotificationPermissionIfNeeded(force = false)
         val current = WearSessionCoordinator.state.value
         val recordCsv = current.debugRecorderEnabled && current.debugRecorderAvailable
         WearPrayerSensorService.start(

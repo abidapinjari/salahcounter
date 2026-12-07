@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,10 +26,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -275,7 +280,12 @@ fun TrackingModeSelectorBar(
                                 .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
                                 .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                                 .clickable {
-                                    if (notificationPermission.hasRequestedOnce) {
+                                    if (
+                                        shouldOpenNotificationSettingsInsteadOfPrompt(
+                                            hasRequestedOnce = notificationPermission.hasRequestedOnce,
+                                            shouldShowRationale = notificationPermission.shouldShowRationale,
+                                        )
+                                    ) {
                                         notificationPermission.openAppSettings()
                                     } else {
                                         notificationPermission.launchPermissionRequest()
@@ -424,20 +434,32 @@ fun SensorSessionBackdrop(
     )
 
     NeoTactileBackground(modifier = modifier) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp),
+                .safeDrawingPadding(),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(bottom = 110.dp)
-            ) {
-                // Live concentric sensor calibration / posture halo
+            val isCompactHeight = maxHeight < 520.dp
+            val haloSize = if (isCompactHeight) 68.dp else 136.dp
+            val modeTitle = when (mode) {
+                TrackingMode.CAMERA -> strings.modeCameraShort
+                TrackingMode.POCKET_CHEST -> strings.modeChestShort
+                TrackingMode.POCKET_TROUSER -> strings.modeTrouserShort
+                TrackingMode.PRAYER_MAT -> strings.modeMatShort
+            }
+            val statusHintText = status.statusHint.ifEmpty {
+                if (mode == TrackingMode.PRAYER_MAT) {
+                    strings.sensorMatDefaultHint
+                } else {
+                    strings.sensorPocketDefaultHint
+                }
+            }
+
+            @Composable
+            fun SensorHalo() {
                 Box(
-                    modifier = Modifier.size(136.dp),
+                    modifier = Modifier.size(haloSize),
                     contentAlignment = Alignment.Center
                 ) {
                     val accent = when {
@@ -446,7 +468,7 @@ fun SensorSessionBackdrop(
                         else -> AppTheme.ElectricBlueTop
                     }
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokeW = 6.dp.toPx()
+                        val strokeW = (if (isCompactHeight) 4.dp else 6.dp).toPx()
                         val pad = strokeW
                         val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
                         drawArc(
@@ -473,60 +495,96 @@ fun SensorSessionBackdrop(
                         if (status.isCalibrated) {
                             PostureMiniAvatar(
                                 posture = posture,
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(if (isCompactHeight) 24.dp else 44.dp),
                                 color = if (status.isWalkingRejected) AppTheme.AccentAmber else AppTheme.ElectricBlueTop
                             )
                             Text(
                                 text = if (mode == TrackingMode.PRAYER_MAT) strings.sensorMatReady else "${status.tiltFromBaselineDeg.toInt()}°",
-                                fontSize = 12.sp,
+                                fontSize = if (isCompactHeight) 10.sp else 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = AppTheme.TextPrimary
                             )
                         } else {
                             Text(
                                 text = "${(status.calibrationProgress * 100).toInt()}%",
-                                fontSize = 24.sp,
+                                fontSize = if (isCompactHeight) 14.sp else 24.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = AppTheme.ElectricBlueTop
                             )
-                            Text(
-                                text = if (mode == TrackingMode.PRAYER_MAT) strings.sensorPlaceFlat else strings.sensorCalibrating,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AppTheme.TextSecondary,
-                                letterSpacing = 0.8.sp
-                            )
+                            if (!isCompactHeight) {
+                                Text(
+                                    text = if (mode == TrackingMode.PRAYER_MAT) strings.sensorPlaceFlat else strings.sensorCalibrating,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AppTheme.TextSecondary,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
                         }
                     }
                 }
+            }
 
-                // Mode Title + Live Sensor Status Hint
-                val modeTitle = when (mode) {
-                    TrackingMode.CAMERA -> strings.modeCameraShort
-                    TrackingMode.POCKET_CHEST -> strings.modeChestShort
-                    TrackingMode.POCKET_TROUSER -> strings.modeTrouserShort
-                    TrackingMode.PRAYER_MAT -> strings.modeMatShort
-                }
-                Text(
-                    text = modeTitle,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = AppTheme.TextPrimary
-                )
-                Text(
-                    text = status.statusHint.ifEmpty {
-                        if (mode == TrackingMode.PRAYER_MAT) {
-                            strings.sensorMatDefaultHint
-                        } else {
-                            strings.sensorPocketDefaultHint
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 12.dp),
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = if (isCompactHeight) 16.dp else 24.dp,
+                        end = if (isCompactHeight) 16.dp else 24.dp,
+                        top = if (isCompactHeight) 56.dp else 0.dp,
+                        bottom = if (isCompactHeight) 168.dp else 110.dp,
+                    )
+            ) {
+                if (isCompactHeight) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SensorHalo()
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = modeTitle,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.TextPrimary
+                            )
+                            Text(
+                                text = statusHintText,
+                                fontSize = 11.sp,
+                                color = AppTheme.TextSecondary,
+                                lineHeight = 14.sp,
+                                maxLines = 2
+                            )
                         }
-                    },
-                    fontSize = 12.5.sp,
-                    color = AppTheme.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
+                    }
+                } else {
+                    // Live concentric sensor calibration / posture halo
+                    SensorHalo()
+
+                    // Mode Title + Live Sensor Status Hint
+                    Text(
+                        text = modeTitle,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AppTheme.TextPrimary
+                    )
+                    Text(
+                        text = statusHintText,
+                        fontSize = 12.5.sp,
+                        color = AppTheme.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
 
                 // Live Multi-Sensor Telemetry Pills
                 Row(

@@ -721,4 +721,22 @@
       - `app-release-unsigned.apk` (`-PbundleModel=true`): **49.79 MB** (`52,203,465` bytes)
       - Merged release manifests verified: **ZERO `INTERNET`** in both `:app` and `:wearApp`, `fullBackupContent="false"` + `dataExtractionRules` in both, `camera required="false"` & no orientation lock in `:app`.
       - `:shared:core-detection` and `:shared:core-prayer` confirmed strictly pure Kotlin stdlib ONLY.
-
+- **2026-12-07 (UX/Lifecycle Edge-Case Polish, Wear Quick-Start & Zero-Code-Warning Lint Pass)**:
+  - **Landscape & Tablet Modal Responsiveness (`CompanionFeaturesUi.kt`, `SensorModeComponents.kt`, `App.kt`)**:
+    - Capped `ModalOverlayContainer` at `560.dp` with `safeDrawingPadding()` and ensured `PhonePostSessionReviewModal`, `CalibrationAudioCoachModal`, `ManualPrayerEntryModal`, `HistoryDetailAuditModal`, and `PrivacyAndSettingsModal` are all vertically scrollable in short landscape viewports.
+    - Added `BoxWithConstraints` compact-height (`maxHeight < 520.dp`) layouts to `SensorSessionBackdrop` and `SessionScreen` HUD so controls never overlap or clip on rotated phones or small split-screen panes.
+  - **`SessionAuditRepository` Sync Consistency (`App.kt`)**:
+    - Unified all 6 `SessionScreen` persistence points (`RakatCompleted`, `LaunchedEffect`, `DisposableEffect(session)` `onDispose`, Reset, Taraweeh Next Set, Review `onSave`) behind `persistCurrentSessionSnapshot(...)`.
+  - **Android 13+ `POST_NOTIFICATIONS` Second-Chance Rationale (`NotificationPermission.kt/.android.kt/.ios.kt`, `SensorModeComponents.kt`, `DomainTest.kt`)**:
+    - Wired `ActivityCompat.shouldShowRequestPermissionRationale(...)` into `NotificationPermissionState.shouldShowRationale` and gated OS Settings routing behind `shouldOpenNotificationSettingsInsteadOfPrompt(hasRequestedOnce, shouldShowRationale)` (`hasRequestedOnce && !shouldShowRationale`), covered by `NotificationPermissionFallbackTest`.
+  - **Wear Quick-Start Notification Timing & Scoped Swipe-to-Dismiss (`WearMainActivity.kt`, `WearAppRoot.kt`, `WearPickerAndPreCheckScreens.kt`, `wearApp/src/main/res/values/styles.xml`)**:
+    - Moved first-time `POST_NOTIFICATIONS` auto-prompt out of `W3_ACTIVE` entry into `W2_PRECHECK` / `W1_PICKER` (when Quick Start enabled), surfaced a `>= 48.dp` `"Allow Alerts"` chip on W1 for Quick Start users, removed global `android:windowSwipeToDismiss="false"` from `styles.xml`, and scoped gesture exclusion + touch-intercept blocking strictly to locked routes (`W3_ACTIVE`, `W4_REVIEW`, `W7_INTERRUPTION`).
+  - **Lint Cleanup, AAB Audit & Pre-GA iOS Notice (`mipmap-anydpi`, `wearApp/strings.xml`, `WearCommandListenerService.kt`, `PlatformStoreActions.ios.kt`)**:
+    - Moved adaptive launcher icons to `mipmap-anydpi/`, deleted unused `drawable/ic_launcher.xml` and 16 unused Wear strings across EN/AR/HI/UR, documented `@SuppressLint("WearRecents")` on `WearCommandListenerService.launchWatchActivity`, and added a one-time `NSLog` pre-GA reminder when `APP_STORE_CONNECT_APP_ID` is blank.
+    - Audited clean `:app:bundleRelease` = **28.23 MB** (single model copy in `pose_model/`); confirmed combining `-PbundleModel=true` with `:app:bundleRelease` duplicates the model into `base/assets/` and should always be invoked separately from `:app:assembleRelease -PbundleModel=true`.
+  - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
+    - Unit Tests: **124 / 124 tests PASSED (0 failures, 0 errors, 0 skipped)** (`:shared:core-detection` 13, `:shared:core-prayer` 14, `:shared:core-data` 20, `:composeApp` 53, `:tools:replay` 5, `:wearApp` 19).
+    - Android Lint: `:wearApp:lintDebug` **0 errors, 0 warnings**; `:app:lintDebug` **0 errors, 0 code/resource warnings** (28 version-catalog update suggestions only); `:app:lintVitalRelease` **0 errors**.
+    - R8 Release Artifacts: `app-release.aab` **28.23 MB**, `app-release-unsigned.apk` (`-PbundleModel=true`) **49.79 MB**, `wearApp-release.aab` **3.36 MB**, `wearApp-release-unsigned.apk` **1.48 MB** (`< 5.00 MB`).
+    - iOS Compilation: `:composeApp:compileKotlinIosSimulatorArm64` & `:composeApp:compileKotlinIosArm64` **PASSED (0 errors)** (`xcodebuild` unavailable on Linux; requires macOS Xcode).
+    - Merged Release Manifests & Invariants: ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in `:app` & `:wearApp`, ZERO HTTP/`URLSession` in iOS, `:shared:core-detection` & `:shared:core-prayer` 100% pure Kotlin stdlib ONLY, `compile_applet` **PASSED**.

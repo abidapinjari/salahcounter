@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -567,6 +569,7 @@ fun PhonePostSessionReviewModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .testTag("phone_post_session_review_modal")
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1250,6 +1253,7 @@ fun ManualPrayerEntryModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("manual_prayer_entry_modal")
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1260,12 +1264,9 @@ fun ManualPrayerEntryModal(
                 color = AppTheme.TextPrimary,
             )
 
-            // Full scrollable prayer selector (Fard, Witr, Sunnah, Nafl, Taraweeh)
+            // Full prayer selector (Fard, Witr, Sunnah, Nafl, Taraweeh)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 200.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 choices.chunked(3).forEach { rowItems ->
@@ -1432,6 +1433,7 @@ fun CalibrationCoachModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .testTag("calibration_coach_modal")
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2139,11 +2141,13 @@ private fun ModalOverlayContainer(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.68f))
             .clickable(onClick = onDismiss)
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .safeDrawingPadding()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         NeoGlassSlab(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(26.dp),

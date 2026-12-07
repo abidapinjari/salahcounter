@@ -62,6 +62,8 @@ fun WearPrayerPickerScreen(
     onAdjustCustomRakats: (Int) -> Unit,
     onOpenCalibration: () -> Unit,
     onOpenSettings: () -> Unit,
+    needsNotificationPermission: Boolean = false,
+    onRequestNotificationPermission: () -> Unit = {},
 ) {
     val strings = LocalWearStrings.current
     val listState = rememberScalingLazyListState()
@@ -160,6 +162,39 @@ fun WearPrayerPickerScreen(
                         )
                     },
                 )
+            }
+
+            // When 1-Tap Quick Start bypasses W2 Pre-Check, surface Allow Alerts right on W1
+            if (state.settings.quickStartEnabled && needsNotificationPermission) {
+                item {
+                    Chip(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("w1_allow_alerts_button"),
+                        onClick = onRequestNotificationPermission,
+                        colors = ChipDefaults.secondaryChipColors(
+                            backgroundColor = WearPalette.SurfaceElevated,
+                            contentColor = WearPalette.CyanPrimary,
+                            secondaryContentColor = WearPalette.TextSecondary,
+                        ),
+                        label = {
+                            Text(
+                                text = strings.allowAlertsLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        },
+                        secondaryLabel = {
+                            Text(
+                                text = strings.notificationHint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
             }
 
             // Masbuq offset (+0 / +1 / +2 / +3)

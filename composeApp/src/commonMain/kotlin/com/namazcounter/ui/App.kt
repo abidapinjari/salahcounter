@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,8 +39,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1533,6 +1536,36 @@ private fun SessionScreen(
     fun currentHistoryPrayerName(): String =
         if (isTaraweeh) "${prayer.name} #$taraweehSetNumber" else prayer.name
 
+    fun persistCurrentSessionSnapshot(
+        completedRakats: Int,
+        targetRakats: Int,
+        missedRukuCount: Int,
+        confidenceName: String,
+        corrections: List<CorrectionEvent> = liveCorrectionEvents,
+    ) {
+        PrayerHistoryRepository.upsertSession(
+            sessionId = activeSessionId,
+            prayerName = currentHistoryPrayerName(),
+            completedRakats = completedRakats,
+            targetRakats = targetRakats,
+            missedRukuCount = missedRukuCount,
+            timestampMillis = activeSessionTimestamp,
+        )
+        SessionAuditRepository.upsertAudit(
+            SessionAuditMetadata(
+                sessionId = activeSessionId,
+                captureSourceKey = trackingMode.toCaptureSource().storageKey,
+                confidenceKey = confidenceName,
+                rawCompletedRakats = autoDetectedRakats,
+                masbuqOffset = activeMasbuqOffset,
+                isManualEntry = false,
+                correctionEvents = corrections,
+                taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
+                taraweehCumulativeRakats = if (isTaraweeh) taraweehCumulativeRakats + completedRakats else 0,
+            ),
+        )
+    }
+
     // Immediate non-visual haptic confirmation, lock-screen notification updates, and history saving.
     // Wired directly to PrayerSession.onEvent so everything fires synchronously even while screen is locked!
     DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp, taraweehSetNumber) {
@@ -1563,13 +1596,11 @@ private fun SessionScreen(
                         PlatformFeedback.rakatCounted()
                     }
                     val latest = session.state.value.counter
-                    PrayerHistoryRepository.upsertSession(
-                        sessionId = activeSessionId,
-                        prayerName = currentHistoryPrayerName(),
+                    persistCurrentSessionSnapshot(
                         completedRakats = latest.completed,
                         targetRakats = latest.target,
                         missedRukuCount = latest.rakatsWithoutRuku,
-                        timestampMillis = activeSessionTimestamp
+                        confidenceName = latest.confidence.name,
                     )
                     val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
                     debugLogs = debugLogBuffer.add(
@@ -1620,42 +1651,25 @@ private fun SessionScreen(
             SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
             return@LaunchedEffect
         }
-        PrayerHistoryRepository.upsertSession(
-            sessionId = activeSessionId,
-            prayerName = currentHistoryPrayerName(),
+        persistCurrentSessionSnapshot(
             completedRakats = latest.completed,
             targetRakats = latest.target,
             missedRukuCount = latest.rakatsWithoutRuku,
-            timestampMillis = activeSessionTimestamp
-        )
-        SessionAuditRepository.upsertAudit(
-            SessionAuditMetadata(
-                sessionId = activeSessionId,
-                captureSourceKey = trackingMode.toCaptureSource().storageKey,
-                confidenceKey = latest.confidence.name,
-                rawCompletedRakats = autoDetectedRakats,
-                masbuqOffset = activeMasbuqOffset,
-                isManualEntry = false,
-                correctionEvents = liveCorrectionEvents,
-                taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
-                taraweehCumulativeRakats = if (isTaraweeh) taraweehCumulativeRakats + latest.completed else 0,
-            )
+            confidenceName = latest.confidence.name,
         )
     }
 
-    // Ensure the latest performed rakats are flushed even if the user navigates back instantaneously
+    // Ensure the latest performed rakats and audit metadata are flushed even if the user navigates back instantaneously
     DisposableEffect(session) {
         onDispose {
             if (sessionDiscarded || sessionReviewedAndFinalized) return@onDispose
             val latest = session.state.value.counter
             if (latest.completed > activeMasbuqOffset || (hasPerformedProgress && latest.completed > 0)) {
-                PrayerHistoryRepository.upsertSession(
-                    sessionId = activeSessionId,
-                    prayerName = currentHistoryPrayerName(),
+                persistCurrentSessionSnapshot(
                     completedRakats = latest.completed,
                     targetRakats = latest.target,
                     missedRukuCount = latest.rakatsWithoutRuku,
-                    timestampMillis = activeSessionTimestamp
+                    confidenceName = latest.confidence.name,
                 )
             }
         }
@@ -1894,11 +1908,12 @@ private fun SessionScreen(
             )
         }
 
-        // Floating Semi-Transparent HUD Controls (adaptive width for tablets/foldables)
-        Box(
+        // Floating Semi-Transparent HUD Controls (adaptive width & compact-height landscape layout)
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
+        val isCompactHeight = maxHeight < 520.dp
         Column(
             modifier = Modifier
                 .widthIn(max = 600.dp)
@@ -1915,7 +1930,7 @@ private fun SessionScreen(
             ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 8.dp)
             ) {
                 NeoDock(
                     modifier = Modifier.fillMaxWidth(),
@@ -2095,21 +2110,31 @@ private fun SessionScreen(
                                 onInspectSensors = { showSensorDebug = true }
                             )
                         }
-                        StandingInstructionBanner(state = state)
+                        if (!isCompactHeight) {
+                            StandingInstructionBanner(state = state)
+                        }
                     }
                 }
             }
             }
 
             // BOTTOM SECTION: Floating Semi-Transparent HUD with Sequential Action Carousel + Controls
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
             SmoothEntrance(
                 delayMillis = 90,
                 durationMillis = AppTheme.MotionStandardMs,
                 initialOffsetY = 18.dp
             ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 8.dp)
             ) {
                 NeoGlassSlab(
                     modifier = Modifier.fillMaxWidth(),
@@ -2120,7 +2145,7 @@ private fun SessionScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = if (isCompactHeight) 6.dp else 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Row(
@@ -2228,6 +2253,8 @@ private fun SessionScreen(
                             )
                         )
 
+                        val counterFontSize = if (isCompactHeight) 28.sp else 46.sp
+                        val counterLineHeight = if (isCompactHeight) 30.sp else 48.sp
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
@@ -2240,32 +2267,34 @@ private fun SessionScreen(
                             AnimatedRakatCount(count = c.completed) { animatedCompleted ->
                                 Text(
                                     text = "$animatedCompleted",
-                                    fontSize = 46.sp,
+                                    fontSize = counterFontSize,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = counterNumberColor,
                                     letterSpacing = (-1.5).sp,
-                                    lineHeight = 48.sp
+                                    lineHeight = counterLineHeight
                                 )
                             }
                             Text(
                                 text = " / ${c.target}",
-                                fontSize = 46.sp,
+                                fontSize = counterFontSize,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = AppTheme.TextPrimary,
                                 letterSpacing = (-1.5).sp,
-                                lineHeight = 48.sp
+                                lineHeight = counterLineHeight
                             )
                         }
 
-                        Text(
-                            text = strings.rakatsCompleted,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AppTheme.TextSecondary,
-                            letterSpacing = 1.2.sp
-                        )
+                        if (!isCompactHeight) {
+                            Text(
+                                text = strings.rakatsCompleted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppTheme.TextSecondary,
+                                letterSpacing = 1.2.sp
+                            )
+                        }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
 
                         PrayerActionCarousel(
                             counter = c,
@@ -2283,7 +2312,7 @@ private fun SessionScreen(
                             }
                         )
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
 
                         val (msg, targetMsgColor) = when (c.match) {
                             MatchStatus.NOT_STARTED -> strings.matchWaiting to AppTheme.TextSecondary
@@ -2333,26 +2362,11 @@ private fun SessionScreen(
                                         val latest = session.state.value.counter
                                         val now = currentTimeMillis()
                                         val nextTotal = taraweehCumulativeRakats + latest.completed
-                                        PrayerHistoryRepository.upsertSession(
-                                            sessionId = activeSessionId,
-                                            prayerName = currentHistoryPrayerName(),
+                                        persistCurrentSessionSnapshot(
                                             completedRakats = latest.completed,
                                             targetRakats = latest.target,
                                             missedRukuCount = latest.rakatsWithoutRuku,
-                                            timestampMillis = activeSessionTimestamp
-                                        )
-                                        SessionAuditRepository.upsertAudit(
-                                            SessionAuditMetadata(
-                                                sessionId = activeSessionId,
-                                                captureSourceKey = trackingMode.toCaptureSource().storageKey,
-                                                confidenceKey = latest.confidence.name,
-                                                rawCompletedRakats = autoDetectedRakats,
-                                                masbuqOffset = activeMasbuqOffset,
-                                                isManualEntry = false,
-                                                correctionEvents = liveCorrectionEvents,
-                                                taraweehSetNumber = taraweehSetNumber,
-                                                taraweehCumulativeRakats = nextTotal,
-                                            )
+                                            confidenceName = latest.confidence.name,
                                         )
                                         taraweehCumulativeRakats = nextTotal
                                         taraweehSetNumber += 1
@@ -2521,13 +2535,11 @@ private fun SessionScreen(
                                 // Only save to History if real rakats were performed beyond the initial Masbuq offset
                                 val latest = session.state.value.counter
                                 if (latest.completed > activeMasbuqOffset || (hasPerformedProgress && latest.completed > 0)) {
-                                    PrayerHistoryRepository.upsertSession(
-                                        sessionId = activeSessionId,
-                                        prayerName = currentHistoryPrayerName(),
+                                    persistCurrentSessionSnapshot(
                                         completedRakats = latest.completed,
                                         targetRakats = latest.target,
                                         missedRukuCount = latest.rakatsWithoutRuku,
-                                        timestampMillis = activeSessionTimestamp
+                                        confidenceName = latest.confidence.name,
                                     )
                                     val now = currentTimeMillis()
                                     resetSequence += 1
@@ -2567,6 +2579,7 @@ private fun SessionScreen(
                         )
                     }
                 }
+            }
             }
             }
         }
@@ -2637,27 +2650,12 @@ private fun SessionScreen(
                     sessionDiscarded = false
                     sessionReviewedAndFinalized = true
                     if (finalRakats > 0) {
-                        val cumulative = if (isTaraweeh) taraweehCumulativeRakats + finalRakats else 0
-                        PrayerHistoryRepository.upsertSession(
-                            sessionId = activeSessionId,
-                            prayerName = currentHistoryPrayerName(),
+                        persistCurrentSessionSnapshot(
                             completedRakats = finalRakats,
                             targetRakats = c.target,
                             missedRukuCount = c.rakatsWithoutRuku,
-                            timestampMillis = activeSessionTimestamp
-                        )
-                        SessionAuditRepository.upsertAudit(
-                            SessionAuditMetadata(
-                                sessionId = activeSessionId,
-                                captureSourceKey = trackingMode.toCaptureSource().storageKey,
-                                confidenceKey = c.confidence.name,
-                                rawCompletedRakats = autoDetectedRakats,
-                                masbuqOffset = activeMasbuqOffset,
-                                isManualEntry = false,
-                                correctionEvents = corrections,
-                                taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
-                                taraweehCumulativeRakats = cumulative,
-                            )
+                            confidenceName = c.confidence.name,
+                            corrections = corrections,
                         )
                         if (
                             InAppReviewTracker.recordCompletedSession(
