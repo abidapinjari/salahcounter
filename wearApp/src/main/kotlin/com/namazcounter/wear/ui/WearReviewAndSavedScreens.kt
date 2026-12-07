@@ -246,7 +246,7 @@ fun WearReviewScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         val deltaSign = if (draft.netDelta > 0) "+${draft.netDelta}" else "${draft.netDelta}"
                         Text(
-                            text = "${strings.detectedRawPrefix}: ${draft.rawCompletedRakats} ($deltaSign)",
+                            text = "${strings.detectedRawPrefix}: ${strings.ltrToken("${draft.rawCompletedRakats}")} ${strings.ltrToken("($deltaSign)")}",
                             style = MaterialTheme.typography.caption3,
                             color = WearPalette.WarningAmber,
                             modifier = Modifier.testTag("w4_raw_delta_text"),

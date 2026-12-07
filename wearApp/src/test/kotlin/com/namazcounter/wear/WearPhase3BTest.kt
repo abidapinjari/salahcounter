@@ -10,6 +10,7 @@ import com.namazcounter.domain.PostureCalibrationResult
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHandStyle
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.SessionCheckpoint
 import com.namazcounter.domain.Vec3
 import com.namazcounter.domain.WristSide
@@ -260,9 +261,19 @@ class WearPhase3BTest {
         assertTrue(WearHapticEngine.waveformForRakat(WearHapticMode.END_ONLY, 2, false).isEmpty())
         assertEquals(4, WearHapticEngine.waveformForRakat(WearHapticMode.END_ONLY, 4, true).size)
 
-        // Warning & confirmation waveforms
-        assertEquals(6, WearHapticEngine.missedSujoodWarningWaveform().size)
-        assertEquals(4, WearHapticEngine.gapAlertWaveform().size)
+        // Warning, Taraweeh set, & confirmation waveforms
+        assertTrue(
+            WearHapticEngine.missedSujoodWarningWaveform().contentEquals(longArrayOf(0L, 50L, 90L, 50L)),
+            "Missed sujood warning must be double-flutter [0, 50, 90, 50]",
+        )
+        assertTrue(
+            WearHapticEngine.gapAlertWaveform().contentEquals(longArrayOf(0L, 220L)),
+            "Gap alert must be 220ms long buzz [0, 220]",
+        )
+        assertTrue(
+            WearHapticEngine.taraweehSetWaveform().contentEquals(longArrayOf(0L, 220L)),
+            "Taraweeh set advance must be 220ms long buzz [0, 220]",
+        )
         assertEquals(2, WearHapticEngine.stopConfirmWaveform().size)
         assertEquals(4, WearHapticEngine.savedConfirmWaveform().size)
     }
@@ -304,6 +315,8 @@ class WearPhase3BTest {
             assertTrue(s.debugRecorderTitle.isNotBlank())
             assertTrue(s.debugRecorderSub.isNotBlank())
             assertTrue(s.savedRecordingsPrefix.isNotBlank())
+            assertTrue(s.gapPausedNotification.isNotBlank())
+            assertTrue(s.rakatUnitShort.isNotBlank())
         }
     }
 
@@ -389,6 +402,28 @@ class WearPhase3BTest {
             recoveredNav.state.lastSavedSummary.contains("Total: 6"),
             "Expected W5 summary to contain cumulative total, got: ${recoveredNav.state.lastSavedSummary}",
         )
+
+        // Verify localized Arabic W5 summary uses Arabic prayer name + localized total prefix + masbuqOffset audit persistence
+        val arNav = WearNavigationController(initialNowMs = now + 100_000L)
+        arNav.onStopPrayerToReview(
+            ReviewDraft(
+                sessionId = "taraweeh-ar-set-2",
+                prayer = taraweeh,
+                rawCompletedRakats = 2,
+                adjustedCompletedRakats = 2,
+                targetRakats = 2,
+                isTaraweeh = true,
+                taraweehSetIndex = 2,
+                taraweehPriorCompletedRakats = 2,
+                masbuqOffset = 1,
+            ),
+        )
+        arNav.saveReview(nowMs = now + 120_000L, language = WearLanguage.AR)
+        val arSummary = arNav.state.lastSavedSummary
+        assertTrue(arSummary.contains("التراويح"), "Expected Arabic prayer name in W5 summary: $arSummary")
+        assertTrue(arSummary.contains("المجموع"), "Expected Arabic total prefix in W5 summary: $arSummary")
+        assertTrue(arSummary.contains("\u20662/2\u2069"), "Expected LRI-wrapped count in Arabic W5 summary: $arSummary")
+        assertEquals(1, SessionAuditRepository.getAudit("taraweeh-ar-set-2")?.masbuqOffset)
     }
 
     private fun feedStillHold(

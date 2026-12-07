@@ -1334,6 +1334,35 @@ class SettingsLocalizationParityTest {
                 "sessionStatusMoving" to strings.sessionStatusMoving,
                 "sessionStatusSensorsLive" to strings.sessionStatusSensorsLive,
                 "sessionStatusCalibrating" to strings.sessionStatusCalibrating,
+                "pickerRakatUnitShort" to strings.pickerRakatUnitShort,
+                "pickerTaraweehSetPill" to strings.pickerTaraweehSetPill,
+                "watchLastSyncedPrefix" to strings.watchLastSyncedPrefix,
+                "historyWeekAgoShort" to strings.historyWeekAgoShort,
+                "cameraInitErrorLifecycle" to strings.cameraInitErrorLifecycle,
+                "cameraInitErrorModelMissing" to strings.cameraInitErrorModelMissing,
+                "cameraInitErrorModelFailed" to strings.cameraInitErrorModelFailed,
+                "cameraInitErrorCode" to strings.cameraInitErrorCode,
+                "cameraInitErrorOpen" to strings.cameraInitErrorOpen,
+                "debugSectionPocket" to strings.debugSectionPocket,
+                "debugInPocketConfirmed" to strings.debugInPocketConfirmed,
+                "debugNotInPocket" to strings.debugNotInPocket,
+                "debugNoPocketSignals" to strings.debugNoPocketSignals,
+                "debugSectionTelemetry" to strings.debugSectionTelemetry,
+                "debugWaitingStream" to strings.debugWaitingStream,
+                "debugLabelGravity" to strings.debugLabelGravity,
+                "debugLabelLinearAccel" to strings.debugLabelLinearAccel,
+                "debugLabelGyroscope" to strings.debugLabelGyroscope,
+                "debugChipRotation" to strings.debugChipRotation,
+                "debugChipProximity" to strings.debugChipProximity,
+                "debugChipLight" to strings.debugChipLight,
+                "debugChipBarometer" to strings.debugChipBarometer,
+                "debugChipTiltDelta" to strings.debugChipTiltDelta,
+                "debugChipCalib" to strings.debugChipCalib,
+                "debugChipWalkFilter" to strings.debugChipWalkFilter,
+                "debugChipCamGuard" to strings.debugChipCamGuard,
+                "debugSectionHealth" to strings.debugSectionHealth,
+                "debugSectionEventLog" to strings.debugSectionEventLog,
+                "debugEmptyLogHint" to strings.debugEmptyLogHint,
             )
 
             fields.forEach { (key, value) ->
@@ -1379,6 +1408,22 @@ class SettingsLocalizationParityTest {
                 strings.watchSyncedSessionsCount.contains("%d"),
                 "Locale '$code' watchSyncedSessionsCount missing %d placeholder",
             )
+            assertTrue(
+                strings.pickerTaraweehSetPill.contains("%d"),
+                "Locale '$code' pickerTaraweehSetPill missing %d placeholder",
+            )
+            assertTrue(
+                strings.historyWeekAgoShort.contains("%d"),
+                "Locale '$code' historyWeekAgoShort missing %d placeholder",
+            )
+            assertTrue(
+                strings.watchLastSyncedPrefix.contains("%1"),
+                "Locale '$code' watchLastSyncedPrefix missing %1 placeholder",
+            )
+            assertTrue(
+                strings.debugSectionHealth.contains("%1") && strings.debugSectionEventLog.contains("%1"),
+                "Locale '$code' debug section titles missing %1 placeholder",
+            )
 
             // Ensure non-English locales actually localized core Settings, Companion, Coach & Error labels
             if (code != "en") {
@@ -1395,6 +1440,8 @@ class SettingsLocalizationParityTest {
                 assertTrue(strings.coachModalTitle != com.namazcounter.ui.EnglishStrings.coachModalTitle, "Locale '$code' coachModalTitle not translated")
                 assertTrue(strings.cameraErrorTitle != com.namazcounter.ui.EnglishStrings.cameraErrorTitle, "Locale '$code' cameraErrorTitle not translated")
                 assertTrue(strings.taraweehNextSetButton != com.namazcounter.ui.EnglishStrings.taraweehNextSetButton, "Locale '$code' taraweehNextSetButton not translated")
+                assertTrue(strings.debugSectionPocket != com.namazcounter.ui.EnglishStrings.debugSectionPocket, "Locale '$code' debugSectionPocket not translated")
+                assertTrue(strings.watchLastSyncedPrefix != com.namazcounter.ui.EnglishStrings.watchLastSyncedPrefix, "Locale '$code' watchLastSyncedPrefix not translated")
             }
         }
     }
@@ -1404,7 +1451,7 @@ class PhoneFeedbackPreferencesTest {
     @Test fun feedbackModePersistsAcrossReload() {
         val original = com.namazcounter.platform.PhoneFeedbackPreferences.mode.value
         try {
-            com.namazcounter.platform.AppPreferences.setString("phone_feedback_mode_v1", "")
+            com.namazcounter.platform.AppPreferences.setString("phone_feedback_mode", "")
             com.namazcounter.platform.PhoneFeedbackPreferences.reloadFromStorage()
             assertEquals(
                 com.namazcounter.platform.FeedbackMode.VIBRATE_AND_CHIME,

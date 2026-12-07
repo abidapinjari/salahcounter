@@ -193,6 +193,24 @@
     - **All 3 iOS Kotlin/Native targets compile cleanly** (`:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:compileKotlinIosArm64`, `:composeApp:compileKotlinIosX64`).
     - Android `compile_applet` + `:app:lintDebug` passed with 0 errors; ZERO `INTERNET` permission in `:app` and `:wearApp` merged manifests; ZERO HTTP/URLSession calls in iOS sources.
     - **macOS / Physical Hardware Gate**: `xcodebuild` is unavailable in this Linux container; final Swift/Xcode archive (`xcodebuild archive`), TestFlight/App Store Connect upload, physical iPhone Vision pose QA, and physical Apple Watch Phase 8 spike remain pending on macOS + physical Apple hardware.
+- **Post-`ca96461` Residual Fixes & Polish Pass (2026-12-06)**:
+  - **Shared Core & Sync Compat (`:shared:core-detection`, `:shared:core-prayer`, `:shared:core-data`)**:
+    - Added backward-compatible `legacyV1CanonicalChecksumInput()` fallback in `SyncedSessionPayload.hasValidChecksum()` (gated strictly to legacy v1 payloads with zero v2 fields and no watch anchors) plus unit test coverage in `WearSyncContractsTest.kt`.
+    - Hardened `CalibrationSession.addSample(...)` in `WatchAngularClassifier.kt` to also reject non-finite vector magnitudes (`!gMag.isFinite() || !accMag.isFinite() || !gyroMag.isFinite()`).
+    - Updated `WatchPrayerRecognitionEngine.kt` KDoc to document `delta > config.maxSensorGapMs` (default `1_500 ms`).
+    - Kept `:shared:core-detection` and `:shared:core-prayer` strictly 100% pure Kotlin stdlib ONLY.
+  - **Wear OS Residual Fixes (`:wearApp`)**:
+    - Aligned `WearHapticEngine` waveforms: `missedSujoodWarningWaveform()` `[0, 50, 90, 50]` (double-flutter), `gapAlertWaveform()` `[0, 220]`, and `taraweehSetWaveform()` `[0, 220]`.
+    - Posted dismissible gap-paused alert notification (`GAP_ALERT_NOTIFICATION_ID = 4102`, `CHANNEL_GAP_ALERT_ID = "wear_prayer_gap_alert"`, cancelled on next session start), persisted `masbuqOffset` in `SessionAuditMetadata` across W4 save & Taraweeh set advance, localized W5 `lastSavedSummary` with `ltrToken(...)`, synchronized `WearNavigationController` + `WearSessionCoordinator` transitions atomically via `withLock`, reset `masbuqOffset` when returning to W1, deferred remote `/rakaat/launch_watch` & `/rakaat/calibration_coach` state mutations to `WearMainActivity` (BAL-safe `try/catch`), and finished RTL `ltrToken` / `rakatUnitShort` parity across W1/W4/W6/notifications.
+  - **Android Phone & Common UI Polish (`:composeApp`)**:
+    - Guarded `PlatformStoreActions.checkForFlexibleUpdate()` to once per app process; localized Witr/Taraweeh pills, `LanguageSelectorDialog` Arabic title, weekly history chart labels, `WatchCompanionCard` formatted `lastSyncedAtMs`, all `SensorDebugOverlay` labels, and Android CameraX `initError` messages across all 4 locales (+29 `AppStrings` keys tested in `SettingsLocalizationParityTest`).
+    - Mirrored `session_back_button` chevron in RTL, fixed `hasPerformedProgress` on `−1` / Review resume, passed `maxOf(c.missedSujoodWarnings, c.rakatsWithoutRuku)` into `InAppReviewTracker.recordCompletedSession(...)`, cleared stale Android CameraX `initError` on `CameraState.Type.OPEN` when `!modelLoadFailed`, and fixed `PhoneFeedbackPreferencesTest` storage key (`"phone_feedback_mode"`).
+  - **iOS Rotation Preview Polish (`CameraPoseView.ios.kt`)**:
+    - Added `syncPreviewLayerVideoOrientation(...)` invoked in `CameraPreviewContainerView.layoutSubviews()`, on `UIDeviceOrientationDidChangeNotification`, and on main queue right after `session.commitConfiguration()` / `session.startRunning()`.
+  - **Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **122 / 122 unit tests PASSED** (0 failures, 0 errors, 0 skipped: `:shared:core-detection` 13, `:shared:core-prayer` 14, `:shared:core-data` 20, `:composeApp` 51, `:tools:replay` 5, `:wearApp` 19).
+    - **R8 Release Artifacts**: `wearApp-release-unsigned.apk` **1.46 MB** (`1,534,725` bytes — `< 5 MB` budget), `wearApp-release.aab` **3.35 MB** (`3,517,045` bytes), `app-release.aab` **28.21 MB** (`29,579,405` bytes), `app-release-unsigned.apk` (`-PbundleModel=true`) **49.78 MB** (`52,202,965` bytes).
+    - **iOS, Lint, Applet & Manifests**: `:composeApp:compileKotlinIosSimulatorArm64` & `:composeApp:compileKotlinIosArm64` **0 errors**; `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; `compile_applet` **PASSED**; **ZERO `android.permission.INTERNET`** in both `:app` and `:wearApp` merged release manifests; `xcodebuild` / SwiftUI archive requires macOS Xcode.
 
 ## Constraints & Gotchas
 - Asset packs are ignored by AGP during APK packaging; the `-PbundleModel=true` Gradle property switch enables direct inclusion of `pose_model/src/main/assets` into APK assets for sideloading/local debugging without duplicating assets in standard AAB bundle builds.

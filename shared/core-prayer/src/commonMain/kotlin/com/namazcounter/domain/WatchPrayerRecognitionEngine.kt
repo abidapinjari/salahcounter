@@ -4,7 +4,7 @@ package com.namazcounter.domain
  * Synchronous Watch IMU prayer recognition engine implementing [PrayerRecognitionEngine].
  *
  * Pipeline (pure Kotlin stdlib, ZERO coroutines, ZERO barometer/altimeter dependency):
- * 1. [SensorGapDetector] (`delta > 1_000 ms` or `< 10 Hz` sustained for `> 2_000 ms`) -> `freezeOnGap()`
+ * 1. [SensorGapDetector] (`delta > config.maxSensorGapMs`, default `1_500 ms`, or `< 10 Hz` sustained for `> 2_000 ms`) -> `freezeOnGap()`
  * 2. [WindowedMotionFeatures] fixed ring buffer with canonical wrist/crown normalization (zero per-sample allocations)
  * 3. [CalibratedAngularClassifier] (25° entry / 32° exit hysteresis, zero per-sample allocations)
  * 4. Verified upward-rise `TRANSITION` tracking (`>= 400 ms` within `<= 60_000 ms` of Sajda 1 exit -> opt-in rise re-arm)

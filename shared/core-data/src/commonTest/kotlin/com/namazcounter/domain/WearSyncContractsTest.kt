@@ -337,4 +337,69 @@ class WearSyncContractsTest {
         assertEquals(2, all.map { it.id }.toSet().size)
         SessionAuditRepository.clearAllLocalData()
     }
+
+    @Test
+    fun legacyV1JsonPayloadDecodesAndPassesBackwardCompatibleChecksum() {
+        SessionAuditRepository.clearAllLocalData()
+        SessionAuditRepository.resetDeduplicatorAndTombstonesForTests()
+
+        val legacyInput = buildString {
+            append("legacy_watch_1|1|fajr_fard|Fajr|2|2|2|0|0|watch_wrist|HIGH|1735006000000|1|")
+            append("corr_legacy_1:1:2;")
+            append("|cal_legacy_1:1735000000000:LEFT:CROWN_RIGHT:FOLDED_CHEST")
+        }
+        val legacyChecksum = Sha256.hex(legacyInput)
+        val legacyJson = """
+            {
+              "sessionId": "legacy_watch_1",
+              "sequenceNumber": 1,
+              "prayerId": "fajr_fard",
+              "prayerName": "Fajr",
+              "rawCompletedRakats": 2,
+              "completedRakats": 2,
+              "targetRakats": 2,
+              "missedRukuCount": 0,
+              "missedSujoodWarnings": 0,
+              "captureSourceKey": "watch_wrist",
+              "confidenceKey": "HIGH",
+              "timestampMillis": 1735006000000,
+              "correctionEvents": [
+                {
+                  "eventId": "corr_legacy_1",
+                  "sessionId": "legacy_watch_1",
+                  "timestampMs": 1735005990000,
+                  "deltaRakats": 1,
+                  "previousCompleted": 1,
+                  "newCompleted": 2,
+                  "reason": "manual"
+                }
+              ],
+              "calibrationProfile": {
+                "profileId": "cal_legacy_1",
+                "captureSourceKey": "watch_wrist",
+                "baselineGravityX": 0.0,
+                "baselineGravityY": 9.81,
+                "baselineGravityZ": 0.0,
+                "calibratedAtMs": 1735000000000,
+                "wristSideKey": "LEFT",
+                "crownOrientationKey": "CROWN_RIGHT",
+                "handStyleKey": "FOLDED_CHEST"
+              },
+              "schemaVersion": 1,
+              "sha256Checksum": "$legacyChecksum"
+            }
+        """.trimIndent()
+
+        val decoded = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString(SyncedSessionPayload.serializer(), legacyJson)
+
+        assertTrue(decoded.hasValidChecksum(), "Legacy v1 payload from older Watch build must pass checksum verification")
+        assertFalse(decoded.copy(completedRakats = 3).hasValidChecksum(), "Tampered legacy v1 payload must fail checksum")
+        assertFalse(decoded.copy(masbuqOffset = 1).hasValidChecksum(), "Injected v2 masbuqOffset must fail legacy v1 checksum")
+        assertEquals(SessionSyncDecision.ACCEPTED, SessionAuditRepository.applySyncedSession(decoded))
+        assertEquals(1, PrayerHistoryRepository.getAll().size)
+
+        SessionAuditRepository.clearAllLocalData()
+        SessionAuditRepository.resetDeduplicatorAndTombstonesForTests()
+    }
 }

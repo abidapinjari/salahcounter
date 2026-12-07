@@ -196,6 +196,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
     ) {
         // Tear down any previous run cleanly before starting a new session
         stopActiveSensorsAndRecorderSync(routeToReview = false, isReplacingSession = true)
+        cancelGapAlertNotification()
 
         activePrayer = prayer
         activeSessionId = resumeSessionId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
@@ -530,6 +531,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                     rawCompletedRakats = c.completed,
                     confidenceKey = c.confidence.name,
                     correctionEvents = emptyList(),
+                    masbuqOffset = activeMasbuqOffset,
                     taraweehSetNumber = activeTaraweehSetIndex,
                     taraweehCumulativeRakats = cumulativeAfterSet,
                 ),
@@ -564,7 +566,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         eng.reset()
         persistCheckpoint(eng.currentSnapshot.counter, nowWall)
         updateOngoingActivityStatus(localizedOngoingPrayerName(), 0, activePrayer.rakats)
-        WearHapticEngine.vibratePattern(this, WearHapticEngine.calibrationAcceptWaveform())
+        WearHapticEngine.vibratePattern(this, WearHapticEngine.taraweehSetWaveform())
         WearSessionCoordinator.onTaraweehSetAdvanced(
             newSessionId = activeSessionId,
             newSetIndex = activeTaraweehSetIndex,
@@ -614,6 +616,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         ongoingActivity = null
+        postGapPausedNotification()
         stopSelf()
     }
 
@@ -804,7 +807,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
 
     private fun ensureNotificationChannel() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val channel = NotificationChannel(
+        val ongoingChannel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.wear_channel_name),
             NotificationManager.IMPORTANCE_LOW,
@@ -814,13 +817,55 @@ class WearPrayerSensorService : Service(), SensorEventListener {
             setSound(null, null)
             enableVibration(false)
         }
-        nm.createNotificationChannel(channel)
+        val gapAlertChannel = NotificationChannel(
+            CHANNEL_GAP_ALERT_ID,
+            getString(R.string.wear_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = getString(R.string.wear_channel_description)
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+        }
+        nm.createNotificationChannel(ongoingChannel)
+        nm.createNotificationChannel(gapAlertChannel)
+    }
+
+    private fun postGapPausedNotification() {
+        try {
+            ensureNotificationChannel()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val strings = WearLocalization.forLanguage(WearSessionCoordinator.state.value.settings.language)
+            val notification = NotificationCompat.Builder(this, CHANNEL_GAP_ALERT_ID)
+                .setSmallIcon(R.drawable.ic_ongoing_prayer)
+                .setContentTitle(strings.appTitle)
+                .setContentText(strings.gapPausedNotification)
+                .setContentIntent(createOpenActivityPendingIntent())
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setSilent(true)
+                .build()
+            nm.notify(GAP_ALERT_NOTIFICATION_ID, notification)
+        } catch (_: Throwable) {
+            // Safe fallback if notification permission was denied
+        }
+    }
+
+    private fun cancelGapAlertNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(GAP_ALERT_NOTIFICATION_ID)
+        } catch (_: Throwable) {
+            // Best-effort cleanup
+        }
     }
 
     private fun localizedOngoingPrayerName(): String {
         val strings = WearLocalization.forLanguage(WearSessionCoordinator.state.value.settings.language)
         val base = strings.prayerName(activePrayer.id, activePrayer.name)
-        return if (activeIsTaraweeh) "$base #$activeTaraweehSetIndex" else base
+        return if (activeIsTaraweeh) "$base ${strings.ltrToken("#$activeTaraweehSetIndex")}" else base
     }
 
     private fun buildForegroundNotificationAndOngoingActivity(
@@ -861,7 +906,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         target: Int,
     ): NotificationCompat.Builder {
         val strings = WearLocalization.forLanguage(WearSessionCoordinator.state.value.settings.language)
-        val contentText = "$prayerName • $completed/$target"
+        val countToken = strings.ltrToken("$completed/$target")
+        val contentText = "$prayerName • $countToken"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_ongoing_prayer)
             .setContentTitle(strings.appTitle)
@@ -887,12 +933,14 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         }
     }
 
-    private fun buildOngoingStatus(prayerName: String, completed: Int, target: Int): Status =
-        Status.Builder()
+    private fun buildOngoingStatus(prayerName: String, completed: Int, target: Int): Status {
+        val strings = WearLocalization.forLanguage(WearSessionCoordinator.state.value.settings.language)
+        return Status.Builder()
             .addTemplate(getString(R.string.wear_ongoing_status_template))
             .addPart("prayer", Status.TextPart(prayerName))
-            .addPart("count", Status.TextPart("$completed/$target"))
+            .addPart("count", Status.TextPart(strings.ltrToken("$completed/$target")))
             .build()
+    }
 
     companion object {
         const val ACTION_START = "com.namazcounter.wear.action.START_TRACKING"
@@ -913,7 +961,9 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         const val EXTRA_ROUTE_TO_REVIEW = "extra_route_to_review"
 
         private const val CHANNEL_ID = "wear_prayer_session"
+        private const val CHANNEL_GAP_ALERT_ID = "wear_prayer_gap_alert"
         private const val NOTIFICATION_ID = 4101
+        private const val GAP_ALERT_NOTIFICATION_ID = 4102
         private const val WAKE_LOCK_TAG = "NamazCounter:WearPrayerSensorLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 120L * 60L * 1_000L // 120 minutes bounded timeout
 

@@ -9,6 +9,7 @@ import com.namazcounter.domain.Prayers
 import com.namazcounter.domain.SessionAuditMetadata
 import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.SessionCheckpoint
+import com.namazcounter.wear.ui.WearLocalization
 import java.util.UUID
 
 /**
@@ -160,6 +161,11 @@ class WearNavigationController(
 
     init {
         initialize(initialNowMs)
+    }
+
+    /** Executes [block] under the controller monitor so state mutations and snapshot reads stay atomic. */
+    fun <T> withLock(block: (WearNavigationController) -> T): T = synchronized(lock) {
+        block(this)
     }
 
     /**
@@ -390,7 +396,10 @@ class WearNavigationController(
      * Saves the reviewed prayer + audit metadata + non-destructive [CorrectionEvent]s locally,
      * clears active checkpoint, and transitions to W5 Saved Confirmation.
      */
-    fun saveReview(nowMs: Long = System.currentTimeMillis()): ReviewDraft? = synchronized(lock) {
+    fun saveReview(
+        nowMs: Long = System.currentTimeMillis(),
+        language: WearLanguage = WearSettingsStore.load().language,
+    ): ReviewDraft? = synchronized(lock) {
         val draft = state.reviewDraft ?: return null
         if (draft.adjustedCompletedRakats > 0) {
             val label = if (draft.isTaraweeh && draft.taraweehSetIndex > 0) {
@@ -413,6 +422,7 @@ class WearNavigationController(
                     rawCompletedRakats = draft.rawCompletedRakats,
                     confidenceKey = draft.confidence.name,
                     correctionEvents = draft.correctionEvents,
+                    masbuqOffset = draft.masbuqOffset,
                     taraweehSetNumber = if (draft.isTaraweeh) draft.taraweehSetIndex else 0,
                     taraweehCumulativeRakats = if (draft.isTaraweeh) draft.taraweehCumulativeRakats else 0,
                 ),
@@ -420,11 +430,19 @@ class WearNavigationController(
         }
         WearCorrectionStore.appendAll(draft.correctionEvents)
         WearCheckpointStore.clear()
+        val strings = WearLocalization.forLanguage(language)
+        val localizedPrayer = strings.prayerName(draft.prayer.id, draft.prayer.name)
+        val countToken = strings.ltrToken("${draft.adjustedCompletedRakats}/${draft.targetRakats}")
         val summary = if (draft.isTaraweeh) {
-            val setLabel = if (draft.taraweehSetIndex > 0) " #${draft.taraweehSetIndex}" else ""
-            "${draft.prayer.name}$setLabel ${draft.adjustedCompletedRakats}/${draft.targetRakats} (Total: ${draft.taraweehCumulativeRakats})"
+            val setLabel = if (draft.taraweehSetIndex > 0) {
+                " ${strings.ltrToken("#${draft.taraweehSetIndex}")}"
+            } else {
+                ""
+            }
+            val totalToken = strings.ltrToken("${draft.taraweehCumulativeRakats}")
+            "$localizedPrayer$setLabel $countToken (${strings.taraweehTotalPrefix}: $totalToken)"
         } else {
-            "${draft.prayer.name} ${draft.adjustedCompletedRakats}/${draft.targetRakats}"
+            "$localizedPrayer $countToken"
         }
         state = state.copy(
             backStack = listOf(WearRoute.W5_SAVED),

@@ -669,5 +669,29 @@
     - iOS Targets (`gradle :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosX64`): **PASSED (0 errors)**.
     - Android `compile_applet` + `:app:lintDebug`: **PASSED (0 errors)**; ZERO `INTERNET` permission in `:app` and `:wearApp` merged manifests; ZERO `http://` / `https://` / `URLSession` calls in `composeApp/src/iosMain` or `iosApp/iosApp`.
     - **Pending macOS / Physical Hardware Gates**: `xcodebuild` is unavailable on Linux; Swift compilation / Xcode archive (`xcodebuild`), physical iPhone Vision pose & CoreMotion QA, App Store Connect upload, and physical Apple Watch Phase 8 spike must be executed on macOS + physical Apple hardware.
-
-
+- **2026-12-06 (Post-`ca96461` Residual Fixes & Polish Pass)**:
+  - **Shared Core & Sync Compat (`:shared:core-detection`, `:shared:core-prayer`, `:shared:core-data`)**:
+    - `WearSyncContracts.kt` + `WearSyncContractsTest.kt`: Added backward-compatible `legacyV1CanonicalChecksumInput()` verification fallback in `SyncedSessionPayload.hasValidChecksum()` for legacy v1 payloads from older Watch builds (strictly rejecting tampered fields or injected v2 fields) and added regression test `legacyV1JsonPayloadDecodesAndPassesBackwardCompatibleChecksum`.
+    - `WatchAngularClassifier.kt`: Hardened `CalibrationSession.addSample(...)` to reject samples with non-finite magnitudes (`!gMag.isFinite() || !accMag.isFinite() || !gyroMag.isFinite()`).
+    - `WatchPrayerRecognitionEngine.kt`: Updated KDoc to match `delta > config.maxSensorGapMs` (default `1_500 ms`). Verified `:shared:core-detection` and `:shared:core-prayer` remain 100% pure Kotlin stdlib ONLY.
+  - **Wear OS Residual Fixes (`:wearApp`)**:
+    - `WearHapticEngine.kt`: Set `missedSujoodWarningWaveform()` to `[0, 50, 90, 50]`, `gapAlertWaveform()` to `[0, 220]`, and added `taraweehSetWaveform()` `[0, 220]`.
+    - `WearPrayerSensorService.kt`, `WearNavigationController.kt`, `WearSessionCoordinator.kt`, `WearCommandListenerService.kt`, `WearMainActivity.kt`, `WearLocalization.kt`, `WearPickerAndPreCheckScreens.kt`, `WearReviewAndSavedScreens.kt`, `WearCalibrationScreen.kt`, `WearPhase3BTest.kt`:
+      - Posted dismissible gap-paused notification (`GAP_ALERT_NOTIFICATION_ID = 4102`, cancelled on next tracking start), persisted `masbuqOffset` into `SessionAuditMetadata` across W4 save and Taraweeh set advance, localized W5 `lastSavedSummary` with `ltrToken(...)`, synchronized coordinator + navigation transitions atomically inside `navController.withLock`, reset `masbuqOffset` on return to W1, deferred remote `/rakaat/launch_watch` & `/rakaat/calibration_coach` state mutations to `WearMainActivity` with BAL-safe `try/catch`, and completed RTL `ltrToken(...)` / `rakatUnitShort` parity.
+  - **Android Phone & Common UI Polish (`:composeApp`)**:
+    - `App.kt`, `CompanionFeaturesUi.kt`, `SensorDebugOverlay.kt`, `Localization.kt`, `Locale*.kt`, `CameraPoseView.android.kt`, `DomainTest.kt`:
+      - Ran `PlatformStoreActions.checkForFlexibleUpdate()` once per process; added Arabic `"اختر اللغة"` to `LanguageSelectorDialog`; localized Witr/Taraweeh pills, weekly history chart labels, `WatchCompanionCard` formatted `lastSyncedAtMs` (`watch_last_synced_text`), `SensorDebugOverlay`, and Android CameraX `initError` strings across EN/AR/HI/UR (+29 `AppStrings` keys verified by `SettingsLocalizationParityTest`).
+      - Mirrored `session_back_button` chevron in RTL, fixed `hasPerformedProgress` on `−1` and Review resume, passed `maxOf(c.missedSujoodWarnings, c.rakatsWithoutRuku)` into `InAppReviewTracker.recordCompletedSession(...)`, cleared stale Android CameraX `initError` on `CameraState.Type.OPEN` (when `!modelLoadFailed`), and fixed `PhoneFeedbackPreferencesTest` storage key (`"phone_feedback_mode"`).
+  - **iOS Rotation Preview Polish (`CameraPoseView.ios.kt`)**:
+    - Added `syncPreviewLayerVideoOrientation(...)` called from `CameraPreviewContainerView.layoutSubviews()`, `UIDeviceOrientationDidChangeNotification`, and main queue immediately after `session.commitConfiguration()` / `session.startRunning()`.
+  - **Final Multi-Module Verification (All Linux Checks Passed Green & Reviewed Line by Line)**:
+    - Unit Tests (`gradle :shared:core-detection:testAndroidHostTest :shared:core-prayer:testAndroidHostTest :shared:core-data:testAndroidHostTest :composeApp:testAndroidHostTest :tools:replay:test :wearApp:testDebugUnitTest --console=plain`): **122 / 122 tests PASSED (0 failures, 0 errors, 0 skipped)** (`:shared:core-detection` 13, `:shared:core-prayer` 14, `:shared:core-data` 20, `:composeApp` 51, `:tools:replay` 5, `:wearApp` 19).
+    - iOS Compilation (`gradle :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64 --console=plain`): **PASSED (0 errors)**.
+    - R8 Release Bundles & APKs (`gradle :app:bundleRelease :wearApp:bundleRelease :wearApp:assembleRelease` + `gradle :app:assembleRelease -PbundleModel=true`): **PASSED** (with `:app:lintVitalRelease` clean).
+      - `wearApp-release-unsigned.apk`: **1.46 MB** (`1,534,725` bytes — `< 5.00 MB` budget)
+      - `wearApp-release.aab`: **3.35 MB** (`3,517,045` bytes)
+      - `app-release.aab`: **28.21 MB** (`29,579,405` bytes)
+      - `app-release-unsigned.apk` (`-PbundleModel=true`): **49.78 MB** (`52,202,965` bytes)
+    - Android Lint (`gradle :app:lintDebug :wearApp:lintDebug --console=plain`) & `compile_applet`: **PASSED (0 errors)**.
+    - Merged Release Manifests Verified: **ZERO `android.permission.INTERNET`** in both `:app` and `:wearApp`; ZERO forbidden Wear permissions; `FileProvider` and `specialUse` FGS declarations intact.
+    - **Environment Note**: `xcodebuild` / SwiftUI `iosApp` archive and physical device testing remain pending on macOS + physical Apple/Wear hardware.

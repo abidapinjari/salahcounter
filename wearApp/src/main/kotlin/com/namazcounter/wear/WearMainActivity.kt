@@ -19,6 +19,7 @@ import com.namazcounter.wear.service.WearPrayerSensorService
 import com.namazcounter.wear.session.PrayerSelection
 import com.namazcounter.wear.session.WearAmbientState
 import com.namazcounter.wear.session.WearSessionCoordinator
+import com.namazcounter.wear.sync.WearCommandListenerService
 import com.namazcounter.wear.sync.WearSyncManager
 import com.namazcounter.wear.tile.WearQuickLaunchTileService
 import com.namazcounter.wear.ui.WearAppRoot
@@ -221,7 +222,41 @@ class WearMainActivity : ComponentActivity() {
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_AUTO_START_QUICK, false) == true) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_REMOTE_LAUNCH, false)) {
+            intent.removeExtra(EXTRA_REMOTE_LAUNCH)
+            val current = WearSessionCoordinator.state.value
+            if (!WearCommandListenerService.shouldIgnoreRemoteCommand(current)) {
+                val prayerId = intent.getStringExtra(EXTRA_REMOTE_PRAYER_ID).orEmpty()
+                val prayerName = intent.getStringExtra(EXTRA_REMOTE_PRAYER_NAME).orEmpty()
+                val targetRakats = intent.getIntExtra(EXTRA_REMOTE_TARGET_RAKATS, 2).coerceIn(1, 20)
+                val masbuqOffset = intent.getIntExtra(EXTRA_REMOTE_MASBUQ_OFFSET, 0)
+                    .coerceIn(0, (targetRakats - 1).coerceAtLeast(0))
+                val prayer = Prayers.all.firstOrNull { it.id == prayerId }
+                    ?.copy(rakats = targetRakats)
+                    ?: Prayer(prayerId.ifBlank { "custom_$targetRakats" }, prayerName.ifBlank { "Prayer" }, targetRakats)
+                val selection = PrayerSelection(
+                    prayer = prayer,
+                    masbuqOffset = masbuqOffset,
+                    isTaraweeh = prayer.id == "taraweeh",
+                    taraweehSetSize = targetRakats,
+                )
+                val shouldStartImmediately = WearSessionCoordinator.onSelectPrayerFromW1(selection)
+                if (shouldStartImmediately) {
+                    startPrayerService(selection)
+                }
+            }
+            return
+        }
+        if (intent.getBooleanExtra(EXTRA_REMOTE_OPEN_CALIBRATION, false)) {
+            intent.removeExtra(EXTRA_REMOTE_OPEN_CALIBRATION)
+            val current = WearSessionCoordinator.state.value
+            if (!WearCommandListenerService.shouldIgnoreRemoteCommand(current)) {
+                WearSessionCoordinator.openCalibration()
+            }
+            return
+        }
+        if (intent.getBooleanExtra(EXTRA_AUTO_START_QUICK, false)) {
             intent.removeExtra(EXTRA_AUTO_START_QUICK)
             val current = WearSessionCoordinator.state.value
             val pending = current.nav.pendingSelection
@@ -257,5 +292,11 @@ class WearMainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_AUTO_START_QUICK = "extra_auto_start_quick"
+        const val EXTRA_REMOTE_LAUNCH = "extra_remote_launch"
+        const val EXTRA_REMOTE_PRAYER_ID = "extra_remote_prayer_id"
+        const val EXTRA_REMOTE_PRAYER_NAME = "extra_remote_prayer_name"
+        const val EXTRA_REMOTE_TARGET_RAKATS = "extra_remote_target_rakats"
+        const val EXTRA_REMOTE_MASBUQ_OFFSET = "extra_remote_masbuq_offset"
+        const val EXTRA_REMOTE_OPEN_CALIBRATION = "extra_remote_open_calibration"
     }
 }

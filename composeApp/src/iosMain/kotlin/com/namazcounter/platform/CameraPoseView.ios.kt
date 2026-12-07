@@ -61,6 +61,10 @@ import platform.AVFoundation.AVCaptureSessionPresetMedium
 import platform.AVFoundation.AVCaptureSessionWasInterruptedNotification
 import platform.AVFoundation.AVCaptureVideoDataOutput
 import platform.AVFoundation.AVCaptureVideoDataOutputSampleBufferDelegateProtocol
+import platform.AVFoundation.AVCaptureVideoOrientationLandscapeLeft
+import platform.AVFoundation.AVCaptureVideoOrientationLandscapeRight
+import platform.AVFoundation.AVCaptureVideoOrientationPortrait
+import platform.AVFoundation.AVCaptureVideoOrientationPortraitUpsideDown
 import platform.AVFoundation.AVCaptureVideoPreviewLayer
 import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
 import platform.AVFoundation.AVMediaTypeVideo
@@ -172,7 +176,22 @@ private class CameraPreviewContainerView(
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         previewLayer.frame = bounds
+        syncPreviewLayerVideoOrientation(previewLayer, readActiveInterfaceOrientationOnMain())
         CATransaction.commit()
+    }
+}
+
+private fun syncPreviewLayerVideoOrientation(
+    previewLayer: AVCaptureVideoPreviewLayer,
+    interfaceOrientation: UIInterfaceOrientation,
+) {
+    val connection = previewLayer.connection ?: return
+    if (!connection.isVideoOrientationSupported()) return
+    connection.videoOrientation = when (interfaceOrientation) {
+        UIInterfaceOrientationPortraitUpsideDown -> AVCaptureVideoOrientationPortraitUpsideDown
+        UIInterfaceOrientationLandscapeLeft -> AVCaptureVideoOrientationLandscapeLeft
+        UIInterfaceOrientationLandscapeRight -> AVCaptureVideoOrientationLandscapeRight
+        else -> AVCaptureVideoOrientationPortrait
     }
 }
 
@@ -579,6 +598,7 @@ actual fun CameraPoseView(
         ) { _ ->
             val current = readActiveInterfaceOrientationOnMain()
             orientationLock.withLock { cachedInterfaceOrientation = current }
+            syncPreviewLayerVideoOrientation(previewLayer, current)
         }
         onDispose {
             center.removeObserver(orientObs)
@@ -641,6 +661,11 @@ actual fun CameraPoseView(
                 session.commitConfiguration()
                 if (!session.isRunning()) {
                     session.startRunning()
+                }
+                dispatch_async(dispatch_get_main_queue()) {
+                    val current = readActiveInterfaceOrientationOnMain()
+                    orientationLock.withLock { cachedInterfaceOrientation = current }
+                    syncPreviewLayerVideoOrientation(previewLayer, current)
                 }
             } catch (_: Throwable) {
                 try {

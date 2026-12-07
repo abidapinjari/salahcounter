@@ -272,14 +272,14 @@ fun SensorDebugOverlay(
                 }
 
                 // 1. Multi-Signal Pocket Detection Confidence Card
-                DebugSectionCard(title = "MULTI-SIGNAL POCKET ENCLOSURE") {
+                DebugSectionCard(title = strings.debugSectionPocket) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (pocketDetection.isInPocket) "IN POCKET CONFIRMED" else "OPEN / NOT IN POCKET",
+                            text = if (pocketDetection.isInPocket) strings.debugInPocketConfirmed else strings.debugNotInPocket,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (pocketDetection.isInPocket) AppTheme.AccentEmerald else Color(0xFF94A3B8)
@@ -313,7 +313,7 @@ fun SensorDebugOverlay(
                     Spacer(Modifier.height(8.dp))
                     if (pocketDetection.matchedSignals.isEmpty()) {
                         Text(
-                            text = "No enclosure signals active (requires >= 2 corroborating signals + >= 68% score)",
+                            text = strings.debugNoPocketSignals,
                             fontSize = 11.sp,
                             color = Color(0xFF94A3B8)
                         )
@@ -343,11 +343,11 @@ fun SensorDebugOverlay(
                 }
 
                 // 2. Live Raw & Fused Telemetry Bars
-                DebugSectionCard(title = "LIVE MOTION, ORIENTATION & ENVIRONMENT") {
+                DebugSectionCard(title = strings.debugSectionTelemetry) {
                     val snap = snapshot
                     if (snap == null) {
                         Text(
-                            text = "Waiting for hardware sensor stream…",
+                            text = strings.debugWaitingStream,
                             fontSize = 12.sp,
                             color = Color(0xFF94A3B8)
                         )
@@ -359,19 +359,19 @@ fun SensorDebugOverlay(
                         val gyroMag = gyro.magnitude()
 
                         TelemetryMeterRow(
-                            label = "Gravity (m/s²)",
+                            label = strings.debugLabelGravity,
                             reading = "x=${fmt1(grav.x)}  y=${fmt1(grav.y)}  z=${fmt1(grav.z)}",
                             fraction = (grav.magnitude() / 12f).coerceIn(0f, 1f),
                             accent = AppTheme.ElectricBlueTop
                         )
                         TelemetryMeterRow(
-                            label = "Linear Accel (m/s²)",
+                            label = strings.debugLabelLinearAccel,
                             reading = "|a|=${fmt2(linMag)}  (x=${fmt1(lin.x)} y=${fmt1(lin.y)} z=${fmt1(lin.z)})",
                             fraction = (linMag / 4.5f).coerceIn(0f, 1f),
                             accent = if (linMag > 1.35f) AppTheme.AccentAmber else AppTheme.AccentEmerald
                         )
                         TelemetryMeterRow(
-                            label = "Gyroscope (rad/s)",
+                            label = strings.debugLabelGyroscope,
                             reading = "|ω|=${fmt2(gyroMag)}  (x=${fmt1(gyro.x)} y=${fmt1(gyro.y)} z=${fmt1(gyro.z)})",
                             fraction = (gyroMag / 3.5f).coerceIn(0f, 1f),
                             accent = if (gyroMag > 0.65f) AppTheme.AccentAmber else Color(0xFF38BDF8)
@@ -387,7 +387,7 @@ fun SensorDebugOverlay(
                             val pitchDeg = snap.rotationPitchDeg
                             val rollDeg = snap.rotationRollDeg
                             DebugMetricChip(
-                                title = "Rotation",
+                                title = strings.debugChipRotation,
                                 value = if (pitchDeg != null && rollDeg != null) {
                                     "P ${pitchDeg.roundToInt()}° / R ${rollDeg.roundToInt()}°"
                                 } else {
@@ -395,7 +395,7 @@ fun SensorDebugOverlay(
                                 }
                             )
                             DebugMetricChip(
-                                title = "Proximity",
+                                title = strings.debugChipProximity,
                                 value = when (snap.proximityNear) {
                                     true -> "NEAR"
                                     false -> "FAR"
@@ -409,7 +409,7 @@ fun SensorDebugOverlay(
                             )
                             val lightLux = snap.lightLux
                             DebugMetricChip(
-                                title = "Light",
+                                title = strings.debugChipLight,
                                 value = lightLux?.let { "${it.roundToInt()} lux" } ?: "N/A",
                                 valueColor = when {
                                     lightLux == null -> AppTheme.AccentRose
@@ -418,28 +418,28 @@ fun SensorDebugOverlay(
                                 }
                             )
                             DebugMetricChip(
-                                title = "Barometer",
+                                title = strings.debugChipBarometer,
                                 value = snap.pressureHpa?.let { "${fmt1(it)} hPa" } ?: "N/A"
                             )
                             if (status != null && !mode.usesCamera) {
                                 DebugMetricChip(
-                                    title = "Tilt Δ",
+                                    title = strings.debugChipTiltDelta,
                                     value = "${status.tiltFromBaselineDeg.roundToInt()}°",
                                     valueColor = AppTheme.SanctuaryGold
                                 )
                                 DebugMetricChip(
-                                    title = "Calib",
+                                    title = strings.debugChipCalib,
                                     value = if (status.isCalibrated) "LOCKED" else "${(status.calibrationProgress * 100).roundToInt()}%",
                                     valueColor = if (status.isCalibrated) AppTheme.AccentEmerald else AppTheme.AccentAmber
                                 )
                                 DebugMetricChip(
-                                    title = "Walk Filter",
+                                    title = strings.debugChipWalkFilter,
                                     value = if (status.isWalkingRejected) "BLOCKING" else "CLEAR",
                                     valueColor = if (status.isWalkingRejected) AppTheme.AccentAmber else AppTheme.AccentEmerald
                                 )
                             } else if (guardState != null) {
                                 DebugMetricChip(
-                                    title = "Cam Guard",
+                                    title = strings.debugChipCamGuard,
                                     value = guardState.reason.name,
                                     valueColor = if (guardState.isBlockingCounting) AppTheme.AccentAmber else AppTheme.AccentEmerald
                                 )
@@ -449,7 +449,7 @@ fun SensorDebugOverlay(
                 }
 
                 // 3. Per-Sensor Hardware Availability & Health Grid
-                DebugSectionCard(title = "SENSOR HARDWARE HEALTH (${activeHealth.usableCount}/7 READY)") {
+                DebugSectionCard(title = strings.debugSectionHealth.replace("%1", activeHealth.usableCount.toString())) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         activeHealth.items().forEach { item ->
                             val badgeColor = when (item.state) {
@@ -502,10 +502,10 @@ fun SensorDebugOverlay(
                 }
 
                 // 4. Live Rolling Event Log
-                DebugSectionCard(title = "LIVE POSTURE & FUSION EVENT LOG (${logs.size})") {
+                DebugSectionCard(title = strings.debugSectionEventLog.replace("%1", logs.size.toString())) {
                     if (logs.isEmpty()) {
                         Text(
-                            text = "Move phone, tilt, or cover proximity sensor to inspect real-time fusion events…",
+                            text = strings.debugEmptyLogHint,
                             fontSize = 11.5.sp,
                             color = Color(0xFF94A3B8)
                         )

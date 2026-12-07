@@ -94,11 +94,14 @@ object WearHapticEngine {
         }
     }
 
-    /** Distinctive 3-pulse warning when user stands up after 1 Sajda following Ruku. */
-    fun missedSujoodWarningWaveform(): LongArray = longArrayOf(0L, 35L, 70L, 35L, 70L, 95L)
+    /** Double-flutter warning when user stands up after 1 Sajda following Ruku. */
+    fun missedSujoodWarningWaveform(): LongArray = longArrayOf(0L, 50L, 90L, 50L)
 
-    /** Double alert pulse when a sensor gap > 1s freezes the counter. */
-    fun gapAlertWaveform(): LongArray = longArrayOf(0L, 90L, 80L, 90L)
+    /** 220 ms long buzz when a sensor gap freezes the counter. */
+    fun gapAlertWaveform(): LongArray = longArrayOf(0L, 220L)
+
+    /** 220 ms long buzz when advancing / completing a Taraweeh set. */
+    fun taraweehSetWaveform(): LongArray = longArrayOf(0L, 220L)
 
     /** Crisp confirmation pulse on completing a calibration hold step. */
     fun calibrationAcceptWaveform(): LongArray = longArrayOf(0L, 45L)

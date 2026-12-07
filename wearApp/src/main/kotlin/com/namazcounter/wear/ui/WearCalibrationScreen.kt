@@ -490,7 +490,7 @@ fun WearCalibrationScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "${postureIndex + 1}/4 • ${strings.postureName(posture)}",
+                            text = "${strings.ltrToken("${postureIndex + 1}/4")} • ${strings.postureName(posture)}",
                             style = MaterialTheme.typography.title3,
                             color = WearPalette.CyanPrimary,
                             fontWeight = FontWeight.Bold,
@@ -694,7 +694,7 @@ fun WearCalibrationScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "${strings.calibratedBadge}: ${readyMinSepDeg.toInt()}°",
+                            text = "${strings.calibratedBadge}: ${strings.ltrToken("${readyMinSepDeg.toInt()}°")}",
                             style = MaterialTheme.typography.caption3,
                             color = WearPalette.TextSecondary,
                         )
@@ -702,7 +702,7 @@ fun WearCalibrationScreen(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "$checkCompletedRakats / 2",
+                            text = strings.ltrToken("$checkCompletedRakats / 2"),
                             fontSize = 34.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (checkCompletedRakats >= 2) WearPalette.CompletedEmerald else WearPalette.TextPrimary,

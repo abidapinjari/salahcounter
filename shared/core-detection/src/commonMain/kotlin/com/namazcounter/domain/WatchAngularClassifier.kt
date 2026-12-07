@@ -543,7 +543,14 @@ class CalibrationSession(
             val gMag = if (allFinite) sqrt(gx * gx + gy * gy + gz * gz) else 0f
             val accMag = if (allFinite) sqrt(ax * ax + ay * ay + az * az) else Float.MAX_VALUE
             val gyroMag = if (allFinite) sqrt(wx * wx + wy * wy + wz * wz) else Float.MAX_VALUE
-            if (!allFinite || gMag <= 0.1f || accMag > maxSampleAccelRms || gyroMag > maxSampleGyroRms) {
+            if (!allFinite ||
+                !gMag.isFinite() ||
+                gMag <= 0.1f ||
+                !accMag.isFinite() ||
+                accMag > maxSampleAccelRms ||
+                !gyroMag.isFinite() ||
+                gyroMag > maxSampleGyroRms
+            ) {
                 rejectedNoisySamples++
             } else {
                 val norm = normalizeWristGravity(gx, gy, gz, wrist, crown)

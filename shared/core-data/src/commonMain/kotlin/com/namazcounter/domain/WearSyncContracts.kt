@@ -213,11 +213,56 @@ data class SyncedSessionPayload(
         }
     }
 
+    /**
+     * Pre-`ca96461` legacy v1 canonical string (without `masbuqOffset`, `taraweehSetNumber`,
+     * `taraweehCumulativeRakats`, and expanded `CorrectionEvent`/`CalibrationProfile` fields)
+     * used as a backward-compatible fallback for payloads synced from older Watch builds.
+     */
+    internal fun legacyV1CanonicalChecksumInput(): String = buildString {
+        append(sessionId).append('|')
+        append(sequenceNumber).append('|')
+        append(prayerId).append('|')
+        append(prayerName).append('|')
+        append(rawCompletedRakats).append('|')
+        append(completedRakats).append('|')
+        append(targetRakats).append('|')
+        append(missedRukuCount).append('|')
+        append(missedSujoodWarnings).append('|')
+        append(captureSourceKey).append('|')
+        append(confidenceKey).append('|')
+        append(timestampMillis).append('|')
+        append(schemaVersion).append('|')
+        correctionEvents.forEach { ev ->
+            append(ev.eventId).append(':')
+                .append(ev.deltaRakats).append(':')
+                .append(ev.newCompleted).append(';')
+        }
+        append('|')
+        calibrationProfile?.let { cp ->
+            append(cp.profileId).append(':')
+                .append(cp.calibratedAtMs).append(':')
+                .append(cp.wristSideKey.orEmpty()).append(':')
+                .append(cp.crownOrientationKey.orEmpty()).append(':')
+                .append(cp.handStyleKey.orEmpty())
+        }
+    }
+
     fun withComputedChecksum(): SyncedSessionPayload =
         copy(sha256Checksum = Sha256.hex(canonicalChecksumInput()))
 
-    fun hasValidChecksum(): Boolean =
-        sha256Checksum.isNotBlank() && sha256Checksum.equals(Sha256.hex(canonicalChecksumInput()), ignoreCase = true)
+    fun hasValidChecksum(): Boolean {
+        if (sha256Checksum.isBlank()) return false
+        if (sha256Checksum.equals(Sha256.hex(canonicalChecksumInput()), ignoreCase = true)) {
+            return true
+        }
+        val isLegacyV1Compatible = schemaVersion <= 1 &&
+            masbuqOffset == 0 &&
+            taraweehSetNumber == 0 &&
+            taraweehCumulativeRakats == 0 &&
+            calibrationProfile?.watchAnchorsOrNull() == null
+        return isLegacyV1Compatible &&
+            sha256Checksum.equals(Sha256.hex(legacyV1CanonicalChecksumInput()), ignoreCase = true)
+    }
 
     private fun Float.canonicalBits(): Int = if (this == 0f) 0 else toBits()
     private fun Float?.canonicalBitsOrEmpty(): String = this?.canonicalBits()?.toString() ?: ""

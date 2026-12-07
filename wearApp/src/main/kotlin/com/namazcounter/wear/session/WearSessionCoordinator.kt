@@ -111,20 +111,22 @@ object WearSessionCoordinator {
         }
         val savedCount = DebugCsvRecorder(filesDir).savedRecordingCount()
 
-        if (!initializedOnColdStart && !_state.value.isTracking) {
-            initializedOnColdStart = true
-            navController.initialize(nowMs)
-        }
-
-        _state.update { current ->
-            current.copy(
-                nav = navController.state,
-                settings = loadedSettings,
-                calibrationRecord = calibration,
-                debugRecorderAvailable = recorderAvailable,
-                debugRecorderEnabled = recorderEnabled,
-                savedRecordingsCount = savedCount,
-            )
+        navController.withLock { nav ->
+            if (!initializedOnColdStart && !_state.value.isTracking) {
+                initializedOnColdStart = true
+                nav.initialize(nowMs)
+            }
+            val navSnapshot = nav.state
+            _state.update { current ->
+                current.copy(
+                    nav = navSnapshot,
+                    settings = loadedSettings,
+                    calibrationRecord = calibration,
+                    debugRecorderAvailable = recorderAvailable,
+                    debugRecorderEnabled = recorderEnabled,
+                    savedRecordingsCount = savedCount,
+                )
+            }
         }
     }
 
@@ -288,34 +290,41 @@ object WearSessionCoordinator {
         val clampedMasbuq = selection.masbuqOffset.coerceIn(0, (selection.prayer.rakats - 1).coerceAtLeast(0))
         val normalizedSelection = selection.copy(masbuqOffset = clampedMasbuq)
         updateSettings(refreshTile = true) { it.copy(lastPrayerId = normalizedSelection.prayer.id) }
-        val startImmediately = navController.selectPrayer(
-            selection = normalizedSelection,
-            quickStartEnabled = _state.value.settings.quickStartEnabled,
-        )
-        syncNav()
-        return startImmediately
+        return navController.withLock { nav ->
+            val startImmediately = nav.selectPrayer(
+                selection = normalizedSelection,
+                quickStartEnabled = _state.value.settings.quickStartEnabled,
+            )
+            val navSnapshot = nav.state
+            _state.update { it.copy(nav = navSnapshot) }
+            startImmediately
+        }
     }
 
-    fun onConfirmStartFromW2(): PrayerSelection? {
-        val selection = navController.confirmStartFromW2()
-        syncNav()
-        return selection
+    fun onConfirmStartFromW2(): PrayerSelection? = navController.withLock { nav ->
+        val selection = nav.confirmStartFromW2()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
+        selection
     }
 
-    fun openCalibration() {
-        navController.openCalibration()
-        syncNav()
+    fun openCalibration() = navController.withLock { nav ->
+        nav.openCalibration()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
     }
 
-    fun openSettings() {
-        navController.openSettings()
-        syncNav()
+    fun openSettings() = navController.withLock { nav ->
+        nav.openSettings()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
     }
 
-    fun onBackOrSwipeDismiss(): Boolean {
-        val consumed = navController.onBackOrSwipeDismiss()
-        syncNav()
-        return consumed
+    fun onBackOrSwipeDismiss(): Boolean = navController.withLock { nav ->
+        val consumed = nav.onBackOrSwipeDismiss()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
+        consumed
     }
 
     fun onCalibrationSaved(record: WearCalibrationRecord) {
@@ -327,55 +336,66 @@ object WearSessionCoordinator {
                 handStyle = record.anchors.handStyle,
             )
         }
-        navController.onCalibrationComplete()
-        _state.update {
-            it.copy(
-                calibrationRecord = record,
-                nav = navController.state,
-            )
+        navController.withLock { nav ->
+            nav.onCalibrationComplete()
+            val navSnapshot = nav.state
+            _state.update {
+                it.copy(
+                    calibrationRecord = record,
+                    nav = navSnapshot,
+                )
+            }
         }
     }
 
-    fun onResumeFromW7(): InterruptionModalState? {
-        val modal = navController.onResumeFromW7()
-        syncNav()
-        return modal
+    fun onResumeFromW7(): InterruptionModalState? = navController.withLock { nav ->
+        val modal = nav.onResumeFromW7()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
+        modal
     }
 
-    fun onReviewFromW7() {
-        navController.onReviewFromW7()
-        syncNav()
+    fun onReviewFromW7() = navController.withLock { nav ->
+        nav.onReviewFromW7()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
     }
 
-    fun onDiscardFromW7() {
-        navController.onDiscardFromW7()
-        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
+    fun onDiscardFromW7() = navController.withLock { nav ->
+        nav.onDiscardFromW7()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot, masbuqOffset = 0) }
     }
 
-    fun onAdjustReviewRakats(delta: Int) {
-        navController.adjustReviewRakats(delta)
-        syncNav()
+    fun onAdjustReviewRakats(delta: Int) = navController.withLock { nav ->
+        nav.adjustReviewRakats(delta)
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
     }
 
-    fun onSetReviewAccuracy(feedback: AccuracyFeedback) {
-        navController.setReviewAccuracy(feedback)
-        syncNav()
+    fun onSetReviewAccuracy(feedback: AccuracyFeedback) = navController.withLock { nav ->
+        nav.setReviewAccuracy(feedback)
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot) }
     }
 
-    fun onSaveReview(): ReviewDraft? {
-        val saved = navController.saveReview()
-        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
-        return saved
+    fun onSaveReview(): ReviewDraft? = navController.withLock { nav ->
+        val saved = nav.saveReview(language = _state.value.settings.language)
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot, masbuqOffset = 0) }
+        saved
     }
 
-    fun onDiscardReview() {
-        navController.discardReview()
-        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
+    fun onDiscardReview() = navController.withLock { nav ->
+        nav.discardReview()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot, masbuqOffset = 0) }
     }
 
-    fun onSavedAutoReturn() {
-        navController.onSavedAutoReturn()
-        _state.update { it.copy(nav = navController.state, masbuqOffset = 0) }
+    fun onSavedAutoReturn() = navController.withLock { nav ->
+        nav.onSavedAutoReturn()
+        val navSnapshot = nav.state
+        _state.update { it.copy(nav = navSnapshot, masbuqOffset = 0) }
     }
 
     // -------------------------------------------------------------------------
@@ -403,38 +423,41 @@ object WearSessionCoordinator {
         taraweehPriorCompletedRakats: Int = 0,
     ) {
         val clampedMasbuq = masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0))
-        navController.enterActiveSession(
-            PrayerSelection(
-                prayer = prayer,
-                masbuqOffset = clampedMasbuq,
-                isTaraweeh = isTaraweeh,
-                taraweehSetSize = prayer.rakats,
-                taraweehSetIndex = taraweehSetIndex,
-            ),
-        )
-        _state.update {
-            it.copy(
-                nav = navController.state,
-                isTracking = true,
-                activeSessionId = sessionId,
-                activePrayer = prayer,
-                masbuqOffset = clampedMasbuq,
-                isTaraweehSession = isTaraweeh,
-                taraweehSetIndex = taraweehSetIndex,
-                taraweehPriorCompletedRakats = if (isTaraweeh) taraweehPriorCompletedRakats.coerceAtLeast(0) else 0,
-                completedRakats = initialCompleted,
-                targetRakats = prayer.rakats,
-                sajdasInCurrent = 0,
-                currentPosture = PostureLabel.UNKNOWN,
-                confidence = initialConfidence,
-                missedSujoodWarnings = 0,
-                isActivelyRecordingCsv = isRecordingCsv,
-                activeRecordingUuid = recordingUuid,
-                sampleCount = 0L,
-                maxGapMs = 0L,
-                gapsOver1Sec = 0,
-                elapsedMs = 0L,
+        navController.withLock { nav ->
+            nav.enterActiveSession(
+                PrayerSelection(
+                    prayer = prayer,
+                    masbuqOffset = clampedMasbuq,
+                    isTaraweeh = isTaraweeh,
+                    taraweehSetSize = prayer.rakats,
+                    taraweehSetIndex = taraweehSetIndex,
+                ),
             )
+            val navSnapshot = nav.state
+            _state.update {
+                it.copy(
+                    nav = navSnapshot,
+                    isTracking = true,
+                    activeSessionId = sessionId,
+                    activePrayer = prayer,
+                    masbuqOffset = clampedMasbuq,
+                    isTaraweehSession = isTaraweeh,
+                    taraweehSetIndex = taraweehSetIndex,
+                    taraweehPriorCompletedRakats = if (isTaraweeh) taraweehPriorCompletedRakats.coerceAtLeast(0) else 0,
+                    completedRakats = initialCompleted,
+                    targetRakats = prayer.rakats,
+                    sajdasInCurrent = 0,
+                    currentPosture = PostureLabel.UNKNOWN,
+                    confidence = initialConfidence,
+                    missedSujoodWarnings = 0,
+                    isActivelyRecordingCsv = isRecordingCsv,
+                    activeRecordingUuid = recordingUuid,
+                    sampleCount = 0L,
+                    maxGapMs = 0L,
+                    gapsOver1Sec = 0,
+                    elapsedMs = 0L,
+                )
+            }
         }
     }
 
@@ -493,17 +516,18 @@ object WearSessionCoordinator {
         masbuqOffset: Int,
         taraweehSetIndex: Int,
         taraweehPriorCompletedRakats: Int = 0,
-    ) {
-        navController.onSessionInterrupted(
+    ) = navController.withLock { nav ->
+        nav.onSessionInterrupted(
             reason = InterruptionReason.SENSOR_GAP,
             checkpoint = checkpoint,
             masbuqOffset = masbuqOffset,
             taraweehSetIndex = taraweehSetIndex,
             taraweehPriorCompletedRakats = taraweehPriorCompletedRakats,
         )
+        val navSnapshot = nav.state
         _state.update {
             it.copy(
-                nav = navController.state,
+                nav = navSnapshot,
                 isTracking = false,
                 confidence = CounterConfidence.UNCERTAIN,
             )
@@ -516,14 +540,15 @@ object WearSessionCoordinator {
         savedRecordingsCount: Int,
         routeToReview: Boolean,
         isReplacingSession: Boolean = false,
-    ) {
+    ) = navController.withLock { nav ->
+        var returnedToPicker = false
         if (routeToReview && reviewDraft != null) {
-            navController.onStopPrayerToReview(reviewDraft)
-        } else if (!routeToReview && !isReplacingSession && navController.state.currentRoute == WearRoute.W3_ACTIVE) {
+            nav.onStopPrayerToReview(reviewDraft)
+        } else if (!routeToReview && !isReplacingSession && nav.state.currentRoute == WearRoute.W3_ACTIVE) {
             // Prevent W3 soft-lock if service stops or is destroyed externally without routing to W4
             val recoverable = WearCheckpointStore.loadRecoverable()
             if (recoverable != null && recoverable.checkpoint.completedRakats > 0) {
-                navController.onSessionInterrupted(
+                nav.onSessionInterrupted(
                     reason = InterruptionReason.INTERRUPTED,
                     checkpoint = recoverable.checkpoint,
                     masbuqOffset = recoverable.masbuqOffset,
@@ -532,12 +557,15 @@ object WearSessionCoordinator {
                 )
             } else {
                 WearCheckpointStore.clear()
-                navController.resetToPicker()
+                nav.resetToPicker()
+                returnedToPicker = true
             }
         }
+        val navSnapshot = nav.state
         _state.update {
             it.copy(
-                nav = navController.state,
+                nav = navSnapshot,
+                masbuqOffset = if (returnedToPicker) 0 else it.masbuqOffset,
                 isTracking = false,
                 isActivelyRecordingCsv = false,
                 activeRecordingUuid = null,
@@ -561,9 +589,5 @@ object WearSessionCoordinator {
             startedAtMs = (nowMs - s.elapsedMs).coerceAtLeast(0L),
             updatedAtMs = nowMs,
         )
-    }
-
-    private fun syncNav() {
-        _state.update { it.copy(nav = navController.state) }
     }
 }

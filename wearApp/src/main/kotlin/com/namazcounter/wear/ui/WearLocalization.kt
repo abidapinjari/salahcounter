@@ -117,6 +117,8 @@ data class WearStrings(
     val debugRecorderTitle: String,
     val debugRecorderSub: String,
     val savedRecordingsPrefix: String,
+    val gapPausedNotification: String,
+    val rakatUnitShort: String,
 ) {
     /** Wraps LTR numeral/fraction tokens (e.g. `2/4`, `#3`) in Unicode LRI..PDI so RTL never reverses them. */
     fun ltrToken(token: String): String = if (language.isRtl) "\u2066$token\u2069" else token
@@ -283,6 +285,8 @@ object WearLocalization {
         debugRecorderTitle = "Record CSV",
         debugRecorderSub = "50 Hz diagnostic log",
         savedRecordingsPrefix = "Saved",
+        gapPausedNotification = "Tracking paused — tap to resume",
+        rakatUnitShort = "R",
     )
 
     private val Arabic = WearStrings(
@@ -385,6 +389,8 @@ object WearLocalization {
         debugRecorderTitle = "تسجيل CSV",
         debugRecorderSub = "سجل تشخيصي 50Hz",
         savedRecordingsPrefix = "محفوظ",
+        gapPausedNotification = "تم إيقاف التتبع مؤقتاً — انقر للاستئناف",
+        rakatUnitShort = "ر",
     )
 
     private val Hindi = WearStrings(
@@ -487,6 +493,8 @@ object WearLocalization {
         debugRecorderTitle = "CSV रिकॉर्ड करें",
         debugRecorderSub = "50 Hz डायग्नोस्टिक लॉग",
         savedRecordingsPrefix = "सहेजे",
+        gapPausedNotification = "ट्रैकिंग रुकी — जारी रखने के लिए टैप करें",
+        rakatUnitShort = "र",
     )
 
     private val Urdu = WearStrings(
@@ -589,6 +597,8 @@ object WearLocalization {
         debugRecorderTitle = "CSV ریکارڈ کریں",
         debugRecorderSub = "50 Hz تشخیصی لاگ",
         savedRecordingsPrefix = "محفوظ",
+        gapPausedNotification = "ٹریکنگ رک گئی — جاری رکھنے کیلئے ٹیپ کریں",
+        rakatUnitShort = "ر",
     )
 }
 

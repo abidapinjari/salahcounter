@@ -225,6 +225,16 @@ fun WatchCompanionCard(
                         )
                     }
                 }
+                val lastSyncedMs = watchState.lastSyncedAtMs
+                if (lastSyncedMs != null && lastSyncedMs > 0L) {
+                    val (syncDate, syncTime) = formatHistoryDateTime(lastSyncedMs)
+                    Text(
+                        text = strings.watchLastSyncedPrefix.replace("%1", "$syncDate • $syncTime"),
+                        fontSize = 10.5.sp,
+                        color = AppTheme.TextSecondary,
+                        modifier = Modifier.testTag("watch_last_synced_text"),
+                    )
+                }
             }
 
             if (!displayedStatusMessage.isNullOrBlank()) {
@@ -766,7 +776,11 @@ fun HistoryDailyWeeklyChart(
             List(4) { idx ->
                 val endTs = effectiveNowMs - (3 - idx) * weekMs
                 val startTs = endTs - weekMs
-                val label = if (idx == 3) strings.historyThisWeek else "W-${3 - idx}"
+                val label = if (idx == 3) {
+                    strings.historyThisWeek
+                } else {
+                    strings.historyWeekAgoShort.replace("%d", (3 - idx).toString())
+                }
                 val total = records
                     .filter { it.timestampMillis in (startTs + 1)..endTs }
                     .sumOf { it.completedRakats }

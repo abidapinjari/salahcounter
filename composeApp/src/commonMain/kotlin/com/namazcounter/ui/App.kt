@@ -192,6 +192,8 @@ fun App() {
     }
 }
 
+private var flexibleUpdateCheckedThisProcess = false
+
 @Composable
 private fun PrayerPickerScreen(
     selectedTrackingMode: TrackingMode,
@@ -205,7 +207,10 @@ private fun PrayerPickerScreen(
     val isUpdateDownloaded by PlatformStoreActions.isUpdateDownloaded.collectAsState()
 
     LaunchedEffect(Unit) {
-        PlatformStoreActions.checkForFlexibleUpdate()
+        if (!flexibleUpdateCheckedThisProcess) {
+            flexibleUpdateCheckedThisProcess = true
+            PlatformStoreActions.checkForFlexibleUpdate()
+        }
     }
 
     var selectedTab by remember { mutableStateOf(0) } // 0 = Fard, 1 = Sunnah & Nafl, 2 = History
@@ -1176,7 +1181,11 @@ private fun PrayerPickerScreen(
                                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                                             ) {
                                                 Text(
-                                                    text = if (p.id == "taraweeh") "${opt}R set" else "${opt}R",
+                                                    text = if (p.id == "taraweeh") {
+                                                        strings.pickerTaraweehSetPill.replace("%d", opt.toString())
+                                                    } else {
+                                                        "$opt${strings.pickerRakatUnitShort}"
+                                                    },
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.5.sp,
                                                     color = if (active) AppTheme.ElectricBlueTop else AppTheme.TextSecondary
@@ -1901,8 +1910,9 @@ private fun SessionScreen(
                             }
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
+                        val backChevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "›" else "‹"
                         Text(
-                            text = "‹ ${strings.getPrayerName(prayer.id, prayer.name)}",
+                            text = "$backChevron ${strings.getPrayerName(prayer.id, prayer.name)}",
                             color = AppTheme.TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
@@ -2389,7 +2399,7 @@ private fun SessionScreen(
                                 session.adjust(-1)
                                 val next = session.state.value.counter.completed
                                 if (next != prev) {
-                                    hasPerformedProgress = next > 0
+                                    hasPerformedProgress = next > activeMasbuqOffset
                                     liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                         eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
                                         sessionId = activeSessionId,
@@ -2587,7 +2597,7 @@ private fun SessionScreen(
                     val delta = editedRakats - session.state.value.counter.completed
                     if (delta != 0) {
                         session.adjust(delta)
-                        hasPerformedProgress = editedRakats > 0
+                        hasPerformedProgress = editedRakats > activeMasbuqOffset
                     }
                     liveCorrectionEvents = editedCorrections
                     showReviewModal = false
@@ -2624,7 +2634,7 @@ private fun SessionScreen(
                                 reachedTarget = finalRakats >= c.target,
                                 nowMs = currentTimeMillis(),
                                 isUncertain = c.confidence == CounterConfidence.UNCERTAIN,
-                                missedSujoodWarnings = c.rakatsWithoutRuku,
+                                missedSujoodWarnings = maxOf(c.missedSujoodWarnings, c.rakatsWithoutRuku),
                             )
                         ) {
                             PlatformStoreActions.requestInAppReview(userInitiated = false)

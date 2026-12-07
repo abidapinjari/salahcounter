@@ -154,7 +154,7 @@ fun WearPrayerPickerScreen(
                     },
                     secondaryLabel = {
                         Text(
-                            text = "${strings.prayerName(quickPrayer.id, quickPrayer.name)} • ${quickPrayer.rakats} ${strings.rakatsShort}",
+                            text = "${strings.prayerName(quickPrayer.id, quickPrayer.name)} • ${strings.ltrToken("${quickPrayer.rakats}")} ${strings.rakatsShort}",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -177,7 +177,7 @@ fun WearPrayerPickerScreen(
                     ),
                     label = {
                         Text(
-                            text = "${strings.masbuqOffset}: +${state.masbuqOffset}",
+                            text = "${strings.masbuqOffset}: ${strings.ltrToken("+${state.masbuqOffset}")}",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             fontWeight = FontWeight.SemiBold,
@@ -216,7 +216,7 @@ fun WearPrayerPickerScreen(
                     },
                     secondaryLabel = {
                         Text(
-                            text = "${prayer.rakats} ${strings.rakatsShort}",
+                            text = "${strings.ltrToken("${prayer.rakats}")} ${strings.rakatsShort}",
                             maxLines = 1,
                         )
                     },
@@ -257,7 +257,7 @@ fun WearPrayerPickerScreen(
                         },
                         secondaryLabel = {
                             Text(
-                                text = "${state.settings.witrRakats} ${strings.rakatsShort}",
+                                text = "${strings.ltrToken("${state.settings.witrRakats}")} ${strings.rakatsShort}",
                                 maxLines = 1,
                             )
                         },
@@ -270,7 +270,7 @@ fun WearPrayerPickerScreen(
                         colors = ButtonDefaults.secondaryButtonColors(),
                     ) {
                         Text(
-                            text = if (state.settings.witrRakats == 3) "1/3" else "3/1",
+                            text = strings.ltrToken(if (state.settings.witrRakats == 3) "1/3" else "3/1"),
                             style = MaterialTheme.typography.caption2,
                             fontWeight = FontWeight.Bold,
                         )
@@ -316,7 +316,7 @@ fun WearPrayerPickerScreen(
                         },
                         secondaryLabel = {
                             Text(
-                                text = "${strings.setOf} ×${state.settings.taraweehSetSize}",
+                                text = "${strings.setOf} ${strings.ltrToken("×${state.settings.taraweehSetSize}")}",
                                 maxLines = 1,
                             )
                         },
@@ -329,7 +329,7 @@ fun WearPrayerPickerScreen(
                         colors = ButtonDefaults.secondaryButtonColors(),
                     ) {
                         Text(
-                            text = "${state.settings.taraweehSetSize}R",
+                            text = strings.ltrToken("${state.settings.taraweehSetSize}${strings.rakatUnitShort}"),
                             style = MaterialTheme.typography.caption2,
                             fontWeight = FontWeight.Bold,
                         )
@@ -382,7 +382,7 @@ fun WearPrayerPickerScreen(
                             ),
                             label = {
                                 Text(
-                                    text = "${strings.custom} ${state.settings.customRakats}",
+                                    text = "${strings.custom} ${strings.ltrToken("${state.settings.customRakats}")}",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     fontWeight = FontWeight.SemiBold,
@@ -428,7 +428,7 @@ fun WearPrayerPickerScreen(
                     },
                     secondaryLabel = {
                         val sub = if (state.calibrationRecord != null) {
-                            "${strings.calibratedBadge} • ${state.calibrationRecord.minPairSeparationDeg.toInt()}°"
+                            "${strings.calibratedBadge} • ${strings.ltrToken("${state.calibrationRecord.minPairSeparationDeg.toInt()}°")}"
                         } else {
                             "${strings.wristName(state.wristSide)} • ${strings.crownName(state.crownOrientation)}"
                         }
@@ -526,7 +526,7 @@ fun WearPreCheckScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "$prayerLabel • ${selection.prayer.rakats}",
+                    text = "$prayerLabel • ${strings.ltrToken("${selection.prayer.rakats}")}",
                     style = MaterialTheme.typography.title2,
                     color = WearPalette.CyanPrimary,
                     fontWeight = FontWeight.Bold,
@@ -536,7 +536,7 @@ fun WearPreCheckScreen(
                 )
                 if (selection.masbuqOffset > 0) {
                     Text(
-                        text = "${strings.masbuqOffset}: +${selection.masbuqOffset}",
+                        text = "${strings.masbuqOffset}: ${strings.ltrToken("+${selection.masbuqOffset}")}",
                         style = MaterialTheme.typography.caption2,
                         color = WearPalette.WarningAmber,
                     )
@@ -557,7 +557,7 @@ fun WearPreCheckScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val calText = if (state.calibrationRecord != null) {
-                    "${strings.calibratedBadge} (${state.calibrationRecord.minPairSeparationDeg.toInt()}°)"
+                    "${strings.calibratedBadge} ${strings.ltrToken("(${state.calibrationRecord.minPairSeparationDeg.toInt()}°)")}"
                 } else {
                     strings.handStyleName(state.handStyle)
                 }

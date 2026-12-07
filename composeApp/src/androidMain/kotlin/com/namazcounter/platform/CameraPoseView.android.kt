@@ -97,6 +97,7 @@ actual fun CameraPoseView(
 
     val latestOnPose by rememberUpdatedState(onPose)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
+    val latestStrings by rememberUpdatedState(strings)
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -109,7 +110,7 @@ actual fun CameraPoseView(
         initError = null
         val owner = context.findLifecycleOwner()
         if (owner == null) {
-            val msg = "Unable to bind camera lifecycle."
+            val msg = latestStrings.cameraInitErrorLifecycle
             status = msg
             initError = msg
             return@DisposableEffect onDispose { }
@@ -117,6 +118,7 @@ actual fun CameraPoseView(
 
         val main = Handler(Looper.getMainLooper())
         val closed = AtomicBoolean(false)
+        val modelLoadFailed = AtomicBoolean(false)
         val landmarkerRef = AtomicReference<PoseLandmarker?>(null)
         val cameraRef = AtomicReference<Camera?>(null)
         val analysisExecutor = Executors.newSingleThreadExecutor()
@@ -190,7 +192,8 @@ actual fun CameraPoseView(
                 show("Loading pose model…")
                 val buffer = loadModel(context)
                 if (buffer == null) {
-                    fail("Pose model asset not found. Install from Google Play or build with -PbundleModel=true.")
+                    modelLoadFailed.set(true)
+                    fail(latestStrings.cameraInitErrorModelMissing)
                 } else {
                     val lm = createLandmarker(context, buffer, onResult)
                     if (closed.get()) {
@@ -202,7 +205,8 @@ actual fun CameraPoseView(
                 }
             } catch (t: Throwable) {
                 android.util.Log.e(TAG, "model init failed", t)
-                fail("Pose model error: ${t.message ?: "initialization failed"}")
+                modelLoadFailed.set(true)
+                fail(latestStrings.cameraInitErrorModelFailed.replace("%1", t.message ?: ""))
             }
         }
 
@@ -241,10 +245,13 @@ actual fun CameraPoseView(
                     when {
                         camState.error != null -> {
                             latestOnCameraInterrupted(true)
-                            fail("Camera error (code ${camState.error?.code}).")
+                            fail(latestStrings.cameraInitErrorCode.replace("%1", camState.error?.code?.toString().orEmpty()))
                         }
                         camState.type == CameraState.Type.OPEN -> {
                             hasOpenedCamera = true
+                            if (!modelLoadFailed.get()) {
+                                initError = null
+                            }
                             latestOnCameraInterrupted(false)
                         }
                         hasOpenedCamera && (
@@ -260,7 +267,7 @@ actual fun CameraPoseView(
                 camera.cameraInfo.cameraState.observe(owner, observer)
             } catch (t: Throwable) {
                 android.util.Log.e(TAG, "camera start failed", t)
-                fail("Camera error: ${t.message ?: "unable to open camera"}")
+                fail(latestStrings.cameraInitErrorOpen.replace("%1", t.message ?: ""))
                 main.post { if (!closed.get()) latestOnCameraInterrupted(true) }
             }
         }, ContextCompat.getMainExecutor(context))

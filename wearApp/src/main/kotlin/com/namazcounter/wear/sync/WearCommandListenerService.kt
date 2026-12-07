@@ -10,8 +10,6 @@ import com.namazcounter.domain.Prayers
 import com.namazcounter.domain.WearDataLayerPaths
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.wear.WearMainActivity
-import com.namazcounter.wear.service.WearPrayerSensorService
-import com.namazcounter.wear.session.PrayerSelection
 import com.namazcounter.wear.session.WearRoute
 import com.namazcounter.wear.session.WearSessionCoordinator
 import com.namazcounter.wear.session.WearSessionUiState
@@ -47,22 +45,24 @@ class WearCommandListenerService : WearableListenerService() {
                 val prayer = Prayers.all.firstOrNull { it.id == cmd.prayerId }
                     ?.copy(rakats = targetRakats)
                     ?: Prayer(cmd.prayerId, cmd.prayerName.ifBlank { "Prayer" }, targetRakats)
-                val selection = PrayerSelection(
-                    prayer = prayer,
-                    masbuqOffset = cmd.masbuqOffset.coerceIn(0, (targetRakats - 1).coerceAtLeast(0)),
-                    isTaraweeh = prayer.id == "taraweeh",
-                    taraweehSetSize = targetRakats,
-                )
-                val shouldStartImmediately = WearSessionCoordinator.onSelectPrayerFromW1(selection)
-                // Hand off Quick Start FGS launch to foreground WearMainActivity (avoids API 31+ background FGS restriction)
-                launchWatchActivity(autoStartQuick = shouldStartImmediately)
+                val clampedMasbuq = cmd.masbuqOffset.coerceIn(0, (targetRakats - 1).coerceAtLeast(0))
+                // Defer coordinator W2/W3 transition & FGS launch until WearMainActivity actually opens
+                // so a background activity launch (BAL) denial never leaves stale W3_ACTIVE state.
+                launchWatchActivity {
+                    putExtra(WearMainActivity.EXTRA_REMOTE_LAUNCH, true)
+                    putExtra(WearMainActivity.EXTRA_REMOTE_PRAYER_ID, prayer.id)
+                    putExtra(WearMainActivity.EXTRA_REMOTE_PRAYER_NAME, prayer.name)
+                    putExtra(WearMainActivity.EXTRA_REMOTE_TARGET_RAKATS, targetRakats)
+                    putExtra(WearMainActivity.EXTRA_REMOTE_MASBUQ_OFFSET, clampedMasbuq)
+                }
             }
             WearDataLayerPaths.CALIBRATION_COACH_PATH -> {
                 if (shouldIgnoreRemoteCommand(WearSessionCoordinator.state.value)) {
                     return
                 }
-                WearSessionCoordinator.openCalibration()
-                launchWatchActivity(autoStartQuick = false)
+                launchWatchActivity {
+                    putExtra(WearMainActivity.EXTRA_REMOTE_OPEN_CALIBRATION, true)
+                }
             }
             WearDataLayerPaths.DEBUG_TRACE_ACK_PATH -> {
                 val ack = try {
@@ -78,14 +78,18 @@ class WearCommandListenerService : WearableListenerService() {
         }
     }
 
-    private fun launchWatchActivity(autoStartQuick: Boolean) {
+    private fun launchWatchActivity(configureExtras: Intent.() -> Unit): Boolean {
         val intent = Intent(this, WearMainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            if (autoStartQuick) {
-                putExtra(WearMainActivity.EXTRA_AUTO_START_QUICK, true)
-            }
+            configureExtras()
         }
-        startActivity(intent)
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            // Background Activity Launch (BAL) restricted on this Wear OS build; leave coordinator untouched.
+            false
+        }
     }
 
     companion object {

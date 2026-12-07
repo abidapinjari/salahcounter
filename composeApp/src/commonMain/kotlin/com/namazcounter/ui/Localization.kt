@@ -373,6 +373,35 @@ interface AppStrings {
     val sessionStatusMoving: String
     val sessionStatusSensorsLive: String
     val sessionStatusCalibrating: String
+    val pickerRakatUnitShort: String
+    val pickerTaraweehSetPill: String
+    val watchLastSyncedPrefix: String
+    val historyWeekAgoShort: String
+    val cameraInitErrorLifecycle: String
+    val cameraInitErrorModelMissing: String
+    val cameraInitErrorModelFailed: String
+    val cameraInitErrorCode: String
+    val cameraInitErrorOpen: String
+    val debugSectionPocket: String
+    val debugInPocketConfirmed: String
+    val debugNotInPocket: String
+    val debugNoPocketSignals: String
+    val debugSectionTelemetry: String
+    val debugWaitingStream: String
+    val debugLabelGravity: String
+    val debugLabelLinearAccel: String
+    val debugLabelGyroscope: String
+    val debugChipRotation: String
+    val debugChipProximity: String
+    val debugChipLight: String
+    val debugChipBarometer: String
+    val debugChipTiltDelta: String
+    val debugChipCalib: String
+    val debugChipWalkFilter: String
+    val debugChipCamGuard: String
+    val debugSectionHealth: String
+    val debugSectionEventLog: String
+    val debugEmptyLogHint: String
 }
 
 /**
@@ -431,7 +460,7 @@ fun LanguageSelectorDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Select Language / زبان منتخب کریں / भाषा चुनें",
+                    text = "Select Language / اختر اللغة / زبان منتخب کریں / भाषा चुनें",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppTheme.TextPrimary
