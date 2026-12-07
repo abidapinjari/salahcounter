@@ -119,6 +119,8 @@ data class WearStrings(
     val savedRecordingsPrefix: String,
     val gapPausedNotification: String,
     val rakatUnitShort: String,
+    val notificationHint: String,
+    val allowAlertsLabel: String,
 ) {
     /** Wraps LTR numeral/fraction tokens (e.g. `2/4`, `#3`) in Unicode LRI..PDI so RTL never reverses them. */
     fun ltrToken(token: String): String = if (language.isRtl) "\u2066$token\u2069" else token
@@ -287,6 +289,8 @@ object WearLocalization {
         savedRecordingsPrefix = "Saved",
         gapPausedNotification = "Tracking paused — tap to resume",
         rakatUnitShort = "R",
+        notificationHint = "Allow alerts for lock-screen progress & sensor-gap notices",
+        allowAlertsLabel = "Allow Alerts",
     )
 
     private val Arabic = WearStrings(
@@ -391,6 +395,8 @@ object WearLocalization {
         savedRecordingsPrefix = "محفوظ",
         gapPausedNotification = "تم إيقاف التتبع مؤقتاً — انقر للاستئناف",
         rakatUnitShort = "ر",
+        notificationHint = "اسمح بالتنبيهات لعرض التقدم وإشعارات انقطاع الحساس",
+        allowAlertsLabel = "سماح بالتنبيهات",
     )
 
     private val Hindi = WearStrings(
@@ -495,6 +501,8 @@ object WearLocalization {
         savedRecordingsPrefix = "सहेजे",
         gapPausedNotification = "ट्रैकिंग रुकी — जारी रखने के लिए टैप करें",
         rakatUnitShort = "र",
+        notificationHint = "लॉक-स्क्रीन प्रगति व सेंसर-गैप अलर्ट के लिए अनुमति दें",
+        allowAlertsLabel = "अलर्ट चालू करें",
     )
 
     private val Urdu = WearStrings(
@@ -599,6 +607,8 @@ object WearLocalization {
         savedRecordingsPrefix = "محفوظ",
         gapPausedNotification = "ٹریکنگ رک گئی — جاری رکھنے کیلئے ٹیپ کریں",
         rakatUnitShort = "ر",
+        notificationHint = "لاک اسکرین پیشرفت اور سینسر وقفے کی اطلاع کیلئے اجازت دیں",
+        allowAlertsLabel = "اطلاعات کی اجازت",
     )
 }
 

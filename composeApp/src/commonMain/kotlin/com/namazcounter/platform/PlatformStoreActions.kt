@@ -17,6 +17,7 @@ expect object PlatformStoreActions {
     fun requestInAppReview(userInitiated: Boolean)
     fun openStoreForUpdates()
     fun checkForFlexibleUpdate()
+    fun refreshDownloadedUpdateState()
     fun completeFlexibleUpdate()
 }
 

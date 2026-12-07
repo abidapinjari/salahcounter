@@ -3,12 +3,17 @@ package com.namazcounter.wear
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.ambient.AmbientLifecycleObserver
@@ -59,9 +64,12 @@ class WearMainActivity : ComponentActivity() {
 
     private lateinit var ambientObserver: AmbientLifecycleObserver
 
+    private var hasNotificationPermission by mutableStateOf(true)
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) {
+    ) { granted ->
+        hasNotificationPermission = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         // Ongoing notification visibility is best-effort; foreground sensing continues regardless
     }
 
@@ -70,12 +78,12 @@ class WearMainActivity : ComponentActivity() {
 
         // Mandatory initialization in BOTH Activity and Service
         AppPreferences.init(applicationContext)
+        refreshNotificationPermissionState()
         WearSessionCoordinator.registerTileRefreshHandler {
             WearQuickLaunchTileService.requestTileUpdate(applicationContext)
         }
         WearSessionCoordinator.loadPreferences(filesDir)
         handleLaunchIntent(intent)
-        requestNotificationPermissionIfNeeded()
 
         ambientObserver = AmbientLifecycleObserver(this, ambientCallback)
         lifecycle.addObserver(ambientObserver)
@@ -84,6 +92,8 @@ class WearMainActivity : ComponentActivity() {
             val state by WearSessionCoordinator.state.collectAsStateWithLifecycle()
             WearAppRoot(
                 state = state,
+                needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission,
+                onRequestNotificationPermission = { requestNotificationPermissionIfNeeded(force = true) },
                 onSelectPrayer = { selection ->
                     val shouldStartImmediately = WearSessionCoordinator.onSelectPrayerFromW1(selection)
                     if (shouldStartImmediately) {
@@ -135,6 +145,7 @@ class WearMainActivity : ComponentActivity() {
                             ?.copy(rakats = cp.targetRakats.coerceIn(1, 20))
                             ?: Prayer(cp.prayerId, cp.prayerName, cp.targetRakats.coerceIn(1, 20))
                         val recordCsv = state.debugRecorderEnabled && state.debugRecorderAvailable
+                        requestNotificationPermissionIfNeeded(force = false)
                         WearPrayerSensorService.start(
                             context = this,
                             prayer = prayer,
@@ -213,6 +224,7 @@ class WearMainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshNotificationPermissionState()
         WearSessionCoordinator.loadPreferences(filesDir)
     }
 
@@ -267,6 +279,7 @@ class WearMainActivity : ComponentActivity() {
     }
 
     private fun startPrayerService(selection: PrayerSelection) {
+        requestNotificationPermissionIfNeeded(force = false)
         val current = WearSessionCoordinator.state.value
         val recordCsv = current.debugRecorderEnabled && current.debugRecorderAvailable
         WearPrayerSensorService.start(
@@ -279,18 +292,51 @@ class WearMainActivity : ComponentActivity() {
         )
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
+    private fun refreshNotificationPermissionState() {
+        hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestNotificationPermissionIfNeeded(force: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val granted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        refreshNotificationPermissionState()
+        if (hasNotificationPermission) return
+        val requestedBefore = AppPreferences.getBoolean(PREF_WEAR_NOTIF_REQUESTED, false)
+        if (!force && requestedBefore) return
+        if (
+            force &&
+            requestedBefore &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            openNotificationSettings()
+            return
+        }
+        AppPreferences.setBoolean(PREF_WEAR_NOTIF_REQUESTED, true)
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun openNotificationSettings() {
+        val notifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        try {
+            startActivity(notifIntent)
+        } catch (_: Throwable) {
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            )
+            try {
+                startActivity(fallback)
+            } catch (_: Throwable) { }
         }
     }
 
     companion object {
+        private const val PREF_WEAR_NOTIF_REQUESTED = "wear_notif_perm_requested_once"
         const val EXTRA_AUTO_START_QUICK = "extra_auto_start_quick"
         const val EXTRA_REMOTE_LAUNCH = "extra_remote_launch"
         const val EXTRA_REMOTE_PRAYER_ID = "extra_remote_prayer_id"

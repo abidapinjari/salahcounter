@@ -81,14 +81,8 @@ actual object PlatformStoreActions {
         }
 
         // Surface restart banner immediately if an update finished downloading while backgrounded.
-        try {
-            manager?.appUpdateInfo?.addOnSuccessListener { info ->
-                if (info.installStatus() == InstallStatus.DOWNLOADED) {
-                    _isUpdateDownloaded.value = true
-                }
-            }
-        } catch (_: Throwable) {
-            // Gracefully ignore when Play Store is unavailable (e.g., emulator/sideload).
+        if (manager != null) {
+            refreshDownloadedUpdateState()
         }
     }
 
@@ -136,6 +130,17 @@ actual object PlatformStoreActions {
             }
         } catch (_: Throwable) {
             // Gracefully ignore on devices without Google Play Store.
+        }
+    }
+
+    actual fun refreshDownloadedUpdateState() {
+        val manager = synchronized(lock) { appUpdateManager } ?: return
+        try {
+            manager.appUpdateInfo.addOnSuccessListener { info ->
+                _isUpdateDownloaded.value = info.installStatus() == InstallStatus.DOWNLOADED
+            }
+        } catch (_: Throwable) {
+            // Gracefully ignore when Play Store is unavailable (e.g., emulator/sideload).
         }
     }
 

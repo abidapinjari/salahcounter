@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -240,6 +241,58 @@ fun TrackingModeSelectorBar(
                     isBlocked = sensorHealth.isModeBlocked(selectedMode),
                     onInspectSensors = onInspectSensors
                 )
+            }
+            if (!selectedMode.usesCamera) {
+                val notificationPermission = rememberNotificationPermissionState()
+                if (notificationPermission.isRequiredOnPlatform && !notificationPermission.isGranted) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("picker_notification_rationale_banner")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AppTheme.PillBackground)
+                            .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "🔔",
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = strings.notificationPermissionHint,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp,
+                            color = AppTheme.TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("picker_allow_notifications_button")
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
+                                .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (notificationPermission.hasRequestedOnce) {
+                                        notificationPermission.openAppSettings()
+                                    } else {
+                                        notificationPermission.launchPermissionRequest()
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = strings.notificationPermissionAllow,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppTheme.ElectricBlueTop
+                            )
+                        }
+                    }
+                }
             }
         }
     }

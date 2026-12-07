@@ -51,6 +51,8 @@ fun WearAppRoot(
     onCycleHandStyle: () -> Unit,
     onToggleDebugRecorder: (Boolean) -> Unit,
     onDeleteAllWatchData: () -> Unit,
+    needsNotificationPermission: Boolean = false,
+    onRequestNotificationPermission: () -> Unit = {},
 ) {
     val route = state.nav.currentRoute
     val isRouteBackLocked = state.nav.isBackLocked
@@ -97,6 +99,8 @@ fun WearAppRoot(
                                     selection = selection,
                                     onConfirmStart = onConfirmStartFromW2,
                                     onOpenCalibration = onOpenCalibration,
+                                    needsNotificationPermission = needsNotificationPermission,
+                                    onRequestNotificationPermission = onRequestNotificationPermission,
                                 )
                             } else {
                                 WearPrayerPickerScreen(

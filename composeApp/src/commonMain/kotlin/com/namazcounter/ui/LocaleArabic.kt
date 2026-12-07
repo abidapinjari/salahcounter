@@ -335,4 +335,6 @@ object ArabicStrings : AppStrings {
     override val debugSectionHealth = "حالة حساسات الجهاز (%1/7 جاهز)"
     override val debugSectionEventLog = "سجل الوضعيات ودمج الحساسات (%1)"
     override val debugEmptyLogHint = "حرّك الهاتف أو أمِله أو غطِّ حساس القرب لمعاينة أحداث الدمج الفورية…"
+    override val notificationPermissionHint = "تُظهر الإشعارات تقدّم الصلاة على شاشة القفل وتنبيهات انقطاع الحساس. يستمر العدّ حتى لو رُفضت."
+    override val notificationPermissionAllow = "سماح"
 }

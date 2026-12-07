@@ -495,85 +495,100 @@ fun WearPrayerPickerScreen(
  * W2: Pre-Check & Start screen (skippable when 1-Tap Quick Start is enabled in W8).
  * Tapping START strictly clears the back-stack to W3 Active Prayer.
  */
+@OptIn(ExperimentalWearFoundationApi::class)
 @Composable
 fun WearPreCheckScreen(
     state: WearSessionUiState,
     selection: PrayerSelection,
     onConfirmStart: () -> Unit,
     onOpenCalibration: () -> Unit,
+    needsNotificationPermission: Boolean = false,
+    onRequestNotificationPermission: () -> Unit = {},
 ) {
     val strings = LocalWearStrings.current
     val prayerLabel = strings.prayerName(selection.prayer.id, selection.prayer.name)
+    val listState = rememberScalingLazyListState()
+    val focusRequester = rememberActiveFocusRequester()
 
     Scaffold(
         timeText = { TimeText() },
+        positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
         modifier = Modifier
             .fillMaxSize()
             .background(WearPalette.OledBlack),
     ) {
-        Column(
+        ScalingLazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+                .rotaryScrollable(
+                    behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+                    focusRequester = focusRequester,
+                )
+                .padding(horizontal = 10.dp),
+            state = listState,
+            autoCentering = AutoCenteringParams(itemIndex = 1),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = strings.preCheckTitle,
-                    style = MaterialTheme.typography.caption2,
-                    color = WearPalette.TextSecondary,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "$prayerLabel • ${strings.ltrToken("${selection.prayer.rakats}")}",
-                    style = MaterialTheme.typography.title2,
-                    color = WearPalette.CyanPrimary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("w2_prayer_summary"),
-                )
-                if (selection.masbuqOffset > 0) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(
-                        text = "${strings.masbuqOffset}: ${strings.ltrToken("+${selection.masbuqOffset}")}",
+                        text = strings.preCheckTitle,
                         style = MaterialTheme.typography.caption2,
-                        color = WearPalette.WarningAmber,
+                        color = WearPalette.TextSecondary,
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "$prayerLabel • ${strings.ltrToken("${selection.prayer.rakats}")}",
+                        style = MaterialTheme.typography.title2,
+                        color = WearPalette.CyanPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("w2_prayer_summary"),
+                    )
+                    if (selection.masbuqOffset > 0) {
+                        Text(
+                            text = "${strings.masbuqOffset}: ${strings.ltrToken("+${selection.masbuqOffset}")}",
+                            style = MaterialTheme.typography.caption2,
+                            color = WearPalette.WarningAmber,
+                        )
+                    }
                 }
             }
 
             // Watch fit summary
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "${strings.wristLabel}: ${strings.wristName(state.wristSide)} • ${strings.crownLabel}: ${strings.crownName(state.crownOrientation)}",
-                    style = MaterialTheme.typography.caption3,
-                    color = WearPalette.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val calText = if (state.calibrationRecord != null) {
-                    "${strings.calibratedBadge} ${strings.ltrToken("(${state.calibrationRecord.minPairSeparationDeg.toInt()}°)")}"
-                } else {
-                    strings.handStyleName(state.handStyle)
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "${strings.wristLabel}: ${strings.wristName(state.wristSide)} • ${strings.crownLabel}: ${strings.crownName(state.crownOrientation)}",
+                        style = MaterialTheme.typography.caption3,
+                        color = WearPalette.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val calText = if (state.calibrationRecord != null) {
+                        "${strings.calibratedBadge} ${strings.ltrToken("(${state.calibrationRecord.minPairSeparationDeg.toInt()}°)")}"
+                    } else {
+                        strings.handStyleName(state.handStyle)
+                    }
+                    Text(
+                        text = calText,
+                        style = MaterialTheme.typography.caption3,
+                        color = if (state.calibrationRecord != null) WearPalette.CompletedEmerald else WearPalette.TextSecondary,
+                        maxLines = 1,
+                    )
                 }
-                Text(
-                    text = calText,
-                    style = MaterialTheme.typography.caption3,
-                    color = if (state.calibrationRecord != null) WearPalette.CompletedEmerald else WearPalette.TextSecondary,
-                    maxLines = 1,
-                )
             }
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            item {
                 Chip(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -593,7 +608,51 @@ fun WearPreCheckScreen(
                         )
                     },
                 )
-                if (state.calibrationRecord == null) {
+            }
+
+            if (needsNotificationPermission) {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = strings.notificationHint,
+                            style = MaterialTheme.typography.caption3,
+                            color = WearPalette.TextSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp)
+                                .testTag("w2_notification_rationale"),
+                        )
+                        Chip(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("w2_allow_alerts_button"),
+                            onClick = onRequestNotificationPermission,
+                            colors = ChipDefaults.secondaryChipColors(
+                                backgroundColor = WearPalette.SurfaceElevated,
+                                contentColor = WearPalette.CyanPrimary,
+                            ),
+                            label = {
+                                Text(
+                                    text = strings.allowAlertsLabel,
+                                    style = MaterialTheme.typography.caption1,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (state.calibrationRecord == null) {
+                item {
                     Chip(
                         modifier = Modifier
                             .fillMaxWidth()

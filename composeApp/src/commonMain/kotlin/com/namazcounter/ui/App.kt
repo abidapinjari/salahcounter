@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -302,8 +303,13 @@ private fun PrayerPickerScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
     NeoTactileBackground {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 600.dp)
                 .fillMaxSize()
                 .safeDrawingPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
@@ -1306,6 +1312,7 @@ private fun PrayerPickerScreen(
             }
             }
         }
+        }
     }
 
     AnimatedVisibility(
@@ -1522,9 +1529,13 @@ private fun SessionScreen(
         mutableStateOf<List<CorrectionEvent>>(emptyList())
     }
 
+    val notificationPermission = rememberNotificationPermissionState()
+    fun currentHistoryPrayerName(): String =
+        if (isTaraweeh) "${prayer.name} #$taraweehSetNumber" else prayer.name
+
     // Immediate non-visual haptic confirmation, lock-screen notification updates, and history saving.
     // Wired directly to PrayerSession.onEvent so everything fires synchronously even while screen is locked!
-    DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp) {
+    DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp, taraweehSetNumber) {
         session.onEvent = { event ->
             when (event) {
                 is SessionEvent.PostureChanged -> {
@@ -1538,7 +1549,7 @@ private fun SessionScreen(
                     if (!trackingMode.usesCamera) {
                         val snap = session.state.value.counter
                         updateLockScreenSensorStatus(
-                            title = "${prayer.name} • ${snap.completed}/${snap.target} Rakats",
+                            title = "${currentHistoryPrayerName()} • ${snap.completed}/${snap.target} Rakats",
                             detail = "${trackingMode.shortLabel} • ${event.current.name} detected"
                         )
                     }
@@ -1554,7 +1565,7 @@ private fun SessionScreen(
                     val latest = session.state.value.counter
                     PrayerHistoryRepository.upsertSession(
                         sessionId = activeSessionId,
-                        prayerName = prayer.name,
+                        prayerName = currentHistoryPrayerName(),
                         completedRakats = latest.completed,
                         targetRakats = latest.target,
                         missedRukuCount = latest.rakatsWithoutRuku,
@@ -1569,7 +1580,7 @@ private fun SessionScreen(
                     )
                     if (!trackingMode.usesCamera) {
                         updateLockScreenSensorStatus(
-                            title = "${prayer.name} • ${event.completed}/${event.target} Rakats",
+                            title = "${currentHistoryPrayerName()} • ${event.completed}/${event.target} Rakats",
                             detail = if (event.reachedTarget) {
                                 "Prayer target completed ✓"
                             } else {
@@ -1611,7 +1622,7 @@ private fun SessionScreen(
         }
         PrayerHistoryRepository.upsertSession(
             sessionId = activeSessionId,
-            prayerName = prayer.name,
+            prayerName = currentHistoryPrayerName(),
             completedRakats = latest.completed,
             targetRakats = latest.target,
             missedRukuCount = latest.rakatsWithoutRuku,
@@ -1640,7 +1651,7 @@ private fun SessionScreen(
             if (latest.completed > activeMasbuqOffset || (hasPerformedProgress && latest.completed > 0)) {
                 PrayerHistoryRepository.upsertSession(
                     sessionId = activeSessionId,
-                    prayerName = prayer.name,
+                    prayerName = currentHistoryPrayerName(),
                     completedRakats = latest.completed,
                     targetRakats = latest.target,
                     missedRukuCount = latest.rakatsWithoutRuku,
@@ -1692,6 +1703,15 @@ private fun SessionScreen(
             pausedByCamera = false
             guardState = CameraGuardState()
             syncPauseState()
+            // Request Android 13+ POST_NOTIFICATIONS once for the ongoing lock-screen status card;
+            // foreground sensor tracking degrades gracefully and keeps counting even if declined.
+            if (
+                notificationPermission.isRequiredOnPlatform &&
+                !notificationPermission.isGranted &&
+                !notificationPermission.hasRequestedOnce
+            ) {
+                notificationPermission.launchPermissionRequest()
+            }
         } else {
             pocketShieldActive = false
             cameraGuard.reset()
@@ -1874,9 +1894,14 @@ private fun SessionScreen(
             )
         }
 
-        // Floating Semi-Transparent HUD Controls
+        // Floating Semi-Transparent HUD Controls (adaptive width for tablets/foldables)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 600.dp)
                 .fillMaxSize()
                 .safeDrawingPadding()
                 .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -2310,7 +2335,7 @@ private fun SessionScreen(
                                         val nextTotal = taraweehCumulativeRakats + latest.completed
                                         PrayerHistoryRepository.upsertSession(
                                             sessionId = activeSessionId,
-                                            prayerName = prayer.name,
+                                            prayerName = currentHistoryPrayerName(),
                                             completedRakats = latest.completed,
                                             targetRakats = latest.target,
                                             missedRukuCount = latest.rakatsWithoutRuku,
@@ -2498,7 +2523,7 @@ private fun SessionScreen(
                                 if (latest.completed > activeMasbuqOffset || (hasPerformedProgress && latest.completed > 0)) {
                                     PrayerHistoryRepository.upsertSession(
                                         sessionId = activeSessionId,
-                                        prayerName = prayer.name,
+                                        prayerName = currentHistoryPrayerName(),
                                         completedRakats = latest.completed,
                                         targetRakats = latest.target,
                                         missedRukuCount = latest.rakatsWithoutRuku,
@@ -2545,6 +2570,7 @@ private fun SessionScreen(
             }
             }
         }
+        }
 
         // Dim OLED Pocket Touch-Lock Shield (topmost overlay when inside pocket)
         AnimatedVisibility(
@@ -2588,13 +2614,15 @@ private fun SessionScreen(
         if (showReviewModal) {
             PhonePostSessionReviewModal(
                 sessionId = activeSessionId,
-                prayerName = strings.getPrayerName(prayer.id, prayer.name),
+                prayerName = strings.getPrayerName(prayer.id, currentHistoryPrayerName()),
                 rawCompletedRakats = autoDetectedRakats,
                 targetRakats = c.target,
                 confidence = c.confidence,
                 captureSource = trackingMode.toCaptureSource(),
                 initialAdjustedRakats = c.completed,
                 initialCorrections = liveCorrectionEvents,
+                taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
+                taraweehPriorCumulativeRakats = if (isTaraweeh) taraweehCumulativeRakats else 0,
                 onResume = { editedRakats, editedCorrections ->
                     val delta = editedRakats - session.state.value.counter.completed
                     if (delta != 0) {
@@ -2612,7 +2640,7 @@ private fun SessionScreen(
                         val cumulative = if (isTaraweeh) taraweehCumulativeRakats + finalRakats else 0
                         PrayerHistoryRepository.upsertSession(
                             sessionId = activeSessionId,
-                            prayerName = prayer.name,
+                            prayerName = currentHistoryPrayerName(),
                             completedRakats = finalRakats,
                             targetRakats = c.target,
                             missedRukuCount = c.rakatsWithoutRuku,

@@ -695,3 +695,30 @@
     - Android Lint (`gradle :app:lintDebug :wearApp:lintDebug --console=plain`) & `compile_applet`: **PASSED (0 errors)**.
     - Merged Release Manifests Verified: **ZERO `android.permission.INTERNET`** in both `:app` and `:wearApp`; ZERO forbidden Wear permissions; `FileProvider` and `specialUse` FGS declarations intact.
     - **Environment Note**: `xcodebuild` / SwiftUI `iosApp` archive and physical device testing remain pending on macOS + physical Apple/Wear hardware.
+- **2026-12-07 (Pre-Store Compliance, Safety & Parity Pass)**:
+  - **Manifest, Large-Screen Policy & Data Extraction Rules**:
+    - Updated `composeApp/src/androidMain/AndroidManifest.xml` (`android.hardware.camera` `required="false"`, `android:fullBackupContent="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"`, removed `android:screenOrientation` lock) and created `composeApp/src/androidMain/res/xml/data_extraction_rules.xml`; added `android:fullBackupContent="false"` to `wearApp/src/main/AndroidManifest.xml`.
+    - Centered `PrayerPickerScreen` and `SessionScreen` HUD with `Modifier.widthIn(max = 600.dp).fillMaxSize()` in `App.kt` for tablets/foldables.
+  - **Android 13+ `POST_NOTIFICATIONS` Runtime Flow (Phone & Watch)**:
+    - Created `NotificationPermission.kt`/`.android.kt`/`.ios.kt`, added localized 4-language rationale (`notificationPermissionHint` / `notificationPermissionAllow`) + `>= 48.dp` Allow/Settings button in `TrackingModeSelectorBar` and non-blocking first-time request on Pocket/Mat entry in `SessionScreen`.
+    - Upgraded Wear W2 `WearPreCheckScreen` with rotary-scrollable rationale + `>= 48.dp` `"Allow Alerts"` chip (EN/AR-RTL/HI/UR) and notification-settings fallback in `WearMainActivity.kt`; foreground tracking degrades gracefully if declined.
+  - **MediaPipe `PoseLandmarker` Shutdown JNI Race Fix (`CameraPoseView.android.kt`)**:
+    - Guarded `landmarkerRef` set, `detectAsync(...)`, and `close()` behind `landmarkerLock` and called `analysisRef.getAndSet(null)?.clearAnalyzer()` before `provider?.unbindAll()` and executor shutdown.
+  - **Play Flexible Update `onResume()` Refresh (`PlatformStoreActions.kt/.android.kt/.ios.kt`, `MainActivity.kt`)**:
+    - Added `PlatformStoreActions.refreshDownloadedUpdateState()` wired into `MainActivity.onResume()` and `attachActivity(...)`.
+  - **Phone Taraweeh Multi-Set Parity (`App.kt`, `CompanionFeaturesUi.kt`, `Localization.kt`, `DomainTest.kt`)**:
+    - Persisted Phone Taraweeh sessions with `"${prayer.name} #$taraweehSetNumber"`, preserved `#N` set suffixes in `AppStrings.getPrayerName(...)` across all 4 locales, and displayed live cumulative Taraweeh badge (`review_taraweeh_cumulative_badge`) in `PhonePostSessionReviewModal`.
+  - **Pre-GA Store Hooks (`keystore.properties.example`, `PlatformStoreActions.ios.kt`)**:
+    - Documented shared Phone + Watch upload keystore & CI env vars in `keystore.properties.example` and added `APP_STORE_CONNECT_APP_ID` placeholder in `PlatformStoreActions.ios.kt`.
+  - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
+    - Unit Tests: **123 / 123 tests PASSED (0 failures, 0 errors, 0 skipped)** (`:shared:core-detection` 13, `:shared:core-prayer` 14, `:shared:core-data` 20, `:composeApp` 52, `:tools:replay` 5, `:wearApp` 19).
+    - iOS Compilation: `:composeApp:compileKotlinIosSimulatorArm64` & `:composeApp:compileKotlinIosArm64` **PASSED (0 errors)** (`xcodebuild` requires macOS Xcode).
+    - Android Lint & Applet: `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease`, and `compile_applet` **PASSED (0 errors; 0 `DataExtractionRules`/`DiscouragedApi` warnings)**.
+    - R8 Release Artifacts & Manifests:
+      - `wearApp-release-unsigned.apk`: **1.46 MB** (`1,534,757` bytes, `< 5.00 MB`)
+      - `wearApp-release.aab`: **3.36 MB** (`3,522,374` bytes)
+      - `app-release.aab`: **28.22 MB** (`29,589,877` bytes)
+      - `app-release-unsigned.apk` (`-PbundleModel=true`): **49.79 MB** (`52,203,465` bytes)
+      - Merged release manifests verified: **ZERO `INTERNET`** in both `:app` and `:wearApp`, `fullBackupContent="false"` + `dataExtractionRules` in both, `camera required="false"` & no orientation lock in `:app`.
+      - `:shared:core-detection` and `:shared:core-prayer` confirmed strictly pure Kotlin stdlib ONLY.
+

@@ -402,6 +402,8 @@ interface AppStrings {
     val debugSectionHealth: String
     val debugSectionEventLog: String
     val debugEmptyLogHint: String
+    val notificationPermissionHint: String
+    val notificationPermissionAllow: String
 }
 
 /**
@@ -547,7 +549,11 @@ fun AppStrings.getPrayerName(id: String, defaultName: String = ""): String {
         lower.startsWith("duha") -> duhaName
         lower.startsWith("sunnah_2") || lower.startsWith("sunnah / nafl") -> sunnah2Name
         lower.startsWith("sunnah_4") || lower.startsWith("sunnah (4)") -> sunnah4Name
-        lower.startsWith("taraweeh") -> taraweehName
+        lower.startsWith("taraweeh") -> {
+            val suffix = id.indexOf('#').takeIf { it >= 0 }?.let { id.substring(it).trim() }
+                ?: defaultName.indexOf('#').takeIf { it >= 0 }?.let { defaultName.substring(it).trim() }
+            if (suffix != null) "$taraweehName $suffix" else taraweehName
+        }
         lower.startsWith("custom") -> customPrayerName
         defaultName.isNotBlank() -> defaultName
         else -> id

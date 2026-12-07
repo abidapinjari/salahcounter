@@ -335,4 +335,6 @@ object EnglishStrings : AppStrings {
     override val debugSectionHealth = "SENSOR HARDWARE HEALTH (%1/7 READY)"
     override val debugSectionEventLog = "LIVE POSTURE & FUSION EVENT LOG (%1)"
     override val debugEmptyLogHint = "Move phone, tilt, or cover proximity sensor to inspect real-time fusion events…"
+    override val notificationPermissionHint = "Notifications show lock-screen prayer progress and sensor-gap alerts. Counting works even if declined."
+    override val notificationPermissionAllow = "Allow"
 }

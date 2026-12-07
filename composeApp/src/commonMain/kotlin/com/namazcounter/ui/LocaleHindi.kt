@@ -335,4 +335,6 @@ object HindiStrings : AppStrings {
     override val debugSectionHealth = "सेंसर हार्डवेयर स्वास्थ्य (%1/7 तैयार)"
     override val debugSectionEventLog = "लाइव मुद्रा और फ़्यूज़न लॉग (%1)"
     override val debugEmptyLogHint = "रीयल-टाइम फ़्यूज़न ईवेंट देखने के लिए फ़ोन हिलाएँ, झुकाएँ या प्रॉक्सिमिटी सेंसर ढकें…"
+    override val notificationPermissionHint = "सूचनाएँ लॉक-स्क्रीन पर नमाज़ की प्रगति और सेंसर-गैप अलर्ट दिखाती हैं। अस्वीकार करने पर भी गिनती जारी रहती है।"
+    override val notificationPermissionAllow = "अनुमति दें"
 }

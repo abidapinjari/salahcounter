@@ -26,6 +26,7 @@ import com.namazcounter.domain.SensorSnapshot
 import com.namazcounter.domain.SessionEvent
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.Vec3
+import com.namazcounter.ui.getPrayerName
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -1363,6 +1364,9 @@ class SettingsLocalizationParityTest {
                 "debugSectionHealth" to strings.debugSectionHealth,
                 "debugSectionEventLog" to strings.debugSectionEventLog,
                 "debugEmptyLogHint" to strings.debugEmptyLogHint,
+                // Android 13+ Notification Permission Rationale
+                "notificationPermissionHint" to strings.notificationPermissionHint,
+                "notificationPermissionAllow" to strings.notificationPermissionAllow,
             )
 
             fields.forEach { (key, value) ->
@@ -1442,7 +1446,38 @@ class SettingsLocalizationParityTest {
                 assertTrue(strings.taraweehNextSetButton != com.namazcounter.ui.EnglishStrings.taraweehNextSetButton, "Locale '$code' taraweehNextSetButton not translated")
                 assertTrue(strings.debugSectionPocket != com.namazcounter.ui.EnglishStrings.debugSectionPocket, "Locale '$code' debugSectionPocket not translated")
                 assertTrue(strings.watchLastSyncedPrefix != com.namazcounter.ui.EnglishStrings.watchLastSyncedPrefix, "Locale '$code' watchLastSyncedPrefix not translated")
+                assertTrue(strings.notificationPermissionHint != com.namazcounter.ui.EnglishStrings.notificationPermissionHint, "Locale '$code' notificationPermissionHint not translated")
+                assertTrue(strings.notificationPermissionAllow != com.namazcounter.ui.EnglishStrings.notificationPermissionAllow, "Locale '$code' notificationPermissionAllow not translated")
             }
+        }
+    }
+
+    @Test fun taraweehSetNumberSuffixPreservedAcrossAllLocales() {
+        val locales = listOf(
+            "en" to com.namazcounter.ui.EnglishStrings,
+            "ar" to com.namazcounter.ui.ArabicStrings,
+            "hi" to com.namazcounter.ui.HindiStrings,
+            "ur" to com.namazcounter.ui.UrduStrings,
+        )
+        locales.forEach { (code, strings) ->
+            val fromWatchOrHistory = strings.getPrayerName("Taraweeh #3", "Taraweeh #3")
+            assertEquals(
+                "${strings.taraweehName} #3",
+                fromWatchOrHistory,
+                "Locale '$code' must preserve #3 set suffix for history/watch Taraweeh records",
+            )
+            val fromPhoneSession = strings.getPrayerName("taraweeh", "Taraweeh #2")
+            assertEquals(
+                "${strings.taraweehName} #2",
+                fromPhoneSession,
+                "Locale '$code' must preserve #2 set suffix when id == 'taraweeh'",
+            )
+            val plainTaraweeh = strings.getPrayerName("taraweeh", "Taraweeh")
+            assertEquals(
+                strings.taraweehName,
+                plainTaraweeh,
+                "Locale '$code' must not add spurious suffix for plain Taraweeh",
+            )
         }
     }
 }

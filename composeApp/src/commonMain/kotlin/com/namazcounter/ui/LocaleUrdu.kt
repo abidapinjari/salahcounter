@@ -335,4 +335,6 @@ object UrduStrings : AppStrings {
     override val debugSectionHealth = "سینسر ہارڈویئر صحت (%1/7 تیار)"
     override val debugSectionEventLog = "براہِ راست حالت اور فیوژن لاگ (%1)"
     override val debugEmptyLogHint = "براہِ راست فیوژن ایونٹس دیکھنے کیلئے فون ہلائیں، جھکائیں یا پراکسیمیٹی سینسر ڈھانپیں…"
+    override val notificationPermissionHint = "اطلاعات لاک اسکرین پر نماز کی پیشرفت اور سینسر وقفے کی تنبیہات دکھاتی ہیں۔ انکار پر بھی گنتی جاری رہتی ہے۔"
+    override val notificationPermissionAllow = "اجازت دیں"
 }

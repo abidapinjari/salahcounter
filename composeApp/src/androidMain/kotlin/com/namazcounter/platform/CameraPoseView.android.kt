@@ -116,7 +116,9 @@ actual fun CameraPoseView(
         val main = Handler(Looper.getMainLooper())
         val closed = AtomicBoolean(false)
         val modelLoadFailed = AtomicBoolean(false)
+        val landmarkerLock = Any()
         val landmarkerRef = AtomicReference<PoseLandmarker?>(null)
+        val analysisRef = AtomicReference<ImageAnalysis?>(null)
         val cameraRef = AtomicReference<Camera?>(null)
         val analysisExecutor = Executors.newSingleThreadExecutor()
         val modelExecutor = Executors.newSingleThreadExecutor()
@@ -179,10 +181,12 @@ actual fun CameraPoseView(
                     fail(latestStrings.cameraInitErrorModelMissing)
                 } else {
                     val lm = createLandmarker(context, buffer, onResult)
-                    if (closed.get()) {
-                        lm.close()
-                    } else {
-                        landmarkerRef.set(lm)
+                    synchronized(landmarkerLock) {
+                        if (closed.get()) {
+                            lm.close()
+                        } else {
+                            landmarkerRef.set(lm)
+                        }
                     }
                 }
             } catch (t: Throwable) {
@@ -205,8 +209,13 @@ actual fun CameraPoseView(
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
+                analysisRef.set(analysis)
                 var lastAnalyzedMs = 0L
                 analysis.setAnalyzer(analysisExecutor) { proxy ->
+                    if (closed.get()) {
+                        proxy.close()
+                        return@setAnalyzer
+                    }
                     val now = SystemClock.uptimeMillis()
                     // Throttle analysis to ~13-14 fps (every 75ms) to preserve battery, reduce thermals,
                     // and minimize GC thrashing during long prayer sessions while easily satisfying the 600ms debounce.
@@ -215,7 +224,7 @@ actual fun CameraPoseView(
                         return@setAnalyzer
                     }
                     lastAnalyzedMs = now
-                    analyse(proxy, landmarkerRef.get(), now)
+                    analyse(proxy, landmarkerLock, closed, landmarkerRef, now)
                 }
                 val selector =
                     if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
@@ -258,6 +267,9 @@ actual fun CameraPoseView(
 
         onDispose {
             closed.set(true)
+            // Detach ImageAnalysis callback BEFORE unbinding and shutting down executors so no
+            // new frame can enter analyse() during teardown.
+            try { analysisRef.getAndSet(null)?.clearAnalyzer() } catch (_: Throwable) { }
             val prevCamera = cameraRef.getAndSet(null)
             cameraStateObserver?.let { obs ->
                 try { prevCamera?.cameraInfo?.cameraState?.removeObserver(obs) } catch (_: Throwable) { }
@@ -267,7 +279,9 @@ actual fun CameraPoseView(
             analysisExecutor.shutdown()
             try { analysisExecutor.awaitTermination(300, TimeUnit.MILLISECONDS) } catch (_: Throwable) { }
             modelExecutor.shutdown()
-            try { landmarkerRef.getAndSet(null)?.close() } catch (_: Throwable) { }
+            synchronized(landmarkerLock) {
+                try { landmarkerRef.getAndSet(null)?.close() } catch (_: Throwable) { }
+            }
         }
     }
 
@@ -379,9 +393,15 @@ private fun createLandmarker(context: Context, model: ByteBuffer, onResult: (Pos
     return PoseLandmarker.createFromOptions(context, options)
 }
 
-private fun analyse(proxy: ImageProxy, landmarker: PoseLandmarker?, timestampMs: Long) {
+private fun analyse(
+    proxy: ImageProxy,
+    landmarkerLock: Any,
+    closed: AtomicBoolean,
+    landmarkerRef: AtomicReference<PoseLandmarker?>,
+    timestampMs: Long,
+) {
     try {
-        if (landmarker == null) return
+        if (closed.get() || landmarkerRef.get() == null) return
         val raw = proxy.toBitmap()
         val rotation = proxy.imageInfo.rotationDegrees
         val bmp = if (rotation == 0) {
@@ -392,7 +412,12 @@ private fun analyse(proxy: ImageProxy, landmarker: PoseLandmarker?, timestampMs:
             raw.recycle()
             rotated
         }
-        landmarker.detectAsync(BitmapImageBuilder(bmp).build(), timestampMs)
+        val mpImage = BitmapImageBuilder(bmp).build()
+        synchronized(landmarkerLock) {
+            if (closed.get()) return
+            val landmarker = landmarkerRef.get() ?: return
+            landmarker.detectAsync(mpImage, timestampMs)
+        }
     } catch (t: Throwable) {
         android.util.Log.w(TAG, "frame skipped: ${t.message}")
     } finally {

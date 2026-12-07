@@ -533,6 +533,8 @@ fun PhonePostSessionReviewModal(
     captureSource: CaptureSource,
     initialAdjustedRakats: Int = rawCompletedRakats,
     initialCorrections: List<CorrectionEvent> = emptyList(),
+    taraweehSetNumber: Int = 0,
+    taraweehPriorCumulativeRakats: Int = 0,
     onResume: (editedRakats: Int, editedCorrections: List<CorrectionEvent>) -> Unit = { _, _ -> },
     onSave: (finalRakats: Int, corrections: List<CorrectionEvent>) -> Unit,
     onDiscard: () -> Unit,
@@ -603,6 +605,27 @@ fun PhonePostSessionReviewModal(
                     fontWeight = FontWeight.Bold,
                     color = if (isUncertain) AppTheme.AccentAmber else AppTheme.AccentEmerald,
                 )
+            }
+
+            if (taraweehSetNumber > 0) {
+                val cumulativeTotal = (taraweehPriorCumulativeRakats + adjustedRakats).coerceAtLeast(0)
+                Box(
+                    modifier = Modifier
+                        .testTag("review_taraweeh_cumulative_badge")
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AppTheme.SanctuaryGold.copy(alpha = 0.16f))
+                        .border(1.dp, AppTheme.SanctuaryGold.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = strings.taraweehSetBadge
+                            .replace("%1", taraweehSetNumber.toString())
+                            .replace("%2", cumulativeTotal.toString()),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.SanctuaryGold,
+                    )
+                }
             }
 
             // Large >= 48dp [ - ]  COUNT / TARGET  [ + ] stepper

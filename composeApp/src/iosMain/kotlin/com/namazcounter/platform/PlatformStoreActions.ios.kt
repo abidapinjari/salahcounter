@@ -41,12 +41,20 @@ object IosStoreReviewHook {
 
 actual object PlatformStoreActions {
     /**
-     * Native App Store deep-link (uses `itms-apps://` scheme to hand off directly to Apple's
-     * App Store app — zero background HTTP requests inside Namaz Counter).
-     * Replace with `itms-apps://apps.apple.com/app/id<APP_STORE_ID>` once the App Store Connect
-     * record is created.
+     * Pre-GA App Store Connect Numeric App ID placeholder.
+     * Replace `""` with your numeric App Store Connect ID (e.g., `"6740123456"`) once the
+     * App Store Connect record is created so `openStoreForUpdates()` deep-links directly to
+     * `itms-apps://apps.apple.com/app/id<APP_STORE_CONNECT_APP_ID>` (falls back to native
+     * App Store search while empty; strictly zero background HTTP/URLSession requests).
      */
-    private const val APP_STORE_UPDATE_URL = "itms-apps://apps.apple.com/search?term=Namaz%20Counter"
+    private const val APP_STORE_CONNECT_APP_ID = ""
+
+    private val appStoreUpdateUrl: String
+        get() = if (APP_STORE_CONNECT_APP_ID.isNotBlank()) {
+            "itms-apps://apps.apple.com/app/id$APP_STORE_CONNECT_APP_ID"
+        } else {
+            "itms-apps://apps.apple.com/search?term=Namaz%20Counter"
+        }
 
     private val _isUpdateDownloaded = MutableStateFlow(false)
     actual val isUpdateDownloaded: StateFlow<Boolean> = _isUpdateDownloaded.asStateFlow()
@@ -55,6 +63,10 @@ actual object PlatformStoreActions {
 
     actual fun checkForFlexibleUpdate() {
         // iOS strictly honors Zero-Network policy; users check updates via native App Store link.
+    }
+
+    actual fun refreshDownloadedUpdateState() {
+        // No-op on iOS.
     }
 
     actual fun completeFlexibleUpdate() {
@@ -83,7 +95,7 @@ actual object PlatformStoreActions {
     actual fun openStoreForUpdates() {
         runOnMain {
             try {
-                val url = NSURL.URLWithString(APP_STORE_UPDATE_URL) ?: return@runOnMain
+                val url = NSURL.URLWithString(appStoreUpdateUrl) ?: return@runOnMain
                 UIApplication.sharedApplication.openURL(
                     url = url,
                     options = emptyMap<Any?, Any>(),
