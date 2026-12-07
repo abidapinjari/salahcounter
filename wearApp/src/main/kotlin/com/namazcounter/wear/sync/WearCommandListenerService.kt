@@ -8,13 +8,13 @@ import com.namazcounter.domain.DebugTraceAckPayload
 import com.namazcounter.domain.LaunchWatchCommand
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.Prayers
+import com.namazcounter.domain.SharedSyncJson
 import com.namazcounter.domain.WearDataLayerPaths
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.wear.WearMainActivity
 import com.namazcounter.wear.session.WearRoute
 import com.namazcounter.wear.session.WearSessionCoordinator
 import com.namazcounter.wear.session.WearSessionUiState
-import kotlinx.serialization.json.Json
 
 /**
  * Receives companion commands and debug-trace acknowledgements from Phone over Wear MessageClient.
@@ -27,7 +27,7 @@ import kotlinx.serialization.json.Json
  */
 class WearCommandListenerService : WearableListenerService() {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SharedSyncJson
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         AppPreferences.init(applicationContext)

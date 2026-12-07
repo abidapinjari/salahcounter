@@ -56,6 +56,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        localeFilters += listOf("en", "ar", "hi", "ur")
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -90,8 +94,14 @@ android {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
             "/META-INF/versions/**",
+            "/META-INF/INDEX.LIST",
+            "/META-INF/DEPENDENCIES",
+            "/META-INF/*.kotlin_module",
             "DebugProbesKt.bin",
             "kotlin-tooling-metadata.json",
+            "google/**/*.proto",
+            "/*.properties",
+            "**/*.kotlin_builtins",
         )
     }
 

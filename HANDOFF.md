@@ -740,3 +740,23 @@
     - R8 Release Artifacts: `app-release.aab` **28.23 MB**, `app-release-unsigned.apk` (`-PbundleModel=true`) **49.79 MB**, `wearApp-release.aab` **3.36 MB**, `wearApp-release-unsigned.apk` **1.48 MB** (`< 5.00 MB`).
     - iOS Compilation: `:composeApp:compileKotlinIosSimulatorArm64` & `:composeApp:compileKotlinIosArm64` **PASSED (0 errors)** (`xcodebuild` unavailable on Linux; requires macOS Xcode).
     - Merged Release Manifests & Invariants: ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in `:app` & `:wearApp`, ZERO HTTP/`URLSession` in iOS, `:shared:core-detection` & `:shared:core-prayer` 100% pure Kotlin stdlib ONLY, `compile_applet` **PASSED**.
+- **2026-12-07 (6-Slide Onboarding Restoration, Bug/UX Fixes, Performance & Release Size Reduction Pass)**:
+  - **Restored All 6 Dedicated Onboarding Slides (`OnboardingScreen.kt`, `Localization.kt`, `Locale*.kt`, `DomainTest.kt`)**:
+    - Restored all 6 swipeable onboarding slides (`ONBOARDING_V2_PAGE_COUNT = 6`): Rakat Tracking, Posture & Omission Engine, Corner Camera & 1.5m Auto-Zoom, Pocket / Trouser Mode (`AnimatedPocketExplainer`), Prayer Mat Mode (`AnimatedPrayerMatExplainer`), and 100% On-Device Privacy & Camera Permission (`AnimatedPrivacyExplainer`) with interactive focus chips and full 4-language (`en`, `ar` RTL, `hi`, `ur` RTL) localization (`OnboardingSlidesParityTest`).
+  - **Build-Cache, Landscape, Wear Swipe & Notification Fixes**:
+    - Moved Android resources from `composeApp/src/androidMain/res/` into `app/src/main/res/` and removed the duplicate `res.directories.add(...)` entry in `app/build.gradle.kts`, fixing warm Gradle build-cache AAPT failures.
+    - Unified `PrayerPickerScreen` Tabs 0/1/2 into single `LazyColumn` scroll containers, added unobstructed side-by-side landscape sensor layout in `SessionScreen`/`SensorSessionBackdrop` (`FlowRow`, `>= 48.dp` targets), and polished `LanguageSelectorDialog`.
+    - Fixed Wear native Window vs Compose `SwipeToDismissBox` race (`shouldBlockNativeWindowSwipe`, `canComposeSwipeBack`, `key(route)`, active W6 calibration hold lock) and delayed W2 notification prompt by 450 ms (removing surprise W1 cold-launch popup).
+  - **App Size & Hot-Path Optimizations**:
+    - Configured 4-locale `localeFilters`, expanded `packaging.resources.excludes`, opt-in `-PprodAbiOnly=true` sideload ABI filter, narrowed MediaPipe/Protobuf/CameraX/Wear R8 keep rules (`-repackageclasses`), shared `SharedSyncJson`/`SharedPrettyJson`, reusable camera rotation `Matrix`, deferred 25 Hz `settings` read in `WearPrayerSensorService`, deduplicated `PrayerMonogramBadge`, and enabled iOS Release dead-code stripping & whole-module compilation.
+  - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
+    - Unit Tests: **126 / 126 PASSED (0 failures, 0 errors, 0 skipped)** (`:shared:core-detection` 13, `:shared:core-prayer` 14, `:shared:core-data` 20, `:composeApp` 54, `:tools:replay` 5, `:wearApp` 20).
+    - Release Artifact Sizes (Before → After):
+      - `app-release.aab`: `28.23 MB` → **`27.17 MB`** (`-1.06 MB` / `-3.75%`; DEX `-722 KB` / `-28.2%`)
+      - `app-release-unsigned.apk` (`-PbundleModel=true`): `49.79 MB` → **`48.86 MB`** (`-971 KB`); with `-PprodAbiOnly=true`: **`23.42 MB`** (`-26.37 MB` / `-52.96%`)
+      - `wearApp-release.aab`: `3.36 MB` → **`3.29 MB`** (`-81 KB` / `-2.30%`)
+      - `wearApp-release-unsigned.apk`: `1.48 MB` → **`1.29 MB`** (`-197 KB` / `-12.72%`, `< 5 MB`)
+    - Android Lint & Applet: `:wearApp:lintDebug` **0 errors, 0 warnings**; `:app:lintDebug` & `:app:lintVitalRelease` **0 errors**; `compile_applet` **PASSED**; warm-cached `:app:bundleRelease` **PASSED**.
+    - iOS Compilation: `:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:compileKotlinIosArm64`, and `:composeApp:compileKotlinIosX64` **PASSED (0 errors)** (`xcodebuild` requires macOS Xcode).
+    - R8 Mappings, Manifests & Invariants: Verified PoseLandmarker/Protobuf/CameraX/Wear services & serializers intact in release mappings; ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in `:app` & `:wearApp`; ZERO HTTP/`URLSession` in iOS; `:shared:core-detection` & `:shared:core-prayer` strictly pure Kotlin stdlib ONLY.
+

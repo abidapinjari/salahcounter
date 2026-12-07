@@ -5,6 +5,7 @@
 # Preserve attributes required for MediaPipe, Protobuf, Kotlin metadata, and readable
 # crash/profiler traces (exact source filenames & line numbers for core detection).
 -keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*, SourceFile, LineNumberTable
+-repackageclasses 'o'
 
 # ------------------------------------------------------------------------------
 # 1. Core Detection & Prayer Recognition Engine (Unobfuscated + Optimal Speed)
@@ -94,28 +95,40 @@
 }
 
 # ------------------------------------------------------------------------------
-# 2. MediaPipe Tasks Vision, JNI, Protobuf-Lite & Flogger
+# 2. MediaPipe Tasks Vision (PoseLandmarker only), JNI, Protobuf-Lite & Flogger
 # ------------------------------------------------------------------------------
--keep class com.google.mediapipe.** { *; }
--keep interface com.google.mediapipe.** { *; }
--keep enum com.google.mediapipe.** { *; }
+# Keep JNI framework, core runtime, containers, and PoseLandmarker packages while
+# allowing R8 to strip unused MediaPipe tasks (face/hand/object/audio/text/etc.).
+-keep class com.google.mediapipe.framework.** { *; }
+-keep class com.google.mediapipe.gpu.** { *; }
+-keep class com.google.mediapipe.proto.** { *; }
+-keep class com.google.mediapipe.formats.** { *; }
+-keep class com.google.mediapipe.tasks.core.** { *; }
+-keep class com.google.mediapipe.tasks.components.** { *; }
+-keep class com.google.mediapipe.tasks.vision.core.** { *; }
+-keep class com.google.mediapipe.tasks.vision.poselandmarker.** { *; }
+-keep class com.google.mediapipe.tasks.vision.posedetector.** { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
 -dontwarn com.google.mediapipe.**
 -dontwarn com.google.auto.value.**
 
-# Protobuf-Lite runtime & generated messages (accessed via Unsafe / reflection)
--keep class com.google.protobuf.** { *; }
--keep interface com.google.protobuf.** { *; }
--keep class * extends com.google.protobuf.GeneratedMessageLite { *; }
--keep class * extends com.google.protobuf.GeneratedMessageLite$Builder { *; }
--keep class * implements com.google.protobuf.Internal$EnumLite { *; }
+# Protobuf-Lite: preserve Unsafe-accessed fields and reflective factory methods ONLY on
+# reachable GeneratedMessageLite subclasses so unused proto schemas are stripped by R8.
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    <fields>;
     *** newBuilder();
     *** parseFrom(...);
     *** getDefaultInstance();
     *** parser();
+    protected java.lang.Object dynamicMethod(...);
+}
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite$Builder {
+    <methods>;
+}
+-keepclassmembers class * implements com.google.protobuf.Internal$EnumLite {
+    public static *** forNumber(int);
 }
 
 # Flogger (used internally by MediaPipe; resolves Platform backend via Class.forName reflection)
@@ -125,9 +138,9 @@
 -keep class com.google.common.flogger.backend.android.** { *; }
 -dontwarn com.google.common.flogger.**
 
-# CameraX uses reflection for camera provider & config initialization
--keep class androidx.camera.** { *; }
--keep interface androidx.camera.** { *; }
+# CameraX ships official consumer ProGuard rules for Camera2Config$DefaultProvider & Quirk
+# subclasses; keep CameraXConfig$Provider implementations and let R8 shrink unused camera modules.
+-keep class * implements androidx.camera.core.CameraXConfig$Provider { *; }
 
 # ------------------------------------------------------------------------------
 # 3. Strip Debug Logging in Release Builds

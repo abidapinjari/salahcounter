@@ -30,6 +30,7 @@ import com.namazcounter.wear.sync.WearCommandListenerService
 import com.namazcounter.wear.sync.WearSyncManager
 import com.namazcounter.wear.tile.WearQuickLaunchTileService
 import com.namazcounter.wear.ui.WearAppRoot
+import kotlinx.coroutines.delay
 
 /**
  * Standalone Wear OS entry Activity hosting W1–W8 screens.
@@ -67,6 +68,7 @@ class WearMainActivity : ComponentActivity() {
     private lateinit var ambientObserver: AmbientLifecycleObserver
 
     private var hasNotificationPermission by mutableStateOf(true)
+    private var launchedRemotely by mutableStateOf(false)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -92,17 +94,20 @@ class WearMainActivity : ComponentActivity() {
 
         setContent {
             val state by WearSessionCoordinator.state.collectAsStateWithLifecycle()
-            // Prompt for POST_NOTIFICATIONS before prayer starts (on W2 Pre-Check, or W1 when 1-Tap Quick Start
-            // bypasses W2) so entering W3 Active Prayer is never interrupted by a system permission dialog.
-            LaunchedEffect(state.nav.currentRoute, state.settings.quickStartEnabled, state.isTracking) {
-                if (
-                    !state.isTracking &&
-                    (
-                        state.nav.currentRoute == WearRoute.W2_PRECHECK ||
-                            (state.nav.currentRoute == WearRoute.W1_PICKER && state.settings.quickStartEnabled)
-                        )
-                ) {
-                    requestNotificationPermissionIfNeeded(force = false)
+            // On W2 Pre-Check (interactive user flow, never during remote launch or active tracking),
+            // let the visible rationale text render first before showing the one-time system dialog.
+            // On W1 with Quick Start enabled, users have an explicit `Allow Alerts` chip instead of a
+            // surprise cold-launch permission popup.
+            LaunchedEffect(state.nav.currentRoute, state.isTracking, launchedRemotely) {
+                if (state.nav.currentRoute == WearRoute.W1_PICKER && launchedRemotely) {
+                    launchedRemotely = false
+                }
+                if (!state.isTracking && !launchedRemotely && state.nav.currentRoute == WearRoute.W2_PRECHECK) {
+                    delay(450L)
+                    val latest = WearSessionCoordinator.state.value
+                    if (!latest.isTracking && latest.nav.currentRoute == WearRoute.W2_PRECHECK) {
+                        requestNotificationPermissionIfNeeded(force = false)
+                    }
                 }
             }
             WearAppRoot(
@@ -251,6 +256,7 @@ class WearMainActivity : ComponentActivity() {
         if (intent == null) return
         if (intent.getBooleanExtra(EXTRA_REMOTE_LAUNCH, false)) {
             intent.removeExtra(EXTRA_REMOTE_LAUNCH)
+            launchedRemotely = true
             val current = WearSessionCoordinator.state.value
             if (!WearCommandListenerService.shouldIgnoreRemoteCommand(current)) {
                 val prayerId = intent.getStringExtra(EXTRA_REMOTE_PRAYER_ID).orEmpty()
@@ -276,6 +282,7 @@ class WearMainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(EXTRA_REMOTE_OPEN_CALIBRATION, false)) {
             intent.removeExtra(EXTRA_REMOTE_OPEN_CALIBRATION)
+            launchedRemotely = true
             val current = WearSessionCoordinator.state.value
             if (!WearCommandListenerService.shouldIgnoreRemoteCommand(current)) {
                 WearSessionCoordinator.openCalibration()
@@ -284,6 +291,7 @@ class WearMainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(EXTRA_AUTO_START_QUICK, false)) {
             intent.removeExtra(EXTRA_AUTO_START_QUICK)
+            launchedRemotely = true
             val current = WearSessionCoordinator.state.value
             val pending = current.nav.pendingSelection
             if (!current.isTracking && pending != null) {

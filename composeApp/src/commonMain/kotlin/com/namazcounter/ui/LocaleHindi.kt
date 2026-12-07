@@ -140,8 +140,12 @@ object HindiStrings : AppStrings {
     override val onboardingModeMat = "मुसल्ला"
     override val onboardingPocketTitle = "पॉकेट मोड (स्क्रीन लॉक)"
     override val onboardingPocketDesc = "स्क्रीन लॉक करके फोन को पैंट या शर्ट की जेब में रखें। मल्टी-सेंसर फ़्यूज़न बिना कैमरे के हर रुकू और सजदे को ट्रैक करता है।"
+    override val onboardingPocketTag1 = "जांघ झुकाव कोण"
+    override val onboardingPocketTag2 = "लॉक-स्क्रीन फ़्यूज़न"
     override val onboardingMatTitle = "मुसल्ला (जा-नमाज़) मोड"
     override val onboardingMatDesc = "फोन को मुसल्ले के ऊपरी किनारे पर सीधा रखें। प्रॉक्सिमिटी और स्थिरता सेंसर कम रोशनी में भी दोनों सजदे पहचान लेते हैं।"
+    override val onboardingMatTag1 = "मुसल्ले पर समतल"
+    override val onboardingMatTag2 = "सजदा प्रॉक्सिमिटी पल्स"
 
     override val settingsTitle = "सेटिंग्स और गोपनीयता"
     override val settingsAppearanceSection = "रूप-रंग और प्राथमिकताएँ"

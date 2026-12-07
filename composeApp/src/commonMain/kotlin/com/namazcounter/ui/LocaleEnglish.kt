@@ -140,8 +140,12 @@ object EnglishStrings : AppStrings {
     override val onboardingModeMat = "Prayer Mat"
     override val onboardingPocketTitle = "Pocket Mode (Screen Locked)"
     override val onboardingPocketDesc = "Lock your screen and keep your phone in your front trouser or shirt pocket. Multi-sensor fusion tracks every Ruku and Sajda with zero camera needed."
+    override val onboardingPocketTag1 = "Thigh Tilt Geometry"
+    override val onboardingPocketTag2 = "Locked-Screen Fusion"
     override val onboardingMatTitle = "Prayer Mat Mode"
     override val onboardingMatDesc = "Place your phone flat face-up near the top of your prayer mat. Proximity and stillness sensing detect both Sajdas cleanly — even in a dark room."
+    override val onboardingMatTag1 = "Flat on Mussalla"
+    override val onboardingMatTag2 = "Sajda Proximity Pulse"
 
     override val settingsTitle = "Settings & Privacy"
     override val settingsAppearanceSection = "Appearance & Preferences"

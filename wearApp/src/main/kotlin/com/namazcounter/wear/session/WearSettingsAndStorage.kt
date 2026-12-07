@@ -4,13 +4,13 @@ import com.namazcounter.domain.CorrectionEvent
 import com.namazcounter.domain.CrownOrientation
 import com.namazcounter.domain.PrayerHandStyle
 import com.namazcounter.domain.SessionCheckpoint
+import com.namazcounter.domain.SharedSyncJson
 import com.namazcounter.domain.Vec3
 import com.namazcounter.domain.WatchPostureAnchors
 import com.namazcounter.domain.WristSide
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.wear.haptics.WearHapticMode
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
  * 4-language parity for standalone Wear OS UI (English, Arabic RTL, Hindi, Urdu RTL).
@@ -134,10 +134,7 @@ object WearCheckpointStore {
     private const val KEY_CHECKPOINT_TARAWEEH_SET = "wear_checkpoint_taraweeh_set_index"
     private const val KEY_CHECKPOINT_TARAWEEH_PRIOR_RAKATS = "wear_checkpoint_taraweeh_prior_rakats"
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = SharedSyncJson
 
     data class StoredCheckpoint(
         val checkpoint: SessionCheckpoint,
@@ -206,10 +203,7 @@ object WearCorrectionStore {
     private const val KEY_CORRECTION_EVENTS = "wear_correction_events_json"
     private const val MAX_STORED_EVENTS = 250
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = SharedSyncJson
 
     fun loadAll(): List<CorrectionEvent> {
         val raw = AppPreferences.getString(KEY_CORRECTION_EVENTS, "")

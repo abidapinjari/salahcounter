@@ -1539,15 +1539,65 @@ class NotificationPermissionFallbackTest {
             ),
             "After a single denial (shouldShowRationale == true), allow Android's second-chance system prompt",
         )
-        assertTrue(
-            com.namazcounter.ui.shouldOpenNotificationSettingsInsteadOfPrompt(
-                hasRequestedOnce = true,
-                shouldShowRationale = false,
-            ),
-            "After permanent denial (hasRequestedOnce && !shouldShowRationale), route directly to OS Notification Settings",
-        )
+            assertTrue(
+                com.namazcounter.ui.shouldOpenNotificationSettingsInsteadOfPrompt(
+                    hasRequestedOnce = true,
+                    shouldShowRationale = false,
+                ),
+                "After permanent denial (hasRequestedOnce && !shouldShowRationale), route directly to OS Notification Settings",
+            )
     }
 }
+
+class OnboardingSlidesParityTest {
+    @Test fun allSixOnboardingSlidesAndModeTagsLocalizedAcrossFourLocales() {
+        assertEquals(
+            6,
+            com.namazcounter.ui.ONBOARDING_V2_PAGE_COUNT,
+            "Onboarding must expose all 6 dedicated slides (Precision, Posture, Camera, Pocket, Mat, Privacy)",
+        )
+        val locales = listOf(
+            "en" to com.namazcounter.ui.EnglishStrings,
+            "ar" to com.namazcounter.ui.ArabicStrings,
+            "hi" to com.namazcounter.ui.HindiStrings,
+            "ur" to com.namazcounter.ui.UrduStrings,
+        )
+        locales.forEach { (code, strings) ->
+            val keys = listOf(
+                "slide1Title" to strings.slide1Title,
+                "slide2Title" to strings.slide2Title,
+                "slide3Title" to strings.slide3Title,
+                "slide3Tag1" to strings.slide3Tag1,
+                "slide3Tag2" to strings.slide3Tag2,
+                "onboardingPocketTitle" to strings.onboardingPocketTitle,
+                "onboardingPocketDesc" to strings.onboardingPocketDesc,
+                "onboardingPocketTag1" to strings.onboardingPocketTag1,
+                "onboardingPocketTag2" to strings.onboardingPocketTag2,
+                "onboardingMatTitle" to strings.onboardingMatTitle,
+                "onboardingMatDesc" to strings.onboardingMatDesc,
+                "onboardingMatTag1" to strings.onboardingMatTag1,
+                "onboardingMatTag2" to strings.onboardingMatTag2,
+                "slide4Title" to strings.slide4Title,
+                "slide4Tag1" to strings.slide4Tag1,
+                "slide4Tag2" to strings.slide4Tag2,
+            )
+            keys.forEach { (name, value) ->
+                assertTrue(value.isNotBlank(), "Locale '$code' has blank onboarding field '$name'")
+            }
+            if (code != "en") {
+                assertTrue(
+                    strings.onboardingPocketTag1 != com.namazcounter.ui.EnglishStrings.onboardingPocketTag1,
+                    "Locale '$code' onboardingPocketTag1 not translated",
+                )
+                assertTrue(
+                    strings.onboardingMatTag1 != com.namazcounter.ui.EnglishStrings.onboardingMatTag1,
+                    "Locale '$code' onboardingMatTag1 not translated",
+                )
+            }
+        }
+    }
+}
+
 
 
 

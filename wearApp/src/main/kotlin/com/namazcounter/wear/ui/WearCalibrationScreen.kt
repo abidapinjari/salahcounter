@@ -97,6 +97,7 @@ fun WearCalibrationScreen(
     state: WearSessionUiState,
     onSaveCalibration: (WearCalibrationRecord) -> Unit,
     onCancel: () -> Unit,
+    onCalibrationActiveChanged: (Boolean) -> Unit = {},
 ) {
     val strings = LocalWearStrings.current
     val context = LocalContext.current
@@ -131,6 +132,11 @@ fun WearCalibrationScreen(
     // Live IMU listener active during CAPTURE_HOLD (while isHolding) and GUIDED_2_RAKAAH_CHECK
     val needsLiveSensors = (stage == CalibrationStage.CAPTURE_HOLD && isHolding) ||
         stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK
+
+    DisposableEffect(needsLiveSensors) {
+        onCalibrationActiveChanged(needsLiveSensors)
+        onDispose { onCalibrationActiveChanged(false) }
+    }
 
     // Prevent Watch display from timing out mid-hold or during the 2-Rakaah guided check
     val view = LocalView.current

@@ -8,13 +8,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -25,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,8 +203,12 @@ interface AppStrings {
     val onboardingModeMat: String
     val onboardingPocketTitle: String
     val onboardingPocketDesc: String
+    val onboardingPocketTag1: String
+    val onboardingPocketTag2: String
     val onboardingMatTitle: String
     val onboardingMatDesc: String
+    val onboardingMatTag1: String
+    val onboardingMatTag2: String
 
     // Settings & Privacy Modal
     val settingsTitle: String
@@ -450,6 +459,7 @@ fun LanguageSelectorDialog(
     Dialog(onDismissRequest = onDismiss) {
         NeoGlassSlab(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .padding(16.dp),
             shape = RoundedCornerShape(28.dp),
@@ -458,6 +468,7 @@ fun LanguageSelectorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -479,6 +490,8 @@ fun LanguageSelectorDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("language_option_${lang.code}")
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     if (isSelected) {
@@ -489,14 +502,15 @@ fun LanguageSelectorDialog(
                                 )
                                 .border(
                                     1.2.dp,
-                                    if (isSelected) Color(0xFF0284C7) else Color.White.copy(alpha = 0.20f),
+                                    if (isSelected) Color(0xFF0284C7) else AppTheme.PillBorder,
                                     RoundedCornerShape(16.dp)
                                 )
                                 .clickable {
                                     AppLocale.setLanguage(lang)
                                     onDismiss()
                                 }
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

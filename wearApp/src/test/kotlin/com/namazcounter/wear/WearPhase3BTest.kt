@@ -449,4 +449,48 @@ class WearPhase3BTest {
         val res = session.finishPosture(startMs + 7_000L)
         assertIs<PostureCalibrationResult.Accepted>(res, "Expected $posture hold to be accepted")
     }
+
+    @Test
+    fun swipeToDismissPolicyPreventsWindowRaceAndLocksActiveCalibration() {
+        // W1 allows native Android Activity swipe-to-dismiss exit; all other routes block native window swipe
+        assertFalse(com.namazcounter.wear.ui.shouldBlockNativeWindowSwipe(WearRoute.W1_PICKER))
+        listOf(
+            WearRoute.W2_PRECHECK,
+            WearRoute.W3_ACTIVE,
+            WearRoute.W4_REVIEW,
+            WearRoute.W5_SAVED,
+            WearRoute.W6_CALIBRATION,
+            WearRoute.W7_INTERRUPTION,
+            WearRoute.W8_SETTINGS,
+        ).forEach { route ->
+            assertTrue(
+                com.namazcounter.wear.ui.shouldBlockNativeWindowSwipe(route),
+                "Expected native window swipe blocked on $route",
+            )
+        }
+
+        // Compose SwipeToDismissBox handles W2, W5, W6 (setup/error), and W8 only
+        assertFalse(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W1_PICKER, isBackLocked = false))
+        assertTrue(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W2_PRECHECK, isBackLocked = false))
+        assertFalse(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W3_ACTIVE, isBackLocked = true))
+        assertFalse(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W4_REVIEW, isBackLocked = true))
+        assertTrue(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W5_SAVED, isBackLocked = false))
+        assertTrue(
+            com.namazcounter.wear.ui.canComposeSwipeBack(
+                WearRoute.W6_CALIBRATION,
+                isBackLocked = false,
+                isCalibrationHoldActive = false,
+            ),
+        )
+        assertFalse(
+            com.namazcounter.wear.ui.canComposeSwipeBack(
+                WearRoute.W6_CALIBRATION,
+                isBackLocked = false,
+                isCalibrationHoldActive = true,
+            ),
+            "Active W6 IMU calibration hold must lock swipe-to-dismiss",
+        )
+        assertFalse(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W7_INTERRUPTION, isBackLocked = true))
+        assertTrue(com.namazcounter.wear.ui.canComposeSwipeBack(WearRoute.W8_SETTINGS, isBackLocked = false))
+    }
 }

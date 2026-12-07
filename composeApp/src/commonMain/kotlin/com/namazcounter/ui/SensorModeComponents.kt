@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -417,6 +419,7 @@ fun CameraGuardBanner(
  * Serene multi-sensor backdrop rendered in Pocket Mode and Prayer Mat Mode (no camera stream required).
  * Displays calibration progress, fused sensor telemetry pills, and quick Recalibrate / Pocket Lock controls.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SensorSessionBackdrop(
     mode: TrackingMode,
@@ -426,6 +429,8 @@ fun SensorSessionBackdrop(
     onEnablePocketShield: () -> Unit,
     onOpenDebug: () -> Unit = {},
     modifier: Modifier = Modifier,
+    compactSideBySide: Boolean = false,
+    includeBackground: Boolean = true,
 ) {
     val strings = LocalAppStrings.current
     val ringProgress by animateFloatAsState(
@@ -433,14 +438,15 @@ fun SensorSessionBackdrop(
         animationSpec = tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
     )
 
-    NeoTactileBackground(modifier = modifier) {
+    @Composable
+    fun BackdropInner() {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding(),
+                .then(if (compactSideBySide) Modifier else Modifier.safeDrawingPadding()),
             contentAlignment = Alignment.Center
         ) {
-            val isCompactHeight = maxHeight < 520.dp
+            val isCompactHeight = compactSideBySide || maxHeight < 520.dp
             val haloSize = if (isCompactHeight) 68.dp else 136.dp
             val modeTitle = when (mode) {
                 TrackingMode.CAMERA -> strings.modeCameraShort
@@ -533,10 +539,10 @@ fun SensorSessionBackdrop(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(
-                        start = if (isCompactHeight) 16.dp else 24.dp,
-                        end = if (isCompactHeight) 16.dp else 24.dp,
-                        top = if (isCompactHeight) 56.dp else 0.dp,
-                        bottom = if (isCompactHeight) 168.dp else 110.dp,
+                        start = if (compactSideBySide) 6.dp else if (isCompactHeight) 16.dp else 24.dp,
+                        end = if (compactSideBySide) 6.dp else if (isCompactHeight) 16.dp else 24.dp,
+                        top = if (compactSideBySide) 4.dp else if (isCompactHeight) 56.dp else 0.dp,
+                        bottom = if (compactSideBySide) 4.dp else if (isCompactHeight) 168.dp else 110.dp,
                     )
             ) {
                 if (isCompactHeight) {
@@ -586,10 +592,11 @@ fun SensorSessionBackdrop(
                     )
                 }
 
-                // Live Multi-Sensor Telemetry Pills
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Live Multi-Sensor Telemetry Pills (wrap cleanly on compact landscape halves)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     TelemetryPill(
                         label = strings.sensorActiveCount.replace("%d", status.activeSensorCount.toString()),
@@ -630,19 +637,22 @@ fun SensorSessionBackdrop(
                     )
                 }
 
-                // Action Row: Recalibrate + Live Debug + Pocket Shield
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Action Row: Recalibrate + Live Debug + Pocket Shield (>= 48dp accessible touch targets)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("recalibrate_sensors_button")
                             .clip(RoundedCornerShape(14.dp))
                             .background(AppTheme.PillBackground)
                             .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(14.dp))
                             .clickable(onClick = onRecalibrate)
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = strings.sensorRecalibrate,
@@ -654,12 +664,14 @@ fun SensorSessionBackdrop(
 
                     Box(
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("sensor_backdrop_debug_button")
                             .clip(RoundedCornerShape(14.dp))
                             .background(AppTheme.PillBackground)
                             .border(1.2.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                             .clickable(onClick = onOpenDebug)
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = strings.sensorDebug,
@@ -672,12 +684,14 @@ fun SensorSessionBackdrop(
                     if (mode.isPocket) {
                         Box(
                             modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("pocket_lock_button")
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
                                 .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
                                 .clickable(onClick = onEnablePocketShield)
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = strings.sensorShield,
@@ -689,6 +703,16 @@ fun SensorSessionBackdrop(
                     }
                 }
             }
+        }
+    }
+
+    if (includeBackground) {
+        NeoTactileBackground(modifier = modifier) {
+            BackdropInner()
+        }
+    } else {
+        Box(modifier = modifier) {
+            BackdropInner()
         }
     }
 }

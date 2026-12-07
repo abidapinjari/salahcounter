@@ -418,12 +418,12 @@ class WearPrayerSensorService : Service(), SensorEventListener {
 
         val snap = step.snapshot
         val c = snap.counter
-        val settings = WearSessionCoordinator.state.value.settings
 
         if (step.rakatCompleted) {
+            val hapticMode = WearSessionCoordinator.state.value.settings.hapticMode
             WearHapticEngine.vibrateRakat(
                 context = this,
-                mode = settings.hapticMode,
+                mode = hapticMode,
                 completedRakats = c.completed,
                 reachedTarget = step.reachedTarget,
             )
@@ -432,6 +432,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
 
         if (c.missedSujoodWarnings > lastMissedSujoodWarnings) {
             lastMissedSujoodWarnings = c.missedSujoodWarnings
+            val settings = WearSessionCoordinator.state.value.settings
             WearHapticEngine.vibrateMissedSujoodWarning(
                 context = this,
                 mode = settings.hapticMode,
@@ -442,7 +443,8 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         if (snap.gapDetected && !gapPauseTriggered) {
             gapPauseTriggered = true
             val cp = persistCheckpoint(c, System.currentTimeMillis())
-            WearHapticEngine.vibrateGapAlert(this, settings.hapticMode)
+            val hapticMode = WearSessionCoordinator.state.value.settings.hapticMode
+            WearHapticEngine.vibrateGapAlert(this, hapticMode)
             WearSessionCoordinator.onSensorGapDetected(
                 checkpoint = cp,
                 masbuqOffset = activeMasbuqOffset,

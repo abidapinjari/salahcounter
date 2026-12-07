@@ -322,6 +322,24 @@ enum class SessionSyncDecision {
 }
 
 /**
+ * Shared compact [Json] configuration reused across Phone and Watch sync/storage layers to avoid
+ * repeated per-class [Json] instantiation overhead.
+ */
+val SharedSyncJson: Json = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+/**
+ * Shared pretty-printed [Json] configuration used for human-readable local history exports.
+ */
+internal val SharedPrettyJson: Json = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    prettyPrint = true
+}
+
+/**
  * Thread-safe deduplicator for synced Watch sessions by `(sessionId, sequenceNumber)` and
  * deleted-session tombstones, with optional durable persistence in [AppPreferences] so
  * app restarts and `pullExistingDataItems()` never resurrect deleted sessions or overwrite user edits.
@@ -334,7 +352,7 @@ class SessionSequenceDeduplicator(
     private val maxTombstones: Int = 4096,
 ) {
     private val lock = PlatformLock()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SharedSyncJson
     private val highestSequenceBySession = LinkedHashMap<String, Long>()
     private val deletedTombstones = LinkedHashSet<String>()
     private var isLoaded = !persistToPreferences
@@ -527,11 +545,7 @@ object SessionAuditRepository {
     private const val KEY_OPT_IN_DIAGNOSTICS = "opt_in_diagnostics_enabled"
 
     private val lock = PlatformLock()
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        prettyPrint = true
-    }
+    private val json = SharedPrettyJson
 
     /**
      * AppPreferences-backed deduplicator & deletion-tombstone registry shared across restarts.

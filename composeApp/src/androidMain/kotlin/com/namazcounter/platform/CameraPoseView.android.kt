@@ -211,6 +211,7 @@ actual fun CameraPoseView(
                     .build()
                 analysisRef.set(analysis)
                 var lastAnalyzedMs = 0L
+                val rotationMatrix = Matrix()
                 analysis.setAnalyzer(analysisExecutor) { proxy ->
                     if (closed.get()) {
                         proxy.close()
@@ -224,7 +225,7 @@ actual fun CameraPoseView(
                         return@setAnalyzer
                     }
                     lastAnalyzedMs = now
-                    analyse(proxy, landmarkerLock, closed, landmarkerRef, now)
+                    analyse(proxy, landmarkerLock, closed, landmarkerRef, rotationMatrix, now)
                 }
                 val selector =
                     if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
@@ -398,6 +399,7 @@ private fun analyse(
     landmarkerLock: Any,
     closed: AtomicBoolean,
     landmarkerRef: AtomicReference<PoseLandmarker?>,
+    rotationMatrix: Matrix,
     timestampMs: Long,
 ) {
     try {
@@ -407,8 +409,8 @@ private fun analyse(
         val bmp = if (rotation == 0) {
             raw
         } else {
-            val m = Matrix().apply { postRotate(rotation.toFloat()) }
-            val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+            rotationMatrix.setRotate(rotation.toFloat())
+            val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotationMatrix, true)
             raw.recycle()
             rotated
         }

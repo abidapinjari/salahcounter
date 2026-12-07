@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -497,249 +498,244 @@ private fun PrayerPickerScreen(
             ) { tab ->
             Column(modifier = Modifier.fillMaxSize()) {
             if (tab == 2) {
-                // PRAYER HISTORY & SESSION SUMMARY VIEW
-                SmoothEntrance(
-                    delayMillis = 40,
-                    durationMillis = AppTheme.MotionStandardMs,
-                    initialOffsetY = 10.dp
+                // PRAYER HISTORY & SESSION SUMMARY VIEW (unified LazyColumn so landscape/short viewports scroll smoothly)
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 6.dp)
                 ) {
-                NeoGlassSlab(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(26.dp),
-                    backgroundColor = AppTheme.NeoGlassBackground,
-                    hasNeonGlow = true
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    item(key = "history_summary_slab") {
+                        SmoothEntrance(
+                            delayMillis = 40,
+                            durationMillis = AppTheme.MotionStandardMs,
+                            initialOffsetY = 10.dp
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(AppTheme.ElectricBlueTop)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = strings.savedPrayerHistory,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AppTheme.ElectricBlueTop,
-                                        letterSpacing = 1.sp
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                ) {
-                                    AnimatedRakatCount(count = historySummary.totalRakats) { total ->
-                                        Text(
-                                            text = "$total",
-                                            fontSize = 24.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = AppTheme.TextPrimary
-                                        )
-                                    }
-                                    Text(
-                                        text = " ${strings.rakatsPrayedSuffix}",
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = AppTheme.TextPrimary
-                                    )
-                                }
-                                Text(
-                                    text = strings.historySubtitle,
-                                    fontSize = 12.sp,
-                                    color = AppTheme.TextSecondary
-                                )
-                            }
-
-                            NeoConcentricRing(
-                                modifier = Modifier.size(50.dp),
-                                progress = if (historySummary.totalSessions > 0) 1.0f else 0.35f
-                            ) {
-                                Text(
-                                    text = if (historySummary.totalSessions > 0) "✓" else "0",
-                                    color = AppTheme.ElectricBlueTop,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        // 3-Column Session History Summary Breakdown
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SummaryStatTile(
-                                label = strings.historySessionsStat,
-                                value = historySummary.totalSessions,
-                                accentColor = AppTheme.ElectricBlueTop,
-                                modifier = Modifier.weight(1f)
-                            )
-                            SummaryStatTile(
-                                label = strings.historyTodayStat,
-                                value = historySummary.todayRakats,
-                                accentColor = AppTheme.SanctuaryGold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            SummaryStatTile(
-                                label = strings.historyCompletedStat,
-                                value = historySummary.completedTargetSessions,
-                                accentColor = AppTheme.AccentEmerald,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (historyRecords.isNotEmpty()) {
-                                val avgTenths = (historySummary.averageRakatsPerSession * 10f).roundToInt()
-                                val avgText = if (avgTenths % 10 == 0) {
-                                    "${avgTenths / 10}"
-                                } else {
-                                    "${avgTenths / 10}.${avgTenths % 10}"
-                                }
-                                Text(
-                                    text = strings.historyAvgPerSession
-                                        .replace("%1", avgText)
-                                        .replace("%2", strings.rakatsLabel),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppTheme.TextSecondary
-                                )
-                            } else {
-                                Text(
-                                    text = strings.historyOfflineLog,
-                                    fontSize = 11.5.sp,
-                                    color = AppTheme.TextSecondary
-                                )
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .testTag("history_manual_add_button")
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(AppTheme.ElectricBlueTop.copy(alpha = 0.18f))
-                                        .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(12.dp))
-                                        .clickable { showManualEntry = true }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = strings.historyLogButton,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = AppTheme.ElectricBlueTop
-                                    )
-                                }
-
-                                if (historyRecords.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .testTag("history_clear_all_button")
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(
-                                                if (confirmClearHistory) AppTheme.AccentRose.copy(alpha = 0.22f) else AppTheme.PillBackground
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (confirmClearHistory) AppTheme.AccentRose else AppTheme.PillBorder,
-                                                RoundedCornerShape(12.dp)
-                                            )
-                                            .clickable {
-                                                if (confirmClearHistory) {
-                                                    SessionAuditRepository.clearHistoryOnly()
-                                                    confirmClearHistory = false
-                                                } else {
-                                                    confirmClearHistory = true
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = if (confirmClearHistory) strings.historyConfirmClear else strings.historyClearAll,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (confirmClearHistory) AppTheme.AccentRose else AppTheme.TextSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                // Lightweight Compose Canvas Daily (7d) / Weekly (4w) Chart
-                HistoryDailyWeeklyChart(records = historyRecords)
-
-                Spacer(Modifier.height(10.dp))
-
-                if (historyRecords.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
                         NeoGlassSlab(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            backgroundColor = AppTheme.NeoGlassBackground
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(26.dp),
+                            backgroundColor = AppTheme.NeoGlassBackground,
+                            hasNeonGlow = true
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text(text = "🤲", fontSize = 38.sp)
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = strings.historyTab,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 17.sp,
-                                    color = AppTheme.TextPrimary
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = strings.historyEmptyMessage,
-                                    fontSize = 13.sp,
-                                    color = AppTheme.TextSecondary,
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = 18.sp
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(AppTheme.ElectricBlueTop)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = strings.savedPrayerHistory,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = AppTheme.ElectricBlueTop,
+                                                letterSpacing = 1.sp
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        ) {
+                                            AnimatedRakatCount(count = historySummary.totalRakats) { total ->
+                                                Text(
+                                                    text = "$total",
+                                                    fontSize = 24.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = AppTheme.TextPrimary
+                                                )
+                                            }
+                                            Text(
+                                                text = " ${strings.rakatsPrayedSuffix}",
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = AppTheme.TextPrimary
+                                            )
+                                        }
+                                        Text(
+                                            text = strings.historySubtitle,
+                                            fontSize = 12.sp,
+                                            color = AppTheme.TextSecondary
+                                        )
+                                    }
+
+                                    NeoConcentricRing(
+                                        modifier = Modifier.size(50.dp),
+                                        progress = if (historySummary.totalSessions > 0) 1.0f else 0.35f
+                                    ) {
+                                        Text(
+                                            text = if (historySummary.totalSessions > 0) "✓" else "0",
+                                            color = AppTheme.ElectricBlueTop,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                // 3-Column Session History Summary Breakdown
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SummaryStatTile(
+                                        label = strings.historySessionsStat,
+                                        value = historySummary.totalSessions,
+                                        accentColor = AppTheme.ElectricBlueTop,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SummaryStatTile(
+                                        label = strings.historyTodayStat,
+                                        value = historySummary.todayRakats,
+                                        accentColor = AppTheme.SanctuaryGold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SummaryStatTile(
+                                        label = strings.historyCompletedStat,
+                                        value = historySummary.completedTargetSessions,
+                                        accentColor = AppTheme.AccentEmerald,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (historyRecords.isNotEmpty()) {
+                                        val avgTenths = (historySummary.averageRakatsPerSession * 10f).roundToInt()
+                                        val avgText = if (avgTenths % 10 == 0) {
+                                            "${avgTenths / 10}"
+                                        } else {
+                                            "${avgTenths / 10}.${avgTenths % 10}"
+                                        }
+                                        Text(
+                                            text = strings.historyAvgPerSession
+                                                .replace("%1", avgText)
+                                                .replace("%2", strings.rakatsLabel),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = AppTheme.TextSecondary
+                                        )
+                                    } else {
+                                        Text(
+                                            text = strings.historyOfflineLog,
+                                            fontSize = 11.5.sp,
+                                            color = AppTheme.TextSecondary
+                                        )
+                                    }
+
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .testTag("history_manual_add_button")
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(AppTheme.ElectricBlueTop.copy(alpha = 0.18f))
+                                                .border(1.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(12.dp))
+                                                .clickable { showManualEntry = true }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = strings.historyLogButton,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = AppTheme.ElectricBlueTop
+                                            )
+                                        }
+
+                                        if (historyRecords.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .testTag("history_clear_all_button")
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(
+                                                        if (confirmClearHistory) AppTheme.AccentRose.copy(alpha = 0.22f) else AppTheme.PillBackground
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        if (confirmClearHistory) AppTheme.AccentRose else AppTheme.PillBorder,
+                                                        RoundedCornerShape(12.dp)
+                                                    )
+                                                    .clickable {
+                                                        if (confirmClearHistory) {
+                                                            SessionAuditRepository.clearHistoryOnly()
+                                                            confirmClearHistory = false
+                                                        } else {
+                                                            confirmClearHistory = true
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (confirmClearHistory) strings.historyConfirmClear else strings.historyClearAll,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (confirmClearHistory) AppTheme.AccentRose else AppTheme.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
+                        }
                     }
-                } else {
-                    // Chronological Prayer History List
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 6.dp)
-                    ) {
+
+                    // Lightweight Compose Canvas Daily (7d) / Weekly (4w) Chart
+                    item(key = "history_daily_weekly_chart") {
+                        HistoryDailyWeeklyChart(records = historyRecords)
+                    }
+
+                    if (historyRecords.isEmpty()) {
+                        item(key = "history_empty_card") {
+                            NeoGlassSlab(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(24.dp),
+                                backgroundColor = AppTheme.NeoGlassBackground
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(text = "🤲", fontSize = 38.sp)
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = strings.historyTab,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp,
+                                        color = AppTheme.TextPrimary
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = strings.historyEmptyMessage,
+                                        fontSize = 13.sp,
+                                        color = AppTheme.TextSecondary,
+                                        textAlign = TextAlign.Center,
+                                        lineHeight = 18.sp
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Chronological Prayer History List
                         itemsIndexed(historyRecords, key = { _, rec -> rec.id }) { index, rec ->
                             SmoothEntrance(
                                 delayMillis = (index.coerceAtMost(5)) * 35,
@@ -766,28 +762,10 @@ private fun PrayerPickerScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(42.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    Brush.radialGradient(
-                                                        colors = listOf(
-                                                            Color(0xFF38BDF8).copy(alpha = 0.22f),
-                                                            Color(0xFF0284C7).copy(alpha = 0.08f)
-                                                        )
-                                                    )
-                                                )
-                                                .border(1.2.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = getPrayerMonogram(strings.getPrayerName(rec.prayerName, rec.prayerName), AppLocale.currentLanguage),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 17.sp,
-                                                color = Color(0xFF38BDF8)
-                                            )
-                                        }
+                                        PrayerMonogramBadge(
+                                            displayName = strings.getPrayerName(rec.prayerName, rec.prayerName),
+                                            language = AppLocale.currentLanguage,
+                                        )
 
                                         Spacer(Modifier.width(12.dp))
 
@@ -900,7 +878,7 @@ private fun PrayerPickerScreen(
                     }
                 }
             } else {
-                // Multi-Sensor Tracking Mode Selector (Camera / Shirt Pocket / Trouser Pocket / Prayer Mat / Watch)
+                // Unified LazyColumn for Fard / Sunnah tabs so landscape & compact viewports never clip the prayer list
                 val tabList = if (tab == 0) fardPrayers else otherPrayers
                 val rawHero = tabList.firstOrNull() ?: Prayers.all.first()
                 val heroPrayer = when (rawHero.id) {
@@ -915,175 +893,168 @@ private fun PrayerPickerScreen(
                     else -> rawHero
                 }
 
-                SmoothEntrance(
-                    delayMillis = 25,
-                    durationMillis = AppTheme.MotionStandardMs,
-                    initialOffsetY = 8.dp
-                ) {
-                    TrackingModeSelectorBar(
-                        selectedMode = selectedTrackingMode,
-                        onSelect = { mode ->
-                            isWatchSelected = false
-                            AppPreferences.setBoolean("picker_watch_selected", false)
-                            onSelectTrackingMode(mode)
-                        },
-                        sensorHealth = pickerSnapshot?.health ?: initialSensorHealth,
-                        onInspectSensors = { showPickerSensorDebug = true },
-                        isWatchSelected = isWatchSelected,
-                        onSelectWatch = {
-                            isWatchSelected = true
-                            AppPreferences.setBoolean("picker_watch_selected", true)
-                            PhoneWatchSyncBridge.refreshConnection()
-                        }
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // Masbuq Starting Offset (+0/+1/+2/+3) wired to PrayerSession.startFrom(n) & Watch launch
-                MasbuqOffsetSelectorRow(
-                    selectedOffset = masbuqOffset,
-                    onSelectOffset = { masbuqOffset = it }
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                if (isWatchSelected) {
-                    WatchCompanionCard(
-                        watchState = watchState,
-                        launchPrayer = heroPrayer,
-                        masbuqOffset = masbuqOffset,
-                        onRefresh = { PhoneWatchSyncBridge.refreshConnection() },
-                        onLaunchOnWatch = { launchPrayer(heroPrayer) },
-                        onOpenCalibrationCoach = {
-                            showCalibrationCoach = true
-                            PhoneWatchSyncBridge.openWatchCalibrationCoach()
-                        }
-                    )
-                } else {
-                // Hero "Quick Start Upcoming Prayer" Frosted Glass Slab
-                SmoothEntrance(
-                    delayMillis = 45,
-                    durationMillis = AppTheme.MotionStandardMs,
-                    initialOffsetY = 10.dp
-                ) {
-                NeoGlassSlab(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(26.dp),
-                    backgroundColor = AppTheme.NeoGlassBackground,
-                    hasNeonGlow = true,
-                    onClick = { launchPrayer(heroPrayer) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(AppTheme.ElectricBlueTop)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = strings.quickStart,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AppTheme.ElectricBlueTop,
-                                    letterSpacing = 1.sp
-                                )
-                            }
-                            Text(
-                                text = strings.getPrayerName(heroPrayer.id, heroPrayer.name),
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = AppTheme.TextPrimary,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                            val heroDetail = if (heroPrayer.id == "witr" || heroPrayer.id == "taraweeh") {
-                                heroPrayer.detail
-                            } else {
-                                strings.getPrayerDetail(heroPrayer.id, heroPrayer.detail)
-                            }
-                            Text(
-                                text = "${heroPrayer.rakats} ${strings.rakatsLabel} • $heroDetail",
-                                fontSize = 12.5.sp,
-                                color = AppTheme.TextSecondary
-                            )
-                        }
-
-                        NeoTactileButton(
-                            text = strings.begin,
-                            onClick = { launchPrayer(heroPrayer) },
-                            isActive = true,
-                            height = 42.dp,
-                            horizontalPadding = 12.dp,
-                            modifier = Modifier.wrapContentWidth().defaultMinSize(minWidth = 100.dp)
-                        )
-                    }
-                }
-                }
-                }
-
-                // Compact Session History Summary Bar (tap to view full saved history)
-                AnimatedVisibility(
-                    visible = historySummary.totalSessions > 0,
-                    enter = fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
-                        expandVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)),
-                    exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                        shrinkVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
-                ) {
-                    val chevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "‹" else "›"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(AppTheme.PillBackground)
-                            .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
-                            .clickable { selectedTab = 2 }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(AppTheme.AccentEmerald)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "${historySummary.totalRakats} ${strings.rakatsPrayedSuffix} • ${historySummary.totalSessions} ${strings.historySessionsStat}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AppTheme.TextPrimary
-                            )
-                        }
-                        Text(
-                            text = "${strings.historyTab} $chevron",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AppTheme.ElectricBlueTop
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Prayer List Items (Frosted Ice Glass Slabs)
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 6.dp)
                 ) {
-                    itemsIndexed(tabList) { index, p ->
+                    item(key = "picker_tracking_mode") {
+                        SmoothEntrance(
+                            delayMillis = 25,
+                            durationMillis = AppTheme.MotionStandardMs,
+                            initialOffsetY = 8.dp
+                        ) {
+                            TrackingModeSelectorBar(
+                                selectedMode = selectedTrackingMode,
+                                onSelect = { mode ->
+                                    isWatchSelected = false
+                                    AppPreferences.setBoolean("picker_watch_selected", false)
+                                    onSelectTrackingMode(mode)
+                                },
+                                sensorHealth = pickerSnapshot?.health ?: initialSensorHealth,
+                                onInspectSensors = { showPickerSensorDebug = true },
+                                isWatchSelected = isWatchSelected,
+                                onSelectWatch = {
+                                    isWatchSelected = true
+                                    AppPreferences.setBoolean("picker_watch_selected", true)
+                                    PhoneWatchSyncBridge.refreshConnection()
+                                }
+                            )
+                        }
+                    }
+
+                    item(key = "picker_masbuq_offset") {
+                        // Masbuq Starting Offset (+0/+1/+2/+3) wired to PrayerSession.startFrom(n) & Watch launch
+                        MasbuqOffsetSelectorRow(
+                            selectedOffset = masbuqOffset,
+                            onSelectOffset = { masbuqOffset = it }
+                        )
+                    }
+
+                    item(key = "picker_hero_or_watch") {
+                        if (isWatchSelected) {
+                            WatchCompanionCard(
+                                watchState = watchState,
+                                launchPrayer = heroPrayer,
+                                masbuqOffset = masbuqOffset,
+                                onRefresh = { PhoneWatchSyncBridge.refreshConnection() },
+                                onLaunchOnWatch = { launchPrayer(heroPrayer) },
+                                onOpenCalibrationCoach = {
+                                    showCalibrationCoach = true
+                                    PhoneWatchSyncBridge.openWatchCalibrationCoach()
+                                }
+                            )
+                        } else {
+                            // Hero "Quick Start Upcoming Prayer" Frosted Glass Slab
+                            SmoothEntrance(
+                                delayMillis = 45,
+                                durationMillis = AppTheme.MotionStandardMs,
+                                initialOffsetY = 10.dp
+                            ) {
+                                NeoGlassSlab(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(26.dp),
+                                    backgroundColor = AppTheme.NeoGlassBackground,
+                                    hasNeonGlow = true,
+                                    onClick = { launchPrayer(heroPrayer) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(AppTheme.ElectricBlueTop)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = strings.quickStart,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = AppTheme.ElectricBlueTop,
+                                                    letterSpacing = 1.sp
+                                                )
+                                            }
+                                            Text(
+                                                text = strings.getPrayerName(heroPrayer.id, heroPrayer.name),
+                                                fontSize = 24.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = AppTheme.TextPrimary,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                            val heroDetail = if (heroPrayer.id == "witr" || heroPrayer.id == "taraweeh") {
+                                                heroPrayer.detail
+                                            } else {
+                                                strings.getPrayerDetail(heroPrayer.id, heroPrayer.detail)
+                                            }
+                                            Text(
+                                                text = "${heroPrayer.rakats} ${strings.rakatsLabel} • $heroDetail",
+                                                fontSize = 12.5.sp,
+                                                color = AppTheme.TextSecondary
+                                            )
+                                        }
+
+                                        NeoTactileButton(
+                                            text = strings.begin,
+                                            onClick = { launchPrayer(heroPrayer) },
+                                            isActive = true,
+                                            height = 42.dp,
+                                            horizontalPadding = 12.dp,
+                                            modifier = Modifier.wrapContentWidth().defaultMinSize(minWidth = 100.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (historySummary.totalSessions > 0) {
+                        item(key = "picker_history_bar") {
+                            val chevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "‹" else "›"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(AppTheme.PillBackground)
+                                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
+                                    .clickable { selectedTab = 2 }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(AppTheme.AccentEmerald)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "${historySummary.totalRakats} ${strings.rakatsPrayedSuffix} • ${historySummary.totalSessions} ${strings.historySessionsStat}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppTheme.TextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = "${strings.historyTab} $chevron",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AppTheme.ElectricBlueTop
+                                )
+                            }
+                        }
+                    }
+
+                    itemsIndexed(tabList, key = { _, p -> p.id }) { index, p ->
                         val effectivePrayer = when (p.id) {
                             "witr" -> p.copy(
                                 rakats = witrRakats,
@@ -1113,28 +1084,10 @@ private fun PrayerPickerScreen(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.radialGradient(
-                                                colors = listOf(
-                                                    Color(0xFF38BDF8).copy(alpha = 0.22f),
-                                                    Color(0xFF0284C7).copy(alpha = 0.08f)
-                                                )
-                                            )
-                                        )
-                                        .border(1.2.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = getPrayerMonogram(strings.getPrayerName(p.id, p.name), AppLocale.currentLanguage),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp,
-                                        color = Color(0xFF38BDF8)
-                                    )
-                                }
+                                PrayerMonogramBadge(
+                                    displayName = strings.getPrayerName(p.id, p.name),
+                                    language = AppLocale.currentLanguage,
+                                )
 
                                 Spacer(Modifier.width(14.dp))
 
@@ -1843,11 +1796,29 @@ private fun SessionScreen(
         }
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
     ) {
+        val isCompactHeight = maxHeight < 520.dp
+        val isSensorSideBySide = !trackingMode.usesCamera && isCompactHeight
+
+        val onRecalibrateSensors: () -> Unit = {
+            sensorClassifier.reset()
+            wasCalibrated = false
+            sensorStatus = SensorEngineStatus(
+                mode = trackingMode,
+                activeSensorCount = (latestSnapshot?.health ?: initialSensorHealth).usableCount,
+                sensorHealth = latestSnapshot?.health ?: initialSensorHealth,
+                healthWarning = (latestSnapshot?.health ?: initialSensorHealth).warningForMode(trackingMode),
+                isModeBlocked = (latestSnapshot?.health ?: initialSensorHealth).isModeBlocked(trackingMode),
+            )
+            session.holdForContextGuard()
+            debugLogs = debugLogBuffer.add("CALIB", "Manual recalibration started", currentTimeMillis())
+        }
+
         if (trackingMode.usesCamera) {
             // Live Camera Viewfinder with MediaPipe Pose Estimation + Context Guard
             CompositionLocalProvider(
@@ -1879,25 +1850,16 @@ private fun SessionScreen(
                 personVisible = state.personVisible && !guardState.isBlockingCounting,
                 isWaiting = !state.paused && c.phase == Phase.WAITING && !guardState.isBlockingCounting
             )
+        } else if (isSensorSideBySide) {
+            // Full-bleed calm backdrop behind unobstructed landscape side-by-side sensor & HUD panes
+            NeoTactileBackground(modifier = Modifier.fillMaxSize()) {}
         } else {
-            // Serene All-Sensor Fusion Backdrop (Pocket Mode & Prayer Mat Mode)
+            // Serene All-Sensor Fusion Backdrop (Portrait / Tall Pocket Mode & Prayer Mat Mode)
             SensorSessionBackdrop(
                 mode = trackingMode,
                 status = sensorStatus,
                 posture = state.posture,
-                onRecalibrate = {
-                    sensorClassifier.reset()
-                    wasCalibrated = false
-                    sensorStatus = SensorEngineStatus(
-                        mode = trackingMode,
-                        activeSensorCount = (latestSnapshot?.health ?: initialSensorHealth).usableCount,
-                        sensorHealth = latestSnapshot?.health ?: initialSensorHealth,
-                        healthWarning = (latestSnapshot?.health ?: initialSensorHealth).warningForMode(trackingMode),
-                        isModeBlocked = (latestSnapshot?.health ?: initialSensorHealth).isModeBlocked(trackingMode),
-                    )
-                    session.holdForContextGuard()
-                    debugLogs = debugLogBuffer.add("CALIB", "Manual recalibration started", currentTimeMillis())
-                },
+                onRecalibrate = onRecalibrateSensors,
                 onEnablePocketShield = {
                     pocketShieldActive = true
                 },
@@ -1908,20 +1870,8 @@ private fun SessionScreen(
             )
         }
 
-        // Floating Semi-Transparent HUD Controls (adaptive width & compact-height landscape layout)
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-        val isCompactHeight = maxHeight < 520.dp
-        Column(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        @Composable
+        fun SessionTopSection() {
             // TOP SECTION: Top Dock + Contextual Guard / Standing Instruction Banner
             SmoothEntrance(
                 delayMillis = 40,
@@ -2117,13 +2067,14 @@ private fun SessionScreen(
                 }
             }
             }
+        }
 
+        @Composable
+        fun SessionBottomHudSection(modifier: Modifier = Modifier) {
             // BOTTOM SECTION: Floating Semi-Transparent HUD with Sequential Action Carousel + Controls
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false),
-                contentAlignment = Alignment.BottomCenter,
+                modifier = modifier,
+                contentAlignment = if (isSensorSideBySide) Alignment.Center else Alignment.BottomCenter,
             ) {
             SmoothEntrance(
                 delayMillis = 90,
@@ -2583,6 +2534,69 @@ private fun SessionScreen(
             }
             }
         }
+
+        if (isSensorSideBySide) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 860.dp)
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SessionTopSection()
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SensorSessionBackdrop(
+                            mode = trackingMode,
+                            status = sensorStatus,
+                            posture = state.posture,
+                            onRecalibrate = onRecalibrateSensors,
+                            onEnablePocketShield = {
+                                pocketShieldActive = true
+                            },
+                            onOpenDebug = {
+                                showSensorDebug = true
+                            },
+                            compactSideBySide = true,
+                            includeBackground = false,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    SessionBottomHudSection(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SessionTopSection()
+                SessionBottomHudSection(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                )
+            }
         }
 
         // Dim OLED Pocket Touch-Lock Shield (topmost overlay when inside pocket)
@@ -2853,3 +2867,34 @@ internal fun AnimatedRakatCount(
         content(value)
     }
 }
+
+@Composable
+private fun PrayerMonogramBadge(
+    displayName: String,
+    language: AppLanguage,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF38BDF8).copy(alpha = 0.22f),
+                        Color(0xFF0284C7).copy(alpha = 0.08f)
+                    )
+                )
+            )
+            .border(1.2.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = getPrayerMonogram(displayName, language),
+            fontWeight = FontWeight.Bold,
+            fontSize = 17.sp,
+            color = Color(0xFF38BDF8)
+        )
+    }
+}
+

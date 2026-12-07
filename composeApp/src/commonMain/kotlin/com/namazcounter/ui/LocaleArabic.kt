@@ -140,8 +140,12 @@ object ArabicStrings : AppStrings {
     override val onboardingModeMat = "المصلى"
     override val onboardingPocketTitle = "وضع الجيب (الشاشة مغلقة)"
     override val onboardingPocketDesc = "أغلق الشاشة وضع الهاتف في جيبك. يتابع دمج الحساسات كل ركوع وسجود بهدوء دون الحاجة إلى الكاميرا."
+    override val onboardingPocketTag1 = "زاوية ميل الفخذ"
+    override val onboardingPocketTag2 = "دمج مع شاشة مغلقة"
     override val onboardingMatTitle = "وضع المصلى"
     override val onboardingMatDesc = "ضع الهاتف مستوياً أعلى سجادة الصلاة. ترصد حساسات القرب والثبات السجدتين بدقة حتى في الإضاءة الخافتة."
+    override val onboardingMatTag1 = "مستوٍ على المصلى"
+    override val onboardingMatTag2 = "نبض القرب للسجود"
 
     override val settingsTitle = "الإعدادات والخصوصية"
     override val settingsAppearanceSection = "المظهر والتفضيلات"

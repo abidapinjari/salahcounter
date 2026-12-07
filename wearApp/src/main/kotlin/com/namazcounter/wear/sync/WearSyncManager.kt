@@ -11,13 +11,13 @@ import com.namazcounter.domain.DebugTraceAckPayload
 import com.namazcounter.domain.LiveMirrorPayload
 import com.namazcounter.domain.PostureLabel
 import com.namazcounter.domain.Sha256
+import com.namazcounter.domain.SharedSyncJson
 import com.namazcounter.domain.SyncedSessionPayload
 import com.namazcounter.domain.WearDataLayerPaths
 import com.namazcounter.wear.session.ReviewDraft
 import com.namazcounter.wear.session.WearCalibrationRecord
 import com.namazcounter.wear.session.WearCalibrationStore
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -42,10 +42,7 @@ object WearSyncManager {
     private const val PREF_SYNC_SEQ_COUNTER = "wear_sync_seq_counter"
     internal const val NODE_CACHE_TTL_MS = 20_000L
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = SharedSyncJson
     private val sequenceLock = Any()
     private val sequenceCounter = AtomicLong(0L)
     private val nodeCacheLock = Any()

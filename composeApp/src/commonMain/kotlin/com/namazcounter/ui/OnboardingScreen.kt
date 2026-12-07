@@ -55,19 +55,18 @@ import kotlinx.coroutines.launch
 
 /**
  * Onboarding experience version & preference key.
- * Incrementing from v1 ("has_completed_onboarding") to v2 ("has_completed_onboarding_v2")
- * presents the redesigned 4-step executive onboarding once to upgraded installations.
+ * Presents all 6 dedicated swipeable slides:
+ * 1. Rakat Tracking & Doubt Resolution
+ * 2. Posture & Omission Engine
+ * 3. Corner Camera & 1.5m Auto-Zoom
+ * 4. Pocket / Trouser Mode (Screen Locked)
+ * 5. Prayer Mat Mode (Flat on Mussalla)
+ * 6. 100% On-Device Privacy, Camera Permission & Primary Mode
  */
 const val ONBOARDING_VERSION: Int = 2
 const val PREF_ONBOARDING_V2_DONE: String = "has_completed_onboarding_v2"
 
-private const val ONBOARDING_V2_PAGE_COUNT: Int = 4
-
-private enum class OnboardingTrackingPreview {
-    CAMERA,
-    POCKET,
-    MAT,
-}
+internal const val ONBOARDING_V2_PAGE_COUNT: Int = 6
 
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
@@ -125,8 +124,10 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                     when (page) {
                         0 -> OnboardingV2PrecisionSlide()
                         1 -> OnboardingV2PostureSlide()
-                        2 -> OnboardingV2ModesSlide()
-                        3 -> OnboardingV2PrivacySlide(cameraPermission = cameraPermission)
+                        2 -> OnboardingV2CameraSlide()
+                        3 -> OnboardingV2PocketSlide()
+                        4 -> OnboardingV2MatSlide()
+                        5 -> OnboardingV2PrivacySlide(cameraPermission = cameraPermission)
                     }
                 }
 
@@ -245,67 +246,138 @@ private fun OnboardingV2PostureSlide() {
 }
 
 // -----------------------------------------------------------------------------
-// Slide 3: Interactive 3-Mode Showcase (Camera | Pocket | Prayer Mat)
+// Slide 3: Corner Camera & 1.5m Auto-Zoom Framing
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2ModesSlide() {
+private fun OnboardingV2CameraSlide() {
     val strings = LocalAppStrings.current
-    var selectedMode by remember { mutableStateOf(OnboardingTrackingPreview.CAMERA) }
-
-    val (modeTitle, modeDesc) = when (selectedMode) {
-        OnboardingTrackingPreview.CAMERA -> strings.slide3Title to strings.slide3Desc
-        OnboardingTrackingPreview.POCKET -> strings.onboardingPocketTitle to strings.onboardingPocketDesc
-        OnboardingTrackingPreview.MAT -> strings.onboardingMatTitle to strings.onboardingMatDesc
-    }
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
-        eyebrow = strings.onboardingEyebrowModes,
-        title = modeTitle,
-        description = modeDesc,
+        eyebrow = strings.onboardingModeCamera,
+        title = strings.slide3Title,
+        description = strings.slide3Desc,
         viewport = {
-            AnimatedContent(
-                targetState = selectedMode,
-                transitionSpec = {
-                    val enterSpec = tween<Float>(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
-                    val exitSpec = tween<Float>(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
-                    fadeIn(enterSpec).togetherWith(fadeOut(exitSpec))
-                },
-                label = "onboarding_v2_mode_viewport"
-            ) { mode ->
-                when (mode) {
-                    OnboardingTrackingPreview.CAMERA -> AnimatedAutoZoomExplainer(
-                        modifier = Modifier.fillMaxWidth(),
-                        focusedStage = null,
-                    )
-                    OnboardingTrackingPreview.POCKET -> AnimatedPocketExplainer(
-                        modifier = Modifier.fillMaxWidth(),
-                        focusedStage = null,
-                    )
-                    OnboardingTrackingPreview.MAT -> AnimatedPrayerMatExplainer(
-                        modifier = Modifier.fillMaxWidth(),
-                        focusedStage = null,
-                    )
-                }
-            }
+            AnimatedAutoZoomExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
         },
         controls = {
-            OnboardingModeSegmentedControl(
-                selectedMode = selectedMode,
-                cameraLabel = strings.onboardingModeCamera,
-                pocketLabel = strings.onboardingModePocket,
-                matLabel = strings.onboardingModeMat,
-                onSelect = { selectedMode = it }
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+            ) {
+                OnboardingFocusChip(
+                    text = strings.slide3Tag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide3_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                OnboardingFocusChip(
+                    text = strings.slide3Tag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide3_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     )
 }
 
 // -----------------------------------------------------------------------------
-// Slide 4: 100% On-Device Privacy & Optional Camera Access
+// Slide 4: Pocket / Trouser Mode (Screen Locked, Multi-Sensor Fusion)
+// -----------------------------------------------------------------------------
+@Composable
+private fun OnboardingV2PocketSlide() {
+    val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
+
+    OnboardingV2SlideScaffold(
+        eyebrow = strings.onboardingModePocket,
+        title = strings.onboardingPocketTitle,
+        description = strings.onboardingPocketDesc,
+        viewport = {
+            AnimatedPocketExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
+        },
+        controls = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+            ) {
+                OnboardingFocusChip(
+                    text = strings.onboardingPocketTag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide4_pocket_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                OnboardingFocusChip(
+                    text = strings.onboardingPocketTag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide4_pocket_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    )
+}
+
+// -----------------------------------------------------------------------------
+// Slide 5: Prayer Mat Mode (Flat on Mussalla, Zero Camera)
+// -----------------------------------------------------------------------------
+@Composable
+private fun OnboardingV2MatSlide() {
+    val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
+
+    OnboardingV2SlideScaffold(
+        eyebrow = strings.onboardingModeMat,
+        title = strings.onboardingMatTitle,
+        description = strings.onboardingMatDesc,
+        viewport = {
+            AnimatedPrayerMatExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
+        },
+        controls = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+            ) {
+                OnboardingFocusChip(
+                    text = strings.onboardingMatTag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide5_mat_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                OnboardingFocusChip(
+                    text = strings.onboardingMatTag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide5_mat_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    )
+}
+
+// -----------------------------------------------------------------------------
+// Slide 6: 100% On-Device Privacy & Optional Camera Access
 // -----------------------------------------------------------------------------
 @Composable
 private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
     val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
         eyebrow = strings.onboardingEyebrowPrivacy,
@@ -314,7 +386,7 @@ private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
         viewport = {
             AnimatedPrivacyExplainer(
                 modifier = Modifier.fillMaxWidth(),
-                focusedStage = null,
+                focusedStage = focusedStage,
             )
         },
         controls = {
@@ -323,6 +395,25 @@ private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                ) {
+                    OnboardingFocusChip(
+                        text = strings.slide4Tag1,
+                        isSelected = focusedStage == 0,
+                        testTag = "slide6_privacy_preview_chip_0",
+                        onClick = { focusedStage = if (focusedStage == 0) null else 0 },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OnboardingFocusChip(
+                        text = strings.slide4Tag2,
+                        isSelected = focusedStage == 1,
+                        testTag = "slide6_privacy_preview_chip_1",
+                        onClick = { focusedStage = if (focusedStage == 1) null else 1 },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 AnimatedContent(
                     targetState = cameraPermission.isGranted,
                     transitionSpec = {
@@ -655,82 +746,6 @@ private fun OnboardingFocusChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@Composable
-private fun OnboardingModeSegmentedControl(
-    selectedMode: OnboardingTrackingPreview,
-    cameraLabel: String,
-    pocketLabel: String,
-    matLabel: String,
-    onSelect: (OnboardingTrackingPreview) -> Unit,
-) {
-    val items = listOf(
-        Triple(OnboardingTrackingPreview.CAMERA, cameraLabel, "onboarding_v2_mode_camera"),
-        Triple(OnboardingTrackingPreview.POCKET, pocketLabel, "onboarding_v2_mode_pocket"),
-        Triple(OnboardingTrackingPreview.MAT, matLabel, "onboarding_v2_mode_mat"),
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(AppTheme.NeoGlassBackground)
-            .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items.forEach { (mode, label, tag) ->
-            val isSelected = mode == selectedMode
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) {
-                    AppTheme.SanctuaryTeal.copy(alpha = if (AppTheme.isDark) 0.22f else 0.16f)
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut),
-                label = "mode_segment_bg"
-            )
-            val borderColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    AppTheme.SanctuaryTeal.copy(alpha = 0.65f)
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut),
-                label = "mode_segment_border"
-            )
-            val textColor by animateColorAsState(
-                targetValue = if (isSelected) AppTheme.TextPrimary else AppTheme.TextSecondary,
-                animationSpec = tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut),
-                label = "mode_segment_text"
-            )
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag(tag)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(bg)
-                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Tab, onClick = { onSelect(mode) })
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    color = textColor,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-            }
         }
     }
 }

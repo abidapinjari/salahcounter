@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -24,8 +28,38 @@ import com.namazcounter.wear.session.WearRoute
 import com.namazcounter.wear.session.WearSessionUiState
 
 /**
+ * Pure Wear OS swipe-to-dismiss routing policy:
+ * - On W1 Picker, allow native Android Activity swipe-to-dismiss to exit the app cleanly.
+ * - On all non-root routes (W2–W8), block native Android Window swipe-to-dismiss so it never
+ *   races with Compose [SwipeToDismissBox] (W2/W5/W6/W8) or bypasses back-locked routes (W3/W4/W7).
+ */
+internal fun shouldBlockNativeWindowSwipe(route: WearRoute): Boolean =
+    route != WearRoute.W1_PICKER
+
+/**
+ * Pure policy for Compose-handled in-app swipe-to-dismiss:
+ * - Enabled on W2 Pre-Check, W5 Saved, W6 Calibration (setup/error only), and W8 Settings.
+ * - Disabled on W1 Picker (native exit), W3 Active Prayer, W4 Review, W7 Interruption, and W6 during
+ *   active live IMU holds or the 2-Rakaah guided check.
+ */
+internal fun canComposeSwipeBack(
+    route: WearRoute,
+    isBackLocked: Boolean,
+    isCalibrationHoldActive: Boolean = false,
+): Boolean {
+    if (isBackLocked) return false
+    if (route == WearRoute.W6_CALIBRATION && isCalibrationHoldActive) return false
+    return route == WearRoute.W2_PRECHECK ||
+        route == WearRoute.W5_SAVED ||
+        route == WearRoute.W6_CALIBRATION ||
+        route == WearRoute.W8_SETTINGS
+}
+
+/**
  * Root Wear OS Composable routing all 8 standalone screens (W1–W8) on pure `#000000` OLED canvas:
- * - Enforces hardware Back lock and disables Swipe-to-Dismiss while on W3 Active Prayer.
+ * - Enforces hardware Back lock and disables Swipe-to-Dismiss while on W3 Active Prayer, W4 Review,
+ *   W7 Interruption, and active W6 calibration holds.
+ * - Prevents Android Window swipe-to-dismiss from racing with Compose [SwipeToDismissBox] on W2/W5/W6/W8.
  * - Applies 4-language (EN / AR-RTL / HI / UR-RTL) locale & RTL LayoutDirection via [ProvideWearLocale].
  */
 @Composable
@@ -66,6 +100,13 @@ fun WearAppRoot(
     val route = state.nav.currentRoute
     val isRouteBackLocked = state.nav.isBackLocked
     val hostView = LocalView.current
+    var isCalibrationHoldActive by remember(route) { mutableStateOf(false) }
+    val blockNativeActivitySwipe = shouldBlockNativeWindowSwipe(route)
+    val canSwipeBack = canComposeSwipeBack(
+        route = route,
+        isBackLocked = isRouteBackLocked,
+        isCalibrationHoldActive = isCalibrationHoldActive,
+    )
 
     // Intercept system Back button: strictly locked on W3/W4/W7, pops stack on W2/W5/W6/W8, allows clean exit on W1
     BackHandler(enabled = isRouteBackLocked || route != WearRoute.W1_PICKER) {
@@ -74,11 +115,12 @@ fun WearAppRoot(
         }
     }
 
-    // Scope Wear swipe-to-dismiss exclusion strictly to locked routes (W3 Active Prayer, W4 Review,
-    // W7 Interruption) while keeping native Wear swipe-to-dismiss exit enabled on W1 Picker.
-    DisposableEffect(hostView, isRouteBackLocked) {
+    // Block native Wear Window swipe-to-dismiss on all non-root routes (W2–W8) so Android's
+    // SwipeDismissLayout never races with Compose SwipeToDismissBox (W2/W5/W6/W8) or bypasses
+    // locked prayer/review/interruption screens (W3/W4/W7), while keeping native exit on W1 Picker.
+    DisposableEffect(hostView, blockNativeActivitySwipe) {
         fun applyGestureExclusion() {
-            val rects = if (isRouteBackLocked && hostView.width > 0 && hostView.height > 0) {
+            val rects = if (blockNativeActivitySwipe && hostView.width > 0 && hostView.height > 0) {
                 listOf(Rect(0, 0, hostView.width, hostView.height))
             } else {
                 emptyList()
@@ -103,7 +145,7 @@ fun WearAppRoot(
                     .fillMaxSize()
                     .background(WearPalette.OledBlack)
                     .then(
-                        if (isRouteBackLocked) {
+                        if (blockNativeActivitySwipe) {
                             Modifier.pointerInput(hostView, true) {
                                 awaitEachGesture {
                                     awaitFirstDown(
@@ -118,11 +160,6 @@ fun WearAppRoot(
                         },
                     ),
             ) {
-                val canSwipeBack = !isRouteBackLocked && (
-                    route == WearRoute.W2_PRECHECK ||
-                        route == WearRoute.W6_CALIBRATION ||
-                        route == WearRoute.W8_SETTINGS
-                    )
 
                 @Composable
                 fun CurrentRouteContent() {
@@ -208,6 +245,7 @@ fun WearAppRoot(
                             state = state,
                             onSaveCalibration = onSaveCalibration,
                             onCancel = onBackOrSwipeDismiss,
+                            onCalibrationActiveChanged = { isCalibrationHoldActive = it },
                         )
 
                         WearRoute.W7_INTERRUPTION -> {
@@ -251,24 +289,26 @@ fun WearAppRoot(
                 }
 
                 if (canSwipeBack) {
-                    val swipeState = rememberSwipeToDismissBoxState()
-                    SwipeToDismissBox(
-                        onDismissed = onBackOrSwipeDismiss,
-                        state = swipeState,
-                        hasBackground = true,
-                    ) { isBackground ->
-                        if (isBackground) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(WearPalette.OledBlack),
-                            )
-                        } else {
-                            CurrentRouteContent()
+                    androidx.compose.runtime.key(route) {
+                        val swipeState = rememberSwipeToDismissBoxState()
+                        SwipeToDismissBox(
+                            onDismissed = if (route == WearRoute.W5_SAVED) onSavedAutoReturn else onBackOrSwipeDismiss,
+                            state = swipeState,
+                            hasBackground = true,
+                        ) { isBackground ->
+                            if (isBackground) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(WearPalette.OledBlack),
+                                )
+                            } else {
+                                CurrentRouteContent()
+                            }
                         }
                     }
                 } else {
-                    // W3 Active Prayer (and W1/W4/W5/W7): zero SwipeToDismissBox wrapper — swipe-to-dismiss physically disabled
+                    // W1 (native exit), W3/W4/W7 (locked), and active W6 calibration hold: zero Compose SwipeToDismissBox wrapper
                     CurrentRouteContent()
                 }
             }

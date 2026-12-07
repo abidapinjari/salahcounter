@@ -20,6 +20,7 @@ import com.namazcounter.domain.LiveMirrorPayload
 import com.namazcounter.domain.SessionAuditRepository
 import com.namazcounter.domain.SessionSyncDecision
 import com.namazcounter.domain.Sha256
+import com.namazcounter.domain.SharedSyncJson
 import com.namazcounter.domain.SyncedSessionPayload
 import com.namazcounter.domain.WearDataLayerPaths
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +28,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -57,10 +57,7 @@ object AndroidPhoneWatchSyncAdapter {
     private const val MAX_META_BYTES = 2 * 1024 * 1024 // 2 MB defensive ceiling for .meta.json
     private val SAFE_TRACE_UUID_REGEX = Regex("^[A-Za-z0-9._-]{1,128}$")
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = SharedSyncJson
 
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "PhoneWatchSyncIo").apply { isDaemon = true }

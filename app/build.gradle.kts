@@ -22,6 +22,7 @@ val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")?.takeIf {
     ?: System.getenv("NC_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
 
 val bundleModelInApk = providers.gradleProperty("bundleModel").orNull == "true"
+val prodAbiOnly = providers.gradleProperty("prodAbiOnly").orNull == "true"
 
 val releaseStoreFile = releaseStoreFilePath?.let { path ->
     val raw = File(path)
@@ -45,6 +46,15 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "1.0.0"
+        if (prodAbiOnly) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
+        }
+    }
+
+    androidResources {
+        localeFilters += listOf("en", "ar", "hi", "ur")
     }
 
     signingConfigs {
@@ -86,7 +96,6 @@ android {
     sourceSets {
         getByName("main") {
             manifest.srcFile("${rootDir}/composeApp/src/androidMain/AndroidManifest.xml")
-            res.directories.add("${rootDir}/composeApp/src/androidMain/res")
             if (bundleModelInApk) {
                 assets.directories.add("${rootDir}/pose_model/src/main/assets")
             }
@@ -99,7 +108,18 @@ android {
     }
 
     packaging {
-        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += setOf(
+            "/META-INF/{AL2.0,LGPL2.1}",
+            "/META-INF/versions/**",
+            "/META-INF/INDEX.LIST",
+            "/META-INF/DEPENDENCIES",
+            "/META-INF/*.kotlin_module",
+            "DebugProbesKt.bin",
+            "kotlin-tooling-metadata.json",
+            "google/**/*.proto",
+            "/*.properties",
+            "**/*.kotlin_builtins",
+        )
         jniLibs {
             useLegacyPackaging = false
         }

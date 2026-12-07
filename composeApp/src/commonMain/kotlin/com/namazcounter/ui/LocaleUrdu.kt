@@ -140,8 +140,12 @@ object UrduStrings : AppStrings {
     override val onboardingModeMat = "مصلّٰی"
     override val onboardingPocketTitle = "جیب موڈ (اسکرین لاک)"
     override val onboardingPocketDesc = "اسکرین لاک کریں اور فون جیب میں رکھیں۔ ملٹی سینسر فیوژن بغیر کیمرے کے ہر رکوع اور سجدے کی نگرانی کرتا ہے۔"
+    override val onboardingPocketTag1 = "ران کے جھکاؤ کا زاویہ"
+    override val onboardingPocketTag2 = "لاک اسکرین فیوژن"
     override val onboardingMatTitle = "مصلّٰی موڈ"
     override val onboardingMatDesc = "فون کو مصلّے کے اوپری حصے پر سیدھا رکھ دیں۔ پراکسیمیٹی اور استحکام سینسرز کم روشنی میں بھی دونوں سجدوں کی شناخت کرتے ہیں۔"
+    override val onboardingMatTag1 = "مصلّے پر سیدھا"
+    override val onboardingMatTag2 = "سجدہ پراکسیمیٹی پلس"
 
     override val settingsTitle = "ترتیبات اور رازداری"
     override val settingsAppearanceSection = "ظاہری شکل اور ترجیحات"
