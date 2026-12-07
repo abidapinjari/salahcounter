@@ -89,7 +89,6 @@ actual fun CameraPoseView(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
-    var status by remember { mutableStateOf("Starting camera…") }
     var initError by remember { mutableStateOf<String?>(null) }
     var retryNonce by remember { mutableStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
@@ -110,9 +109,7 @@ actual fun CameraPoseView(
         initError = null
         val owner = context.findLifecycleOwner()
         if (owner == null) {
-            val msg = latestStrings.cameraInitErrorLifecycle
-            status = msg
-            initError = msg
+            initError = latestStrings.cameraInitErrorLifecycle
             return@DisposableEffect onDispose { }
         }
 
@@ -130,14 +127,9 @@ actual fun CameraPoseView(
         var notFittingConsecutiveFrames = 0
         var lastZoomAdjustmentTime = 0L
 
-        fun show(s: String) {
-            main.post { if (!closed.get() && s != status) status = s }
-        }
-
         fun fail(msg: String) {
             main.post {
                 if (!closed.get()) {
-                    status = msg
                     initError = msg
                 }
             }
@@ -146,7 +138,6 @@ actual fun CameraPoseView(
         val onResult: (PoseFrame?) -> Unit = { frame ->
             if (frame == null) {
                 notFittingConsecutiveFrames = 0
-                show("No person detected. Step back so your whole body is visible.")
                 main.post { if (!closed.get()) latestOnPose(null) }
             } else {
                 val needsZoom = PersonFittingDetector.shouldZoomOut(frame)
@@ -171,15 +162,8 @@ actual fun CameraPoseView(
                             cam.cameraControl.setZoomRatio(targetZoom)
                             lastZoomAdjustmentTime = now
                             notFittingConsecutiveFrames = 0
-                            show("Refining 1.5m focus around worshipper…")
-                        } else {
-                            show("Optimal 1.5m prayer area framed ✓")
                         }
                     }
-                } else if (PersonFittingDetector.hasExcessiveGap(frame)) {
-                    show("Framed on mussalla (1.5m focus) ✓")
-                } else if (!needsZoom) {
-                    show("Person framed ✓")
                 }
 
                 main.post { if (!closed.get()) latestOnPose(frame) }
@@ -189,7 +173,6 @@ actual fun CameraPoseView(
         // 1) Load the model on a background thread.
         modelExecutor.execute {
             try {
-                show("Loading pose model…")
                 val buffer = loadModel(context)
                 if (buffer == null) {
                     modelLoadFailed.set(true)
@@ -200,7 +183,6 @@ actual fun CameraPoseView(
                         lm.close()
                     } else {
                         landmarkerRef.set(lm)
-                        show("Looking for a person…")
                     }
                 }
             } catch (t: Throwable) {
@@ -249,8 +231,10 @@ actual fun CameraPoseView(
                         }
                         camState.type == CameraState.Type.OPEN -> {
                             hasOpenedCamera = true
-                            if (!modelLoadFailed.get()) {
-                                initError = null
+                            main.post {
+                                if (!closed.get() && !modelLoadFailed.get()) {
+                                    initError = null
+                                }
                             }
                             latestOnCameraInterrupted(false)
                         }

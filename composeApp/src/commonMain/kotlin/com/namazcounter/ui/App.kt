@@ -1605,6 +1605,8 @@ private fun SessionScreen(
             return@LaunchedEffect
         }
         if (latest.completed <= activeMasbuqOffset && !hasPerformedProgress) {
+            PrayerHistoryRepository.deleteSession(activeSessionId)
+            SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
             return@LaunchedEffect
         }
         PrayerHistoryRepository.upsertSession(

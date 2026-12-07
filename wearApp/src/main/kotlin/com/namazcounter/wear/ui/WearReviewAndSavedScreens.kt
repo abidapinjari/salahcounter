@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -365,10 +366,11 @@ fun WearSavedConfirmationScreen(
         label = "saved_check_sweep",
     )
 
+    val latestOnAutoReturn by rememberUpdatedState(onAutoReturn)
     LaunchedEffect(Unit) {
         revealCheck = true
         delay(1_000L) // Strictly < 1.2s auto-return to W1
-        onAutoReturn()
+        latestOnAutoReturn()
     }
 
     Box(

@@ -1,11 +1,14 @@
 package com.namazcounter.domain
 
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private val LEGACY_TEST_JSON = Json { ignoreUnknownKeys = true }
 
 class WearSyncContractsTest {
 
@@ -390,8 +393,7 @@ class WearSyncContractsTest {
             }
         """.trimIndent()
 
-        val decoded = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-            .decodeFromString(SyncedSessionPayload.serializer(), legacyJson)
+        val decoded = LEGACY_TEST_JSON.decodeFromString(SyncedSessionPayload.serializer(), legacyJson)
 
         assertTrue(decoded.hasValidChecksum(), "Legacy v1 payload from older Watch build must pass checksum verification")
         assertFalse(decoded.copy(completedRakats = 3).hasValidChecksum(), "Tampered legacy v1 payload must fail checksum")

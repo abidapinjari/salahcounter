@@ -68,6 +68,7 @@ import com.namazcounter.domain.WristSide
 import com.namazcounter.wear.haptics.WearHapticEngine
 import com.namazcounter.wear.session.WearCalibrationRecord
 import com.namazcounter.wear.session.WearSessionUiState
+import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class CalibrationStage {
     SETUP,
@@ -161,13 +162,13 @@ fun WearCalibrationScreen(
                 }
                 val bgHandler = Handler(sensorThread.looper)
 
-                var disposed = false
+                val disposed = AtomicBoolean(false)
                 var gx = 0f; var gy = 9.81f; var gz = 0f
                 var ax = 0f; var ay = 0f; var az = 0f
                 var wx = 0f; var wy = 0f; var wz = 0f
                 var gravityInit = false
                 var lastUiProgressPostMs = 0L
-                val hasGravity = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) != null
+                val hasGravity = gSensor.type == Sensor.TYPE_GRAVITY
 
                 val checkEngine = if (stage == CalibrationStage.GUIDED_2_RAKAAH_CHECK && readyAnchors != null) {
                     WatchPrayerRecognitionEngine(
@@ -194,7 +195,7 @@ fun WearCalibrationScreen(
 
                 val listener = object : SensorEventListener {
                     override fun onSensorChanged(event: SensorEvent) {
-                        if (disposed) return
+                        if (disposed.get()) return
                         when (event.sensor.type) {
                             Sensor.TYPE_LINEAR_ACCELERATION -> {
                                 ax = event.values[0]; ay = event.values[1]; az = event.values[2]
@@ -236,7 +237,7 @@ fun WearCalibrationScreen(
                                 val elapsedSnapshot = status.elapsedMs
                                 val trimSnapshot = status.inEntryTrim
                                 mainHandler.post {
-                                    if (!disposed) {
+                                    if (!disposed.get()) {
                                         holdElapsedMs = elapsedSnapshot
                                         holdInTrim = trimSnapshot
                                     }
@@ -255,7 +256,7 @@ fun WearCalibrationScreen(
                                     null
                                 }
                                 mainHandler.post {
-                                    if (disposed) return@post
+                                    if (disposed.get()) return@post
                                     isHolding = false
                                     when (res) {
                                         is PostureCalibrationResult.Accepted -> {
@@ -309,7 +310,7 @@ fun WearCalibrationScreen(
                             if (rakatJustDone || step.postureChanged || nowMs - lastUiProgressPostMs >= 150L) {
                                 lastUiProgressPostMs = nowMs
                                 mainHandler.post {
-                                    if (!disposed) {
+                                    if (!disposed.get()) {
                                         checkCompletedRakats = completed
                                         checkCurrentPosture = stableLabel
                                         if (rakatJustDone) {
@@ -334,7 +335,8 @@ fun WearCalibrationScreen(
                 }
 
                 onDispose {
-                    disposed = true
+                    disposed.set(true)
+                    mainHandler.removeCallbacksAndMessages(null)
                     sm.unregisterListener(listener)
                     sensorThread.quitSafely()
                 }

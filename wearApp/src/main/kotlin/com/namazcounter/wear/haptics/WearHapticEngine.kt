@@ -141,6 +141,11 @@ object WearHapticEngine {
         vibratePattern(context, gapAlertWaveform())
     }
 
+    fun vibrateTaraweehSet(context: Context, mode: WearHapticMode) {
+        if (mode == WearHapticMode.SILENT_AFTER_ONLY) return
+        vibratePattern(context, taraweehSetWaveform())
+    }
+
     fun vibratePattern(context: Context, timings: LongArray) {
         if (timings.size < 2) return
         try {

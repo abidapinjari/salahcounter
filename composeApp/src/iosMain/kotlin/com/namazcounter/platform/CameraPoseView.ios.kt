@@ -195,6 +195,8 @@ private fun syncPreviewLayerVideoOrientation(
     }
 }
 
+private class OrientationBox(var value: UIInterfaceOrientation)
+
 private fun readActiveInterfaceOrientationOnMain(): UIInterfaceOrientation {
     val scenes = UIApplication.sharedApplication.connectedScenes
     var fallback: UIWindowScene? = null
@@ -577,12 +579,12 @@ actual fun CameraPoseView(
         }
     }
     val orientationLock = remember { PlatformLock() }
-    var cachedInterfaceOrientation = remember { readActiveInterfaceOrientationOnMain() }
+    val cachedOrientation = remember { OrientationBox(readActiveInterfaceOrientationOnMain()) }
 
     val sampleDelegate = remember {
         VisionPoseSampleDelegate(
             isFrontCamera = { latestUseFront },
-            fallbackInterfaceOrientation = { orientationLock.withLock { cachedInterfaceOrientation } },
+            fallbackInterfaceOrientation = { orientationLock.withLock { cachedOrientation.value } },
             onPoseMain = { frame -> latestOnPose(frame) },
         )
     }
@@ -597,7 +599,7 @@ actual fun CameraPoseView(
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
             val current = readActiveInterfaceOrientationOnMain()
-            orientationLock.withLock { cachedInterfaceOrientation = current }
+            orientationLock.withLock { cachedOrientation.value = current }
             syncPreviewLayerVideoOrientation(previewLayer, current)
         }
         onDispose {
@@ -664,7 +666,7 @@ actual fun CameraPoseView(
                 }
                 dispatch_async(dispatch_get_main_queue()) {
                     val current = readActiveInterfaceOrientationOnMain()
-                    orientationLock.withLock { cachedInterfaceOrientation = current }
+                    orientationLock.withLock { cachedOrientation.value = current }
                     syncPreviewLayerVideoOrientation(previewLayer, current)
                 }
             } catch (_: Throwable) {

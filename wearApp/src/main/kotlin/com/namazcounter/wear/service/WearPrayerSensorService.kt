@@ -299,7 +299,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
                 sessionId = activeSessionId,
                 prayer = prayer,
                 initialCompleted = startingCompleted,
-                masbuqOffset = masbuqOffset,
+                masbuqOffset = activeMasbuqOffset,
                 isTaraweeh = isTaraweeh,
                 taraweehSetIndex = taraweehSetIndex,
                 isRecordingCsv = recordingUuid != null,
@@ -566,7 +566,7 @@ class WearPrayerSensorService : Service(), SensorEventListener {
         eng.reset()
         persistCheckpoint(eng.currentSnapshot.counter, nowWall)
         updateOngoingActivityStatus(localizedOngoingPrayerName(), 0, activePrayer.rakats)
-        WearHapticEngine.vibratePattern(this, WearHapticEngine.taraweehSetWaveform())
+        WearHapticEngine.vibrateTaraweehSet(this, WearSessionCoordinator.state.value.settings.hapticMode)
         WearSessionCoordinator.onTaraweehSetAdvanced(
             newSessionId = activeSessionId,
             newSetIndex = activeTaraweehSetIndex,
