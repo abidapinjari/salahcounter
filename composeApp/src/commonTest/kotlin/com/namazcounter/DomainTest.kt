@@ -1613,6 +1613,113 @@ class OnboardingSlidesParityTest {
     }
 }
 
+class CameraPersonOverlayGeometryTest {
+    @Test fun aspectFillMappingRoundTripsPortraitAndLandscapeCenterCrop() {
+        // Portrait 3:4 camera buffer on tall 9:20 viewport -> horizontal center crop
+        val srcPortrait = 3f / 4f
+        val viewPortrait = 9f / 20f
+        val (vxP, vyP) = com.namazcounter.ui.mapSensorToViewport(0.35f, 0.42f, srcPortrait, viewPortrait)
+        // scaleX = 0.75 / 0.45 = 1.6667 -> vx = (0.35 - 0.5) * 1.6667 + 0.5 = 0.25
+        assertEquals(0.25f, vxP, 0.002f)
+        assertEquals(0.42f, vyP, 0.001f)
+        val (sxP, syP) = com.namazcounter.ui.mapViewportToSensor(vxP, vyP, srcPortrait, viewPortrait)
+        assertEquals(0.35f, sxP, 0.002f)
+        assertEquals(0.42f, syP, 0.001f)
+
+        // Landscape 4:3 camera buffer on wide 20:9 viewport -> vertical center crop
+        val srcLandscape = 4f / 3f
+        val viewLandscape = 20f / 9f
+        val (vxL, vyL) = com.namazcounter.ui.mapSensorToViewport(0.60f, 0.65f, srcLandscape, viewLandscape)
+        // scaleY = (20/9)/(4/3) = 1.6667 -> vy = (0.65 - 0.5) * 1.6667 + 0.5 = 0.75
+        assertEquals(0.60f, vxL, 0.001f)
+        assertEquals(0.75f, vyL, 0.002f)
+        val (sxL, syL) = com.namazcounter.ui.mapViewportToSensor(vxL, vyL, srcLandscape, viewLandscape)
+        assertEquals(0.60f, sxL, 0.001f)
+        assertEquals(0.65f, syL, 0.002f)
+
+        // Null aspect ratio falls back to clean identity
+        val (vxId, vyId) = com.namazcounter.ui.mapSensorToViewport(0.22f, 0.81f, null, viewPortrait)
+        assertEquals(0.22f, vxId, 0.0001f)
+        assertEquals(0.81f, vyId, 0.0001f)
+    }
+
+    @Test fun badgeClampingRespectsHighDpiPortraitAndCompactLandscapeLtrRtlAndAntiCollision() {
+        // 1. High-DPI (3x) portrait phone (1080x2400 px): verify top & bottom HUD safe clamping
+        val density = 3f
+        val badgeW = 108f * density // 324 px
+        val badgeH = 48f * density  // 144 px
+        val gap = 6f * density      // 18 px
+        val portraitMinY = 72f + 128f * density // safeTop 72px + 128dp = 456 px
+        val portraitMaxY = 2400f - 96f - 250f * density - badgeH // 2400 - 96 - 750 - 144 = 1410 px
+        val portraitOffsets = com.namazcounter.ui.computePersonBadgeOffsetsPx(
+            viewportAnchors = listOf(0.50f to 0.02f, 0.50f to 0.98f),
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 2400f,
+            badgeWidthPx = badgeW,
+            badgeHeightPx = badgeH,
+            minXPx = 24f,
+            maxXPx = 1080f - badgeW - 24f,
+            minYPx = portraitMinY,
+            maxYPx = portraitMaxY,
+            verticalGapPx = gap,
+        )
+        assertEquals(portraitMinY.toInt(), portraitOffsets[0].y)
+        assertEquals(portraitMaxY.toInt(), portraitOffsets[1].y)
+
+        // 2. Compact landscape LTR (2400x1080 px) with right HUD rail reserve (276dp = 828px)
+        val railPx = 276f * density
+        val ltrMaxX = 2400f - railPx - badgeW - 24f
+        val ltrOffsets = com.namazcounter.ui.computePersonBadgeOffsetsPx(
+            viewportAnchors = listOf(0.95f to 0.45f),
+            viewportWidthPx = 2400f,
+            viewportHeightPx = 1080f,
+            badgeWidthPx = badgeW,
+            badgeHeightPx = badgeH,
+            minXPx = 24f,
+            maxXPx = ltrMaxX,
+            minYPx = 108f * density,
+            maxYPx = 1080f - 12f * density - badgeH,
+            verticalGapPx = gap,
+        )
+        assertTrue(ltrOffsets[0].x + badgeW <= 2400f - railPx, "LTR badge must never slide under right HUD rail")
+
+        // 3. Compact landscape RTL (2400x1080 px) with left HUD rail reserve (276dp = 828px)
+        val rtlMinX = railPx + 24f
+        val rtlOffsets = com.namazcounter.ui.computePersonBadgeOffsetsPx(
+            viewportAnchors = listOf(0.05f to 0.45f),
+            viewportWidthPx = 2400f,
+            viewportHeightPx = 1080f,
+            badgeWidthPx = badgeW,
+            badgeHeightPx = badgeH,
+            minXPx = rtlMinX,
+            maxXPx = 2400f - badgeW - 24f,
+            minYPx = 108f * density,
+            maxYPx = 1080f - 12f * density - badgeH,
+            verticalGapPx = gap,
+        )
+        assertTrue(rtlOffsets[0].x >= railPx, "RTL badge must never slide under left HUD rail")
+
+        // 4. Side-by-side close people (same Y, close X) must vertically anti-collide by >= badgeH + gap
+        val crowded = com.namazcounter.ui.computePersonBadgeOffsetsPx(
+            viewportAnchors = listOf(0.45f to 0.40f, 0.52f to 0.40f),
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 2400f,
+            badgeWidthPx = badgeW,
+            badgeHeightPx = badgeH,
+            minXPx = 24f,
+            maxXPx = 1080f - badgeW - 24f,
+            minYPx = portraitMinY,
+            maxYPx = portraitMaxY,
+            verticalGapPx = gap,
+        )
+        val verticalSeparation = kotlin.math.abs(crowded[1].y - crowded[0].y)
+        assertTrue(
+            verticalSeparation >= (badgeH + gap - 1f),
+            "Adjacent overlapping badges must separate vertically (got $verticalSeparation px, need >= ${badgeH + gap})",
+        )
+    }
+}
+
 
 
 

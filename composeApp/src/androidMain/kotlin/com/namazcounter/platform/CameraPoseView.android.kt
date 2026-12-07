@@ -83,6 +83,7 @@ actual fun CameraPoseView(
     onPose: (PoseFrame?) -> Unit,
     onPoses: ((List<PoseFrame>) -> Unit)?,
     lockedTargetFrame: PoseFrame?,
+    onFrameAspectRatio: ((Float) -> Unit)?,
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -99,6 +100,7 @@ actual fun CameraPoseView(
     val latestOnPose by rememberUpdatedState(onPose)
     val latestOnPoses by rememberUpdatedState(onPoses)
     val latestLockedTargetFrame by rememberUpdatedState(lockedTargetFrame)
+    val latestOnFrameAspectRatio by rememberUpdatedState(onFrameAspectRatio)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
     val latestStrings by rememberUpdatedState(strings)
     val previewView = remember {
@@ -233,6 +235,7 @@ actual fun CameraPoseView(
                     .build()
                 analysisRef.set(analysis)
                 var lastAnalyzedMs = 0L
+                var lastReportedAspect = 0f
                 val rotationMatrix = Matrix()
                 analysis.setAnalyzer(analysisExecutor) { proxy ->
                     if (closed.get()) {
@@ -247,7 +250,15 @@ actual fun CameraPoseView(
                         return@setAnalyzer
                     }
                     lastAnalyzedMs = now
-                    analyse(proxy, landmarkerLock, closed, landmarkerRef, rotationMatrix, now)
+                    val aspect = analyse(proxy, landmarkerLock, closed, landmarkerRef, rotationMatrix, now)
+                    if (aspect > 0f && kotlin.math.abs(aspect - lastReportedAspect) > 0.01f) {
+                        lastReportedAspect = aspect
+                        main.post {
+                            if (!closed.get()) {
+                                latestOnFrameAspectRatio?.invoke(aspect)
+                            }
+                        }
+                    }
                 }
                 val selector =
                     if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
@@ -437,27 +448,32 @@ private fun analyse(
     landmarkerRef: AtomicReference<PoseLandmarker?>,
     rotationMatrix: Matrix,
     timestampMs: Long,
-) {
+): Float {
     try {
-        if (closed.get() || landmarkerRef.get() == null) return
+        if (closed.get() || landmarkerRef.get() == null) return 0f
         val raw = proxy.toBitmap()
-        val rotation = proxy.imageInfo.rotationDegrees
+        val rotation = proxy.imageInfo.rotationDegrees % 360
         val bmp = if (rotation == 0) {
             raw
         } else {
             rotationMatrix.setRotate(rotation.toFloat())
             val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotationMatrix, true)
-            raw.recycle()
+            if (rotated !== raw) {
+                raw.recycle()
+            }
             rotated
         }
+        val aspect = if (bmp.height > 0) bmp.width.toFloat() / bmp.height.toFloat() else 0f
         val mpImage = BitmapImageBuilder(bmp).build()
         synchronized(landmarkerLock) {
-            if (closed.get()) return
-            val landmarker = landmarkerRef.get() ?: return
+            if (closed.get()) return aspect
+            val landmarker = landmarkerRef.get() ?: return aspect
             landmarker.detectAsync(mpImage, timestampMs)
         }
+        return aspect
     } catch (t: Throwable) {
         android.util.Log.w(TAG, "frame skipped: ${t.message}")
+        return 0f
     } finally {
         proxy.close()
     }

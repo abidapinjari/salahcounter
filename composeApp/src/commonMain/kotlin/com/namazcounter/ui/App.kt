@@ -1817,6 +1817,12 @@ private fun SessionScreen(
         val isCompactHeight = maxHeight < 520.dp
         val isSensorSideBySide = !trackingMode.usesCamera && isCompactHeight
         val isCameraLandscape = trackingMode.usesCamera && isCompactHeight
+        val cameraLandscapeRailReserve = if (isCameraLandscape) {
+            (maxWidth * 0.32f).coerceIn(216.dp, 256.dp) + 20.dp
+        } else {
+            0.dp
+        }
+        var cameraFrameAspectRatio by remember(session) { mutableStateOf<Float?>(null) }
 
         val onRecalibrateSensors: () -> Unit = {
             sensorClassifier.reset()
@@ -1868,6 +1874,9 @@ private fun SessionScreen(
                     onPose = { frame ->
                         handleCameraPoses(if (frame != null) listOf(frame) else emptyList())
                     },
+                    onFrameAspectRatio = { ratio ->
+                        cameraFrameAspectRatio = ratio
+                    },
                 )
             }
 
@@ -1897,6 +1906,9 @@ private fun SessionScreen(
                         debugLogs = debugLogBuffer.add("TARGET", "Locked worshipper #${updated.lockedTrackId}", now)
                     }
                 },
+                isCompactLandscape = isCameraLandscape,
+                trailingHudReserve = cameraLandscapeRailReserve,
+                sourceAspectRatio = cameraFrameAspectRatio,
             )
         } else if (isSensorSideBySide) {
             // Full-bleed calm backdrop behind unobstructed landscape side-by-side sensor & HUD panes

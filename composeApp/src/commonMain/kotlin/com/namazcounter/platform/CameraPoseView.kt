@@ -15,4 +15,5 @@ expect fun CameraPoseView(
     onPose: (PoseFrame?) -> Unit,
     onPoses: ((List<PoseFrame>) -> Unit)? = null,
     lockedTargetFrame: PoseFrame? = null,
+    onFrameAspectRatio: ((Float) -> Unit)? = null,
 )

@@ -73,6 +73,8 @@ import platform.AVFoundation.requestAccessForMediaType
 import platform.CoreGraphics.CGRectZero
 import platform.CoreMedia.CMSampleBufferGetImageBuffer
 import platform.CoreMedia.CMSampleBufferRef
+import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetWidth
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.ImageIO.CGImagePropertyOrientation
@@ -249,10 +251,16 @@ private class VisionPoseSampleDelegate(
     private val isFrontCamera: () -> Boolean,
     private val fallbackInterfaceOrientation: () -> UIInterfaceOrientation,
     private val onPosesMain: (List<PoseFrame>) -> Unit,
+    private val onAspectRatioMain: (Float) -> Unit,
 ) : NSObject(), AVCaptureVideoDataOutputSampleBufferDelegateProtocol {
 
     private var lastProcessedMs: Long = 0L
+    private var lastReportedAspect: Float = 0f
     private val poseRequest = VNDetectHumanBodyPoseRequest()
+
+    fun resetReportedAspect() {
+        lastReportedAspect = 0f
+    }
 
     private val jointIndexMap: List<Pair<Any?, Int>> = listOf(
         VNHumanBodyPoseObservationJointNameNose to PoseIndex.NOSE,
@@ -290,6 +298,22 @@ private class VisionPoseSampleDelegate(
             deviceOrientation = UIDevice.currentDevice.orientation,
             fallbackInterfaceOrientation = fallbackInterfaceOrientation(),
         )
+
+        val bufW = CVPixelBufferGetWidth(pixelBuffer).toFloat()
+        val bufH = CVPixelBufferGetHeight(pixelBuffer).toFloat()
+        if (bufW > 0f && bufH > 0f) {
+            val swapsAxes = orientation == kCGImagePropertyOrientationLeft ||
+                orientation == kCGImagePropertyOrientationLeftMirrored ||
+                orientation == kCGImagePropertyOrientationRight ||
+                orientation == kCGImagePropertyOrientationRightMirrored
+            val uprightAspect = if (swapsAxes) bufH / bufW else bufW / bufH
+            if (kotlin.math.abs(uprightAspect - lastReportedAspect) > 0.01f) {
+                lastReportedAspect = uprightAspect
+                dispatch_async(dispatch_get_main_queue()) {
+                    onAspectRatioMain(uprightAspect)
+                }
+            }
+        }
 
         val frames: List<PoseFrame> = try {
             val handler = VNImageRequestHandler(
@@ -376,10 +400,12 @@ actual fun CameraPoseView(
     onPose: (PoseFrame?) -> Unit,
     onPoses: ((List<PoseFrame>) -> Unit)?,
     lockedTargetFrame: PoseFrame?,
+    onFrameAspectRatio: ((Float) -> Unit)?,
 ) {
     val strings = LocalAppStrings.current
     val latestOnPose by rememberUpdatedState(onPose)
     val latestOnPoses by rememberUpdatedState(onPoses)
+    val latestOnFrameAspectRatio by rememberUpdatedState(onFrameAspectRatio)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
     val latestUseFront by rememberUpdatedState(useFrontCamera)
 
@@ -600,6 +626,9 @@ actual fun CameraPoseView(
                     latestOnPose(frames.firstOrNull())
                 }
             },
+            onAspectRatioMain = { aspect ->
+                latestOnFrameAspectRatio?.invoke(aspect)
+            },
         )
     }
 
@@ -673,6 +702,9 @@ actual fun CameraPoseView(
                     session.addOutput(videoOutput)
                 }
                 videoOutput.setSampleBufferDelegate(sampleDelegate, queue = visionQueue)
+                dispatch_async(visionQueue) {
+                    sampleDelegate.resetReportedAspect()
+                }
 
                 session.commitConfiguration()
                 if (!session.isRunning()) {

@@ -779,3 +779,25 @@
       - `wearApp-release-unsigned.apk`: **`1.29 MB`** (`1,350,963` B — well under `5 MB`)
     - iOS Compilation, Applet & Invariants: `:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:compileKotlinIosArm64`, and `:composeApp:compileKotlinIosX64` **PASSED (0 errors)**; `compile_applet` **PASSED**; R8 mappings intact; ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in `:app` & `:wearApp` merged release manifests; ZERO HTTP/`URLSession` in iOS; `:shared:core-detection` & `:shared:core-prayer` strictly pure Kotlin stdlib ONLY.
     - **Pending External Hardware Verification**: Physical Android phone/Wear OS smoke QA, physical iPhone Vision multi-person pose QA, and macOS `xcodebuild` archive remain pending external hardware/macOS.
+- **2026-12-07 (Pre-GA Multi-Person Camera Overlay Polish, Zero-Allocation Tracker & R8/Bitmap Audit)**:
+  - **UI & Coordinate Polish (`SensorModeComponents.kt`, `App.kt`, `CameraPoseView.kt/.android.kt/.ios.kt`, `DomainTest.kt`)**:
+    - Replaced raw pixel badge clamping literals in `CameraPersonSelectorOverlay` with `dp.toPx()` + `WindowInsets.safeDrawing`, reserving Top Dock + prompt banner + Bottom HUD in portrait and Top Dock + trailing `camera_landscape_hud_rail` (LTR right / RTL left) in compact landscape (`maxHeight < 520.dp`).
+    - Centered `camera_select_person_prompt` / `camera_target_lost_banner` over the unobstructed ~68–70% live camera viewfinder in compact landscape (auto-mirrored in RTL via logical `padding(start = 16.dp, end = trailingHudReserve + 12.dp)`).
+    - Added pure testable `computePersonBadgeOffsetsPx(...)` with vertical anti-collision offsetting for adjacent side-by-side people (`badgeW = 108.dp`, `badgeH = 48.dp`, `gap = 6.dp`) plus `widthIn(max = 128.dp)`, `maxLines = 1`, `overflow = TextOverflow.Ellipsis` across EN/AR/HI/UR.
+    - Propagated upright camera frame aspect ratio (`onFrameAspectRatio`, throttled to `> 0.01f` change, with `resetReportedAspect()` on iOS front/back camera flip) and added `mapSensorToViewport` / `mapViewportToSensor` so `FILL_CENTER` / `AVLayerVideoGravityResizeAspectFill` center-cropping aligns boxes, badges, and taps on tall 19.5:9–20:9 displays while keeping `WorshipperTracker` pure unitless `0..1`.
+  - **Zero-Allocation Hot-Path Cleanup & Bitmap/R8 Audit (`WorshipperTracker.kt`, `WorshipperTrackerTest.kt`, `CameraPoseView.android.kt`)**:
+    - Replaced per-pose `filter`, `listOfNotNull`, and `sumOf` temporary list allocations in `WorshipperTracker.extractCandidate` with direct indexed scalar loops (`TORSO_ANCHOR_INDICES`), preserving 100% pure Kotlin stdlib and bit-for-bit identical math.
+    - Hardened Android `analyse(...)` Bitmap lifecycle (`rotationDegrees % 360`, `if (rotated !== raw) raw.recycle()`, never recycling the final `bmp` passed to async `BitmapImageBuilder(bmp).build()`).
+    - Verified `:app` and `:wearApp` R8 `mapping.txt` & `usage.txt` keep `WorshipperTracker`, `DetectedPerson`, `MultiPersonTrackState`, `NormalizedBounds`, `PoseLandmarker`, `GeneratedMessageLite`, `Camera2Config$DefaultProvider`, Flogger `PlatformProvider`, `SyncedSessionPayload`, `WatchAngularClassifier`, and all `com.namazcounter.**$$serializer` classes without whole-class stripping.
+  - **Final Verified Pre-GA Exit Gate (Line-by-Line Reviewed)**:
+    - Unit Tests: **134 / 134 PASSED (0 failures, 0 errors, 0 skipped)** (`:shared:core-detection` 18, `:shared:core-prayer` 14, `:shared:core-data` 20, `:composeApp` 56, `:tools:replay` 5, `:wearApp` 21).
+    - Warm Build Cache & Lint: Clean + immediate warm-cached `:app:bundleRelease` **PASSED** (`115/120 UP-TO-DATE` in 6s); `:wearApp:lintDebug` **0 errors, 0 warnings**; `:app:lintDebug` **0 errors, 0 code/resource/`ChromeOsAbiSupport` warnings**; `:app:lintVitalRelease` **0 errors**.
+    - R8 Release Artifacts:
+      - `app-release.aab`: **`27.21 MB`** (`28,536,614` B, all 4 ABIs)
+      - `app-release-unsigned.apk` (`-PbundleModel=true`): **`48.88 MB`** (`51,249,648` B, all 4 ABIs)
+      - APK splits (`-PbundleModel=true -PprodAbiOnly=true`): `arm64-v8a` **`16.77 MB`** (`17,579,481` B), `armeabi-v7a` **`13.42 MB`** (`14,071,877` B)
+      - `wearApp-release.aab`: **`3.28 MB`** (`3,442,266` B)
+      - `wearApp-release-unsigned.apk`: **`1.29 MB`** (`1,350,963` B — strictly `< 5 MB`)
+    - iOS Compilation, Applet & Invariants: `:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:compileKotlinIosArm64`, and `:composeApp:compileKotlinIosX64` **PASSED (0 errors)**; `compile_applet` **PASSED**; ZERO `INTERNET` / `ACCESS_NETWORK_STATE` / `screenOrientation` in `:app` & `:wearApp` merged release manifests; `camera` & `camera.autofocus` `required="false"`; `fullBackupContent="false"` + `dataExtractionRules`; ZERO HTTP/`URLSession` in iOS; `:shared:core-detection` & `:shared:core-prayer` strictly pure Kotlin stdlib ONLY.
+    - **Pending External Hardware Verification**: Physical Android phone/Wear OS smoke QA, physical iPhone Vision multi-person pose QA, and macOS `xcodebuild` Release archive remain pending external hardware/macOS (unavailable in this Linux cloud build container).
+

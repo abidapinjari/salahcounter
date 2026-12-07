@@ -323,21 +323,25 @@ class WorshipperTracker(
     }
 
     private fun extractCandidate(frame: PoseFrame): Candidate? {
-        val visible = frame.landmarks.filter { it.visibility >= MIN_VISIBILITY }
-        if (visible.size < MIN_CONFIDENT_LANDMARKS) return null
-
+        val landmarks = frame.landmarks
+        var visibleCount = 0
         var minX = 1f
         var minY = 1f
         var maxX = 0f
         var maxY = 0f
-        for (lm in visible) {
-            val x = lm.x.coerceIn(0f, 1f)
-            val y = lm.y.coerceIn(0f, 1f)
-            if (x < minX) minX = x
-            if (y < minY) minY = y
-            if (x > maxX) maxX = x
-            if (y > maxY) maxY = y
+        for (i in 0 until landmarks.size) {
+            val lm = landmarks[i]
+            if (lm.visibility >= MIN_VISIBILITY) {
+                visibleCount++
+                val x = lm.x.coerceIn(0f, 1f)
+                val y = lm.y.coerceIn(0f, 1f)
+                if (x < minX) minX = x
+                if (y < minY) minY = y
+                if (x > maxX) maxX = x
+                if (y > maxY) maxY = y
+            }
         }
+        if (visibleCount < MIN_CONFIDENT_LANDMARKS) return null
         if ((maxX - minX) < 0.04f || (maxY - minY) < 0.06f) return null
 
         // Add subtle visual margin around skeletal landmarks so the tap box covers head & shoulders
@@ -351,22 +355,19 @@ class WorshipperTracker(
         )
 
         // Anchor X/Y on torso (hips + shoulders) when available — far more stable across postures
-        val coreJoints = listOfNotNull(
-            frame[PoseIndex.LEFT_SHOULDER]?.takeIf { it.visibility >= MIN_VISIBILITY },
-            frame[PoseIndex.RIGHT_SHOULDER]?.takeIf { it.visibility >= MIN_VISIBILITY },
-            frame[PoseIndex.LEFT_HIP]?.takeIf { it.visibility >= MIN_VISIBILITY },
-            frame[PoseIndex.RIGHT_HIP]?.takeIf { it.visibility >= MIN_VISIBILITY },
-        )
-        val anchorX = if (coreJoints.isNotEmpty()) {
-            coreJoints.sumOf { it.x.toDouble() }.toFloat() / coreJoints.size
-        } else {
-            bounds.centerX
+        var torsoSumX = 0.0
+        var torsoSumY = 0.0
+        var torsoCount = 0
+        for (i in 0 until TORSO_ANCHOR_INDICES.size) {
+            val lm = frame[TORSO_ANCHOR_INDICES[i]]
+            if (lm != null && lm.visibility >= MIN_VISIBILITY) {
+                torsoSumX += lm.x.toDouble()
+                torsoSumY += lm.y.toDouble()
+                torsoCount++
+            }
         }
-        val anchorY = if (coreJoints.isNotEmpty()) {
-            coreJoints.sumOf { it.y.toDouble() }.toFloat() / coreJoints.size
-        } else {
-            bounds.centerY
-        }
+        val anchorX = if (torsoCount > 0) (torsoSumX.toFloat() / torsoCount) else bounds.centerX
+        val anchorY = if (torsoCount > 0) (torsoSumY.toFloat() / torsoCount) else bounds.centerY
 
         val posture = postureClassifier.classify(frame)
         return Candidate(
@@ -389,5 +390,11 @@ class WorshipperTracker(
         private const val LOCKED_REACQUIRE_MAX_DX = 0.22f
         private const val MAX_ASSOCIATION_COST = 1.15f
         private const val TAP_SNAP_RADIUS = 0.18f
+        private val TORSO_ANCHOR_INDICES = intArrayOf(
+            PoseIndex.LEFT_SHOULDER,
+            PoseIndex.RIGHT_SHOULDER,
+            PoseIndex.LEFT_HIP,
+            PoseIndex.RIGHT_HIP,
+        )
     }
 }

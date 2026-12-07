@@ -126,4 +126,49 @@ class WorshipperTrackerTest {
         assertEquals(newcomer, switched.lockedFrame)
         assertTrue(switched.isManuallyLocked)
     }
+
+    @Test
+    fun scalarCandidateExtractionMatchesExpectedBoundsAnchorAndRejectsInvalidFrames() {
+        val tracker = WorshipperTracker()
+
+        // 1. Frame with < 6 visible landmarks must be rejected
+        val tooFew = MutableList(PoseIndex.COUNT) { Landmark(0.5f, 0.5f, visibility = 0.1f) }
+        repeat(5) { idx -> tooFew[idx] = Landmark(0.2f + idx * 0.05f, 0.2f + idx * 0.1f, visibility = 0.9f) }
+        assertTrue(tracker.update(listOf(PoseFrame(tooFew, 1_000L)), 1_000L).people.isEmpty())
+
+        // 2. Tiny bounding box (< 0.04 width or < 0.06 height) must be rejected
+        val tinyBox = MutableList(PoseIndex.COUNT) { Landmark(0.5f, 0.5f, visibility = 0.9f) }
+        assertTrue(tracker.update(listOf(PoseFrame(tinyBox, 1_100L)), 1_100L).people.isEmpty())
+
+        // 3. Valid pose with torso joints invisible falls back to bounds center for anchor
+        val noTorso = MutableList(PoseIndex.COUNT) { Landmark(0.5f, 0.5f, visibility = 0.1f) }
+        noTorso[PoseIndex.NOSE] = Landmark(0.40f, 0.20f, visibility = 0.95f)
+        noTorso[7] = Landmark(0.35f, 0.22f, visibility = 0.95f) // left ear
+        noTorso[8] = Landmark(0.45f, 0.22f, visibility = 0.95f) // right ear
+        noTorso[PoseIndex.LEFT_KNEE] = Landmark(0.35f, 0.70f, visibility = 0.95f)
+        noTorso[PoseIndex.RIGHT_KNEE] = Landmark(0.45f, 0.70f, visibility = 0.95f)
+        noTorso[PoseIndex.LEFT_ANKLE] = Landmark(0.35f, 0.80f, visibility = 0.95f)
+        noTorso[PoseIndex.RIGHT_ANKLE] = Landmark(0.45f, 0.80f, visibility = 0.95f)
+
+        val fallbackState = tracker.update(listOf(PoseFrame(noTorso, 1_200L)), 1_200L)
+        assertEquals(1, fallbackState.people.size)
+        val detected = fallbackState.people.first()
+        // Raw X span [0.35..0.45] -> width 0.10 -> padX = 0.02 -> [0.33..0.47], center = 0.40
+        // Raw Y span [0.20..0.80] -> height 0.60 -> padY = 0.048 -> [0.152..0.848], center = 0.50
+        assertEquals(0.33f, detected.bounds.minX, 0.001f)
+        assertEquals(0.47f, detected.bounds.maxX, 0.001f)
+        assertEquals(0.152f, detected.bounds.minY, 0.001f)
+        assertEquals(0.848f, detected.bounds.maxY, 0.001f)
+        assertEquals(detected.bounds.centerX, detected.anchorX, 0.001f)
+        assertEquals(detected.bounds.centerY, detected.anchorY, 0.001f)
+
+        // 4. Valid pose with torso joints visible anchors on exact shoulder/hip mean
+        val withTorso = standingPose(centerX = 0.70f, timestampMs = 1_300L)
+        val tracker2 = WorshipperTracker()
+        val torsoState = tracker2.update(listOf(withTorso), 1_300L)
+        assertEquals(1, torsoState.people.size)
+        val person = torsoState.people.first()
+        assertEquals(0.70f, person.anchorX, 0.001f)
+        assertEquals(0.40f, person.anchorY, 0.001f) // mean of shoulders (0.28) and hips (0.52)
+    }
 }

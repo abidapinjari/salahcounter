@@ -24,12 +24,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,10 +60,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.namazcounter.domain.CameraGuardReason
@@ -72,6 +78,7 @@ import com.namazcounter.domain.SensorEngineStatus
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.TrackingMode
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -900,6 +907,157 @@ fun PocketTouchLockShield(
 }
 
 /**
+ * Pixel offset for a rendered person-selection badge inside [CameraPersonSelectorOverlay].
+ */
+internal data class BadgeOffsetPx(val x: Int, val y: Int)
+
+/**
+ * Maps a normalized camera-frame coordinate `(sx, sy)` (`0..1`) into normalized viewport
+ * coordinates accounting for `FILL_CENTER` / `AVLayerVideoGravityResizeAspectFill` center-cropping.
+ * Falls back to identity when [sourceAspectRatio] is unknown or matches [viewportAspectRatio].
+ */
+internal fun mapSensorToViewport(
+    sx: Float,
+    sy: Float,
+    sourceAspectRatio: Float?,
+    viewportAspectRatio: Float,
+): Pair<Float, Float> {
+    if (
+        sourceAspectRatio == null ||
+        !sourceAspectRatio.isFinite() ||
+        sourceAspectRatio <= 0f ||
+        !viewportAspectRatio.isFinite() ||
+        viewportAspectRatio <= 0f ||
+        abs(sourceAspectRatio - viewportAspectRatio) < 0.005f
+    ) {
+        return sx to sy
+    }
+    return if (sourceAspectRatio > viewportAspectRatio) {
+        // Wider camera buffer on a taller viewport (e.g. 3:4 on 9:20) -> horizontal center crop
+        val scaleX = sourceAspectRatio / viewportAspectRatio
+        val vx = (sx - 0.5f) * scaleX + 0.5f
+        vx to sy
+    } else {
+        // Taller camera buffer on a wider viewport (e.g. 4:3 on 20:9) -> vertical center crop
+        val scaleY = viewportAspectRatio / sourceAspectRatio
+        val vy = (sy - 0.5f) * scaleY + 0.5f
+        sx to vy
+    }
+}
+
+/**
+ * Inverse of [mapSensorToViewport]: converts a normalized viewport tap `(vx, vy)` (`0..1`)
+ * back into normalized camera-frame coordinates (`0..1`) for [com.namazcounter.domain.WorshipperTracker.selectPersonAt].
+ */
+internal fun mapViewportToSensor(
+    vx: Float,
+    vy: Float,
+    sourceAspectRatio: Float?,
+    viewportAspectRatio: Float,
+): Pair<Float, Float> {
+    if (
+        sourceAspectRatio == null ||
+        !sourceAspectRatio.isFinite() ||
+        sourceAspectRatio <= 0f ||
+        !viewportAspectRatio.isFinite() ||
+        viewportAspectRatio <= 0f ||
+        abs(sourceAspectRatio - viewportAspectRatio) < 0.005f
+    ) {
+        return vx.coerceIn(0f, 1f) to vy.coerceIn(0f, 1f)
+    }
+    return if (sourceAspectRatio > viewportAspectRatio) {
+        val scaleX = sourceAspectRatio / viewportAspectRatio
+        val sx = ((vx - 0.5f) / scaleX + 0.5f).coerceIn(0f, 1f)
+        sx to vy.coerceIn(0f, 1f)
+    } else {
+        val scaleY = viewportAspectRatio / sourceAspectRatio
+        val sy = ((vy - 0.5f) / scaleY + 0.5f).coerceIn(0f, 1f)
+        vx.coerceIn(0f, 1f) to sy
+    }
+}
+
+/**
+ * Computes clamped, non-overlapping top-left pixel positions for person-selection badges.
+ * Ensures every badge stays inside `[minXPx..maxXPx]` and `[minYPx..maxYPx]` (respecting
+ * `WindowInsets.safeDrawing`, Top Dock, Bottom HUD, and compact-landscape HUD rail) and
+ * vertically offsets adjacent badges that would otherwise overlap horizontally & vertically.
+ */
+internal fun computePersonBadgeOffsetsPx(
+    viewportAnchors: List<Pair<Float, Float>>,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    badgeWidthPx: Float,
+    badgeHeightPx: Float,
+    minXPx: Float,
+    maxXPx: Float,
+    minYPx: Float,
+    maxYPx: Float,
+    verticalGapPx: Float,
+): List<BadgeOffsetPx> {
+    val safeMaxX = maxXPx.coerceAtLeast(minXPx)
+    val safeMaxY = maxYPx.coerceAtLeast(minYPx)
+    val stepY = badgeHeightPx + verticalGapPx
+    val horizontalThreshold = badgeWidthPx + verticalGapPx
+    val placed = ArrayList<BadgeOffsetPx>(viewportAnchors.size)
+
+    fun collides(candX: Float, candY: Float): Boolean {
+        for (prev in placed) {
+            if (abs(candX - prev.x) < horizontalThreshold && abs(candY - prev.y) < stepY) {
+                return true
+            }
+        }
+        return false
+    }
+
+    for ((vx, vy) in viewportAnchors) {
+        val clampedX = (vx * viewportWidthPx - badgeWidthPx * 0.5f).coerceIn(minXPx, safeMaxX)
+        val baseY = (vy * viewportHeightPx - badgeHeightPx * 0.25f).coerceIn(minYPx, safeMaxY)
+        var chosenY = baseY
+
+        if (collides(clampedX, chosenY)) {
+            var resolved = false
+            // First try nudging downward in badge-height steps inside the safe vertical span
+            for (step in 1..6) {
+                val downY = baseY + step * stepY
+                if (downY <= safeMaxY && !collides(clampedX, downY)) {
+                    chosenY = downY
+                    resolved = true
+                    break
+                }
+            }
+            // If lower space is tight, try nudging upward in badge-height steps
+            if (!resolved) {
+                for (step in 1..6) {
+                    val upY = baseY - step * stepY
+                    if (upY >= minYPx && !collides(clampedX, upY)) {
+                        chosenY = upY
+                        resolved = true
+                        break
+                    }
+                }
+            }
+            // Final fallback: maximize separation within [minYPx, safeMaxY]
+            if (!resolved) {
+                val downClamped = (baseY + stepY).coerceIn(minYPx, safeMaxY)
+                val upClamped = (baseY - stepY).coerceIn(minYPx, safeMaxY)
+                chosenY = if (!collides(clampedX, downClamped)) {
+                    downClamped
+                } else if (!collides(clampedX, upClamped)) {
+                    upClamped
+                } else if (abs(downClamped - baseY) >= abs(upClamped - baseY)) {
+                    downClamped
+                } else {
+                    upClamped
+                }
+            }
+        }
+
+        placed += BadgeOffsetPx(x = clampedX.roundToInt(), y = chosenY.roundToInt())
+    }
+    return placed
+}
+
+/**
  * Interactive multi-person worshipper selection & sticky-lock overlay for Camera Mode.
  * - When 2+ people appear with no lock yet (`needsSelection == true`), outlines each person
  *   and allows tapping directly on the person or their accessible `>= 48dp` numbered badge
@@ -912,10 +1070,14 @@ fun CameraPersonSelectorOverlay(
     trackState: MultiPersonTrackState,
     onSelectPersonId: (Int) -> Unit,
     onSelectAtNormalized: (Float, Float) -> Unit,
+    isCompactLandscape: Boolean = false,
+    trailingHudReserve: Dp = 0.dp,
+    sourceAspectRatio: Float? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val latestOnSelectAt by rememberUpdatedState(onSelectAtNormalized)
+    val latestSourceAspectRatio by rememberUpdatedState(sourceAspectRatio)
     val showSelectionUi = trackState.needsSelection && trackState.people.size >= 2
     val showLockedBracket = !showSelectionUi && trackState.lockedTrackId != null && trackState.people.isNotEmpty()
     val showLostNotice = trackState.isTargetTemporarilyLost
@@ -930,9 +1092,16 @@ fun CameraPersonSelectorOverlay(
                     Modifier.pointerInput(Unit) {
                         detectTapGestures { offset ->
                             if (size.width > 0 && size.height > 0) {
-                                val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val ny = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                latestOnSelectAt(nx, ny)
+                                val vx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                val vy = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                val viewportAspect = size.width.toFloat() / size.height.toFloat()
+                                val (sx, sy) = mapViewportToSensor(
+                                    vx = vx,
+                                    vy = vy,
+                                    sourceAspectRatio = latestSourceAspectRatio,
+                                    viewportAspectRatio = viewportAspect,
+                                )
+                                latestOnSelectAt(sx, sy)
                             }
                         }
                     }
@@ -942,22 +1111,39 @@ fun CameraPersonSelectorOverlay(
             )
     ) {
         val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val safeDrawing = WindowInsets.safeDrawing
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val viewportAspectRatio = widthPx / heightPx
 
-        // Draw crisp corner-bracket frames around detected people in normalized viewfinder space
+        // Draw crisp corner-bracket frames around detected people mapped to aspect-fill viewfinder space
         Canvas(modifier = Modifier.fillMaxSize()) {
             val strokePx = 2.5.dp.toPx()
             val cornerRadiusPx = 14.dp.toPx()
+            val canvasAspect = if (size.height > 0f) size.width / size.height else viewportAspectRatio
 
             trackState.people.forEach { person ->
                 val isLocked = person.isLockedTarget
                 if (!showSelectionUi && !isLocked && trackState.people.size < 2) return@forEach
 
-                val left = person.bounds.minX * size.width
-                val top = person.bounds.minY * size.height
-                val boxW = (person.bounds.width * size.width).coerceAtLeast(48.dp.toPx())
-                val boxH = (person.bounds.height * size.height).coerceAtLeast(64.dp.toPx())
+                val (vMinX, vMinY) = mapSensorToViewport(
+                    sx = person.bounds.minX,
+                    sy = person.bounds.minY,
+                    sourceAspectRatio = sourceAspectRatio,
+                    viewportAspectRatio = canvasAspect,
+                )
+                val (vMaxX, vMaxY) = mapSensorToViewport(
+                    sx = person.bounds.maxX,
+                    sy = person.bounds.maxY,
+                    sourceAspectRatio = sourceAspectRatio,
+                    viewportAspectRatio = canvasAspect,
+                )
+
+                val left = vMinX * size.width
+                val top = vMinY * size.height
+                val boxW = ((vMaxX - vMinX) * size.width).coerceAtLeast(48.dp.toPx())
+                val boxH = ((vMaxY - vMinY) * size.height).coerceAtLeast(64.dp.toPx())
 
                 val borderColor = when {
                     isLocked -> Color(0xFF10B981)
@@ -990,18 +1176,60 @@ fun CameraPersonSelectorOverlay(
 
         // Tappable >= 48dp badges over each detected person when selecting who is praying
         if (showSelectionUi) {
-            val badgeHalfW = with(density) { 54.dp.toPx() }
-            val badgeH = with(density) { 48.dp.toPx() }
-            trackState.people.forEachIndexed { idx, person ->
-                val rawX = (person.bounds.centerX * widthPx) - badgeHalfW
-                val rawY = (person.bounds.minY * heightPx) - badgeH * 0.25f
-                val clampedX = rawX.coerceIn(8f, (widthPx - badgeHalfW * 2f - 8f).coerceAtLeast(8f)).roundToInt()
-                val clampedY = rawY.coerceIn(84f, (heightPx - badgeH - 96f).coerceAtLeast(84f)).roundToInt()
+            val badgeWidthPx = with(density) { 108.dp.toPx() }
+            val badgeHeightPx = with(density) { 48.dp.toPx() }
+            val edgePadPx = with(density) { 8.dp.toPx() }
+            val verticalGapPx = with(density) { 6.dp.toPx() }
+            val safeTopPx = safeDrawing.getTop(density).toFloat()
+            val safeBottomPx = safeDrawing.getBottom(density).toFloat()
+            val safeLeftPx = safeDrawing.getLeft(density, layoutDirection).toFloat()
+            val safeRightPx = safeDrawing.getRight(density, layoutDirection).toFloat()
+            val trailingReservePx = if (isCompactLandscape) with(density) { trailingHudReserve.toPx() } else 0f
 
+            // absoluteOffset uses physical L->R coordinates: in LTR the trailing HUD rail is on the
+            // right; in RTL it mirrors to the left.
+            val minXPx = if (layoutDirection == LayoutDirection.Rtl) {
+                safeLeftPx + trailingReservePx + edgePadPx
+            } else {
+                safeLeftPx + edgePadPx
+            }
+            val maxXPx = if (layoutDirection == LayoutDirection.Rtl) {
+                (widthPx - safeRightPx - badgeWidthPx - edgePadPx).coerceAtLeast(minXPx)
+            } else {
+                (widthPx - safeRightPx - trailingReservePx - badgeWidthPx - edgePadPx).coerceAtLeast(minXPx)
+            }
+            val minYPx = safeTopPx + with(density) { (if (isCompactLandscape) 108.dp else 128.dp).toPx() }
+            val bottomReservePx = with(density) { (if (isCompactLandscape) 12.dp else 250.dp).toPx() }
+            val maxYPx = (heightPx - safeBottomPx - bottomReservePx - badgeHeightPx).coerceAtLeast(minYPx)
+
+            val viewportAnchors = trackState.people.map { person ->
+                mapSensorToViewport(
+                    sx = person.bounds.centerX,
+                    sy = person.bounds.minY,
+                    sourceAspectRatio = sourceAspectRatio,
+                    viewportAspectRatio = viewportAspectRatio,
+                )
+            }
+            val badgeOffsets = computePersonBadgeOffsetsPx(
+                viewportAnchors = viewportAnchors,
+                viewportWidthPx = widthPx,
+                viewportHeightPx = heightPx,
+                badgeWidthPx = badgeWidthPx,
+                badgeHeightPx = badgeHeightPx,
+                minXPx = minXPx,
+                maxXPx = maxXPx,
+                minYPx = minYPx,
+                maxYPx = maxYPx,
+                verticalGapPx = verticalGapPx,
+            )
+
+            trackState.people.forEachIndexed { idx, person ->
+                val offsetPx = badgeOffsets[idx]
                 Box(
                     modifier = Modifier
-                        .absoluteOffset { IntOffset(clampedX, clampedY) }
+                        .absoluteOffset { IntOffset(offsetPx.x, offsetPx.y) }
                         .defaultMinSize(minWidth = 104.dp, minHeight = 48.dp)
+                        .widthIn(max = 128.dp)
                         .testTag("camera_person_badge_${idx + 1}")
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFF0284C7).copy(alpha = 0.90f))
@@ -1016,36 +1244,49 @@ fun CameraPersonSelectorOverlay(
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
 
-        // Top prompt banner when awaiting user selection or holding during temporary target loss
+        // Top prompt banner centered over the unobstructed viewfinder region (respects compact
+        // landscape trailing HUD rail in both LTR and RTL via logical start/end padding).
         if (showSelectionUi || showLostNotice) {
             val accent = if (showSelectionUi) AppTheme.ElectricBlueTop else AppTheme.AccentAmber
             val bannerText = if (showSelectionUi) strings.cameraSelectPersonPrompt else strings.cameraTargetLostHint
             val bannerTag = if (showSelectionUi) "camera_select_person_prompt" else "camera_target_lost_banner"
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
+                    .fillMaxSize()
                     .safeDrawingPadding()
-                    .padding(top = 68.dp, start = 16.dp, end = 16.dp)
-                    .testTag(bannerTag)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF0B1320).copy(alpha = 0.88f))
-                    .border(1.3.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                    .padding(
+                        top = if (isCompactLandscape) 64.dp else 68.dp,
+                        start = 16.dp,
+                        end = if (isCompactLandscape) trailingHudReserve + 12.dp else 16.dp,
+                    ),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                Text(
-                    text = if (showSelectionUi) "👆 $bannerText" else "⏳ $bannerText",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                )
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .testTag(bannerTag)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF0B1320).copy(alpha = 0.88f))
+                        .border(1.3.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                ) {
+                    Text(
+                        text = if (showSelectionUi) "👆 $bannerText" else "⏳ $bannerText",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
 }
+
 
