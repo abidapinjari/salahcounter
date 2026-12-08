@@ -61,14 +61,24 @@ class PrayerSession(
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
         val stable = stabilizer.update(filteredRaw, nowMs)
-        val c = counter.onPosture(stable, nowMs)
+        val effectiveStable = if (movementGraph.shouldAcceptStabilizedTransition(prevPosture, stable)) {
+            stable
+        } else {
+            prevPosture
+        }
+        val validatedQuality = movementGraph.validateTransitionConfidence(
+            from = prevPosture,
+            to = effectiveStable,
+            signalQuality = rigQuality,
+        )
+        val c = counter.onPosture(effectiveStable, nowMs)
         movementGraph.recordStablePosture(
-            stable = stable,
+            stable = effectiveStable,
             nowMs = nowMs,
-            quality = rigQuality,
+            quality = validatedQuality,
             rakatCompletedNow = c.completed > prevCompleted,
         )
-        val nextPosture = if (visible) stable else Posture.UNKNOWN
+        val nextPosture = if (visible) effectiveStable else Posture.UNKNOWN
         _state.value = cur.copy(
             counter = c,
             posture = nextPosture,
@@ -138,19 +148,29 @@ class PrayerSession(
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
         val stable = stabilizer.update(filteredRaw, nowMs)
-        val c = counter.onPosture(stable, nowMs)
+        val effectiveStable = if (movementGraph.shouldAcceptStabilizedTransition(prevPosture, stable)) {
+            stable
+        } else {
+            prevPosture
+        }
+        val validatedQuality = movementGraph.validateTransitionConfidence(
+            from = prevPosture,
+            to = effectiveStable,
+            signalQuality = signalQuality,
+        )
+        val c = counter.onPosture(effectiveStable, nowMs)
         movementGraph.recordStablePosture(
-            stable = stable,
+            stable = effectiveStable,
             nowMs = nowMs,
-            quality = signalQuality,
+            quality = validatedQuality,
             rakatCompletedNow = c.completed > prevCompleted,
         )
         _state.value = cur.copy(
             counter = c,
-            posture = stable,
+            posture = effectiveStable,
             personVisible = true,
         )
-        emitTransitions(prevPosture, stable, prevCompleted, c, nowMs)
+        emitTransitions(prevPosture, effectiveStable, prevCompleted, c, nowMs)
     }
 
     /**
@@ -191,6 +211,7 @@ class PrayerSession(
 
     fun setPrayer(prayer: Prayer) {
         counter = RakatCounter(prayer.rakats)
+        classifier.reset()
         stabilizer.reset()
         movementGraph.reset()
         lastSeenAt = 0L
@@ -210,13 +231,14 @@ class PrayerSession(
         if (cur.paused) return
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
-        val c = if (nowMs > 0L) counter.onPosture(p, nowMs) else counter.onPosture(p)
+        val c = counter.onPosture(p)
         _state.value = cur.copy(counter = c, posture = p, personVisible = true)
         emitTransitions(prevPosture, p, prevCompleted, c, nowMs)
     }
 
     fun reset() {
         counter.reset()
+        classifier.reset()
         stabilizer.reset()
         movementGraph.reset()
         lastSeenAt = 0L

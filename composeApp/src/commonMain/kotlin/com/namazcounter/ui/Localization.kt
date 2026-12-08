@@ -70,6 +70,7 @@ interface AppStrings {
     val quickStart: String
     val begin: String
     val customSession: String
+    val customGoalQuickSelectLabel: String
     val rakatsLabel: String
     val start: String
     val rakatsPrayedSuffix: String
@@ -210,9 +211,15 @@ interface AppStrings {
     val onboardingMatTag1: String
     val onboardingMatTag2: String
 
-    // Settings & Privacy Modal
+    // Settings & Privacy Screen
     val settingsTitle: String
     val settingsAppearanceSection: String
+    val settingsTrackingSection: String
+    val settingsDataPrivacySection: String
+    val settingsSensorReadinessTitle: String
+    val settingsSensorReadinessSummary: String
+    val settingsOfflineBadge: String
+    val settingsCalibrationCoachSubtitle: String
     val settingsAppearanceTitle: String
     val settingsThemeDark: String
     val settingsThemeLight: String

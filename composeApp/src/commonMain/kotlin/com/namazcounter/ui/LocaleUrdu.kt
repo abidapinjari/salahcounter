@@ -14,6 +14,7 @@ object UrduStrings : AppStrings {
     override val quickStart = "فوری شروع"
     override val begin = "شروع کریں ←"
     override val customSession = "حسب ضرورت نماز"
+    override val customGoalQuickSelectLabel = "فوری ہدف"
     override val rakatsLabel = "رکعات"
     override val start = "شروع"
     override val rakatsPrayedSuffix = "رکعات ادا کیں"
@@ -346,4 +347,10 @@ object UrduStrings : AppStrings {
     override val cameraSwitchPersonAction = "بدلیں"
     override val cameraTargetLostHint = "نمازی فریم سے باہر — گنتی رکی ہوئی ہے"
     override val cameraPersonLabel = "شخص %d"
+    override val settingsTrackingSection = "ٹریکنگ، الرٹس اور سینسرز"
+    override val settingsDataPrivacySection = "ڈیٹا، رازداری اور ایپ"
+    override val settingsSensorReadinessTitle = "ملٹی سینسر تیاری"
+    override val settingsSensorReadinessSummary = "%1/7 سینسرز تیار • خودکار فال بیک فعال"
+    override val settingsOfflineBadge = "100% آف لائن"
+    override val settingsCalibrationCoachSubtitle = "رہنمائی شدہ حالتوں کی مشق اور Wear OS کیلیبریشن"
 }

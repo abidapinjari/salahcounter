@@ -14,6 +14,7 @@ object ArabicStrings : AppStrings {
     override val quickStart = "البدء السريع"
     override val begin = "ابدأ ←"
     override val customSession = "جلسة مخصصة"
+    override val customGoalQuickSelectLabel = "هدف سريع"
     override val rakatsLabel = "ركعات"
     override val start = "ابدأ"
     override val rakatsPrayedSuffix = "ركعات مؤداة"
@@ -346,4 +347,10 @@ object ArabicStrings : AppStrings {
     override val cameraSwitchPersonAction = "تبديل"
     override val cameraTargetLostHint = "المصلي خارج الإطار — العدّ متوقف مؤقتاً"
     override val cameraPersonLabel = "الشخص %d"
+    override val settingsTrackingSection = "التتبع والتنبيهات والحساسات"
+    override val settingsDataPrivacySection = "البيانات والخصوصية والتطبيق"
+    override val settingsSensorReadinessTitle = "جاهزية الحساسات المتعددة"
+    override val settingsSensorReadinessSummary = "%1/7 حساس جاهز • التبديل التلقائي فعّال"
+    override val settingsOfflineBadge = "بدون إنترنت 100%"
+    override val settingsCalibrationCoachSubtitle = "تدريب موجه للوضعيات ومعايرة ساعة Wear OS"
 }

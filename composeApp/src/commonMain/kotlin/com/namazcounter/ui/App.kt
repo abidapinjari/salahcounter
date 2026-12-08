@@ -120,6 +120,7 @@ import kotlin.math.roundToInt
 private sealed interface AppRoute {
     data object Onboarding : AppRoute
     data object Picker : AppRoute
+    data object Settings : AppRoute
     data class Session(val prayer: Prayer, val masbuqOffset: Int = 0) : AppRoute
 }
 
@@ -143,16 +144,19 @@ fun App() {
             }
             var selected by remember { mutableStateOf<Prayer?>(null) }
             var selectedMasbuqOffset by remember { mutableStateOf(0) }
+            var showSettings by remember { mutableStateOf(false) }
 
             val updateTrackingMode: (TrackingMode) -> Unit = { mode ->
                 selectedTrackingMode = mode
                 AppPreferences.setString("tracking_mode", mode.storageKey)
             }
 
+            // Active prayer sessions always take priority so Settings is never opened over a running session.
             val route = when {
                 !onboarded -> AppRoute.Onboarding
-                selected == null -> AppRoute.Picker
-                else -> AppRoute.Session(selected!!, selectedMasbuqOffset)
+                selected != null -> AppRoute.Session(selected!!, selectedMasbuqOffset)
+                showSettings -> AppRoute.Settings
+                else -> AppRoute.Picker
             }
 
             AnimatedContent(
@@ -181,10 +185,18 @@ fun App() {
                         selectedTrackingMode = selectedTrackingMode,
                         onSelectTrackingMode = updateTrackingMode,
                         onPick = { prayer, masbuq ->
+                            showSettings = false
                             selectedMasbuqOffset = masbuq
                             selected = prayer
                         },
-                        onOpenTutorial = { onboarded = false }
+                        onOpenSettings = { showSettings = true },
+                    )
+                    AppRoute.Settings -> SettingsScreen(
+                        onBack = { showSettings = false },
+                        onOpenGuide = {
+                            showSettings = false
+                            onboarded = false
+                        },
                     )
                     is AppRoute.Session -> SessionScreen(
                         prayer = currentRoute.prayer,
@@ -206,7 +218,7 @@ private fun PrayerPickerScreen(
     selectedTrackingMode: TrackingMode,
     onSelectTrackingMode: (TrackingMode) -> Unit,
     onPick: (Prayer, Int) -> Unit,
-    onOpenTutorial: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val watchState by PhoneWatchSyncBridge.state.collectAsState()
@@ -221,7 +233,13 @@ private fun PrayerPickerScreen(
     }
 
     var selectedTab by remember { mutableStateOf(0) } // 0 = Fard, 1 = Sunnah & Nafl, 2 = History
-    var customRakats by remember { mutableStateOf(2) }
+    var customRakats by remember {
+        mutableStateOf(
+            clampCustomRakatTarget(
+                AppPreferences.getString("picker_custom_rakats", "2").toIntOrNull() ?: 2
+            )
+        )
+    }
     var masbuqOffset by remember { mutableStateOf(0) }
     var witrRakats by remember {
         mutableStateOf(
@@ -238,9 +256,7 @@ private fun PrayerPickerScreen(
             watchState.isSupported && AppPreferences.getBoolean("picker_watch_selected", false)
         )
     }
-    var showLanguageDialog by remember { mutableStateOf(false) }
     var showCalibrationCoach by remember { mutableStateOf(false) }
-    var showPrivacySettings by remember { mutableStateOf(false) }
     var showManualEntry by remember { mutableStateOf(false) }
     var selectedHistoryRecord by remember { mutableStateOf<PrayerHistoryRecord?>(null) }
 
@@ -288,12 +304,9 @@ private fun PrayerPickerScreen(
         }
     )
 
-    val anyModalOpen = showLanguageDialog || showPickerSensorDebug || showCalibrationCoach ||
-        showPrivacySettings || showManualEntry || selectedHistoryRecord != null
-    if (showLanguageDialog) {
-        BackHandler { showLanguageDialog = false }
-        LanguageSelectorDialog(onDismiss = { showLanguageDialog = false })
-    } else if (!anyModalOpen && selectedTab != 0) {
+    val anyModalOpen = showPickerSensorDebug || showCalibrationCoach ||
+        showManualEntry || selectedHistoryRecord != null
+    if (!anyModalOpen && selectedTab != 0) {
         BackHandler { selectedTab = 0 }
     }
 
@@ -377,7 +390,7 @@ private fun PrayerPickerScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .background(AppTheme.PillBackground)
                         .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
-                        .clickable { showPrivacySettings = true },
+                        .clickable { onOpenSettings() },
                     contentAlignment = Alignment.Center
                 ) {
                     SettingsGearIcon(
@@ -1190,85 +1203,23 @@ private fun PrayerPickerScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Custom Session Dock
+                // Quick-Select Custom Rakat Target Selector Dock
                 SmoothEntrance(
                     delayMillis = 110,
                     durationMillis = AppTheme.MotionStandardMs,
                     initialOffsetY = 12.dp
                 ) {
-                NeoDock(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp),
-                    backgroundColor = AppTheme.NeoDockBackground
-                ) {
-                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                        Text(
-                            text = strings.customSession,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppTheme.TextSecondary
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            AnimatedRakatCount(count = customRakats) { animatedCount ->
-                                Text(
-                                    text = "$animatedCount",
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = AppTheme.ElectricBlueTop
-                                )
-                            }
-                            Text(
-                                text = " ${strings.rakatsLabel}",
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = AppTheme.ElectricBlueTop
-                            )
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        NeoTactileIconButton(
-                            onClick = { if (customRakats > 1) customRakats-- },
-                            modifier = Modifier.size(38.dp),
-                            isElectric = false
-                        ) {
-                            Text(
-                                text = "−",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AppTheme.TextPrimary
-                            )
-                        }
-
-                        NeoTactileIconButton(
-                            onClick = { if (customRakats < 20) customRakats++ },
-                            modifier = Modifier.size(38.dp),
-                            isElectric = false
-                        ) {
-                            Text(
-                                text = "+",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AppTheme.TextPrimary
-                            )
-                        }
-
-                        Spacer(Modifier.width(2.dp))
-
-                        NeoTactileButton(
-                            text = if (isWatchSelected) "⌚ ${strings.start}" else strings.start,
-                            onClick = { launchPrayer(Prayers.custom(customRakats)) },
-                            isActive = true,
-                            height = 38.dp,
-                            horizontalPadding = 12.dp,
-                            modifier = Modifier.wrapContentWidth().defaultMinSize(minWidth = 84.dp)
-                        )
-                    }
-                }
+                    QuickRakatTargetSelector(
+                        selectedRakats = customRakats,
+                        onSelectRakats = { chosen ->
+                            val clamped = clampCustomRakatTarget(chosen)
+                            customRakats = clamped
+                            AppPreferences.setString("picker_custom_rakats", clamped.toString())
+                        },
+                        onStart = { launchPrayer(Prayers.custom(customRakats)) },
+                        isWatchSelected = isWatchSelected,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
                 }
             }
             }
@@ -1300,21 +1251,6 @@ private fun PrayerPickerScreen(
         CalibrationCoachModal(
             onOpenOnWatch = { PhoneWatchSyncBridge.openWatchCalibrationCoach() },
             onDismiss = { showCalibrationCoach = false }
-        )
-    }
-
-    if (showPrivacySettings) {
-        PrivacyAndSettingsModal(
-            onOpenLanguageSelector = {
-                showPrivacySettings = false
-                showLanguageDialog = true
-            },
-            onOpenGuide = {
-                showPrivacySettings = false
-                onOpenTutorial()
-            },
-            onDataDeleted = { selectedHistoryRecord = null },
-            onDismiss = { showPrivacySettings = false }
         )
     }
 
@@ -1792,6 +1728,7 @@ private fun SessionScreen(
                     raw = rawPosture,
                     nowMs = snapshot.timestampMs,
                     isSensorReady = updatedStatus.isCalibrated && !updatedStatus.isWalkingRejected && !updatedStatus.isModeBlocked,
+                    signalQuality = updatedStatus.signalQuality,
                 )
                 // Auto-engage dim OLED touch-lock once phone is safely calibrated inside the pocket
                 if (
@@ -1839,6 +1776,9 @@ private fun SessionScreen(
         }
 
         if (trackingMode.usesCamera) {
+            // Preserve PostureStabilizer across brief 1–2 frame pose drops (< 1200ms) instead of wiping hold timers
+            var targetLostSinceMs by remember(session) { mutableStateOf(-1L) }
+
             // Live Camera Viewfinder with Multi-Person Worshipper Lock + Context Guard
             val handleCameraPoses: (List<com.namazcounter.domain.PoseFrame>) -> Unit = { poses ->
                 if (!session.state.value.paused) {
@@ -1846,9 +1786,20 @@ private fun SessionScreen(
                     val updatedTrack = worshipperTracker.update(poses, now)
                     trackState = updatedTrack
                     val targetFrame = updatedTrack.lockedFrame
-                    if (updatedTrack.needsSelection || updatedTrack.isTargetTemporarilyLost) {
+                    if (updatedTrack.needsSelection) {
+                        targetLostSinceMs = -1L
                         session.holdForContextGuard()
+                    } else if (updatedTrack.isTargetTemporarilyLost) {
+                        if (targetLostSinceMs < 0L) targetLostSinceMs = now
+                        val lostDurationMs = (now - targetLostSinceMs).coerceAtLeast(0L)
+                        if (lostDurationMs < 1_200L) {
+                            // Feed null frame so PostureStabilizer grace window keeps posture hold alive
+                            session.onFrame(null, now)
+                        } else {
+                            session.holdForContextGuard()
+                        }
                     } else {
+                        targetLostSinceMs = -1L
                         val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now)
                         guardState = updatedGuard
                         if (updatedGuard.isBlockingCounting) {
@@ -2199,13 +2150,6 @@ private fun SessionScreen(
                                 }
                             }
 
-                            val postureAvatarColor by animateColorAsState(
-                                targetValue = if (state.personVisible) AppTheme.ElectricBlueTop else AppTheme.AccentAmber,
-                                animationSpec = tween(
-                                    durationMillis = AppTheme.MotionStandardMs,
-                                    easing = AppTheme.SubtleEaseInOut
-                                )
-                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2258,43 +2202,22 @@ private fun SessionScreen(
                                 }
 
                                 if (!isCameraLandscape) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(AppTheme.PillBackground)
-                                            .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            PostureMiniAvatar(
-                                                posture = state.posture,
-                                                modifier = Modifier.size(18.dp),
-                                                color = postureAvatarColor
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            AnimatedContent(
-                                                targetState = strings.getPostureName(state.posture),
-                                                transitionSpec = {
-                                                    (fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                                                        slideInVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { it / 3 })
-                                                        .togetherWith(
-                                                            fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
-                                                                slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { -it / 3 }
-                                                        )
-                                                },
-                                                label = "posture_pill_label"
-                                            ) { postureName ->
-                                                Text(
-                                                    text = postureName,
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = AppTheme.TextPrimary
-                                                )
-                                            }
-                                        }
-                                    }
+                                    ActivePostureDisplayCard(
+                                        posture = state.posture,
+                                        personVisible = state.personVisible,
+                                        compact = false,
+                                    )
                                 }
                             }
+                        }
+
+                        if (isCameraLandscape) {
+                            Spacer(Modifier.height(4.dp))
+                            ActivePostureDisplayCard(
+                                posture = state.posture,
+                                personVisible = state.personVisible,
+                                compact = true,
+                            )
                         }
 
                         Spacer(Modifier.height(4.dp))

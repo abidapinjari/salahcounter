@@ -14,6 +14,7 @@ object HindiStrings : AppStrings {
     override val quickStart = "त्वरित प्रारंभ"
     override val begin = "शुरू करें →"
     override val customSession = "कस्टम सत्र"
+    override val customGoalQuickSelectLabel = "त्वरित लक्ष्य"
     override val rakatsLabel = "रकात"
     override val start = "शुरू"
     override val rakatsPrayedSuffix = "रकात पढ़ी गई"
@@ -346,4 +347,10 @@ object HindiStrings : AppStrings {
     override val cameraSwitchPersonAction = "बदलें"
     override val cameraTargetLostHint = "नमाज़ी फ़्रेम से बाहर — गिनती रुकी है"
     override val cameraPersonLabel = "व्यक्ति %d"
+    override val settingsTrackingSection = "ट्रैकिंग, अलर्ट और सेंसर"
+    override val settingsDataPrivacySection = "डेटा, गोपनीयता और ऐप"
+    override val settingsSensorReadinessTitle = "मल्टी-सेंसर तैयारी"
+    override val settingsSensorReadinessSummary = "%1/7 सेंसर तैयार • ऑटो फ़ॉलबैक सक्रिय"
+    override val settingsOfflineBadge = "100% ऑफ़लाइन"
+    override val settingsCalibrationCoachSubtitle = "निर्देशित मुद्रा अभ्यास और Wear OS कैलिब्रेशन"
 }

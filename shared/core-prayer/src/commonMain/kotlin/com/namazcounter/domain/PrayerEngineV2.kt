@@ -201,35 +201,45 @@ class DefaultPrayerRecognitionEngine(
             isUpwardRise = false,
         )
         val stableUiPosture = stabilizer.update(filteredRaw, nowMs)
-        val nextCounter = counter.onPosture(stableUiPosture, nowMs)
+        val effectiveStable = if (movementGraph.shouldAcceptStabilizedTransition(prevUiPosture, stableUiPosture)) {
+            stableUiPosture
+        } else {
+            prevUiPosture
+        }
+        val validatedConfidence = movementGraph.validateTransitionConfidence(
+            from = prevUiPosture,
+            to = effectiveStable,
+            signalQuality = clampedConfidence,
+        )
+        val nextCounter = counter.onPosture(effectiveStable, nowMs)
         movementGraph.recordStablePosture(
-            stable = stableUiPosture,
+            stable = effectiveStable,
             nowMs = nowMs,
-            quality = clampedConfidence,
+            quality = validatedConfidence,
             rakatCompletedNow = nextCounter.completed > prevCompleted,
         )
 
         val stableLabel = when {
-            stableUiPosture == Posture.UNKNOWN -> PostureLabel.UNKNOWN
-            stableUiPosture == rawUiPosture -> rawLabel
-            stableUiPosture == prevUiPosture -> lastSnapshot.stableLabel
-            else -> PostureLabel.fromUiPosture(stableUiPosture)
+            effectiveStable == Posture.UNKNOWN -> PostureLabel.UNKNOWN
+            effectiveStable == rawUiPosture -> rawLabel
+            effectiveStable == prevUiPosture -> lastSnapshot.stableLabel
+            else -> PostureLabel.fromUiPosture(effectiveStable)
         }
 
         val snapshot = RecognitionSnapshot(
             timestampMs = nowMs,
             rawLabel = rawLabel,
             stableLabel = stableLabel,
-            uiPosture = stableUiPosture,
+            uiPosture = effectiveStable,
             counter = nextCounter,
-            confidence = confidence.coerceIn(0f, 1f),
+            confidence = validatedConfidence,
             gapDetected = gapStatus.hasGap,
             guardBlocking = false,
         )
         lastSnapshot = snapshot
 
         val rakatCompleted = nextCounter.completed > prevCompleted
-        val postureChanged = stableUiPosture != Posture.UNKNOWN && stableUiPosture != prevUiPosture
+        val postureChanged = effectiveStable != Posture.UNKNOWN && effectiveStable != prevUiPosture
         return EngineStepResult(
             snapshot = snapshot,
             postureChanged = postureChanged,

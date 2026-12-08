@@ -79,6 +79,7 @@ class RakatCounter(
     private var last = Posture.UNKNOWN
     private var rukuReturnedToQiyamAtMs: Long = -1L
     private var postRakatSittingSinceMs: Long = -1L
+    private var sujud1EnteredAtMs: Long = -1L
     private var sujud1ExitMs: Long = -1L
 
     /** Backwards-compatible stateless-time posture update (untouched semantics). */
@@ -181,6 +182,7 @@ class RakatCounter(
             rukuReturnedToQiyamAtMs = -1L
             s = when {
                 s.sajdasInCurrent == 0 && s.qiyamSeenInCurrent && !s.inTashahhudLock -> {
+                    sujud1EnteredAtMs = if (nowMs >= 0L) nowMs else -1L
                     sujud1ExitMs = -1L
                     s.copy(sajdasInCurrent = 1, riseRearmArmed = false)
                 }
@@ -212,22 +214,39 @@ class RakatCounter(
             }
             s = when {
                 s.sajdasInCurrent >= 2 && s.qiyamSeenInCurrent && s.jalsaSeenInCurrent -> {
-                    val done = completeRakat(s)
+                    // Reject ultra-rapid non-prayer double-bends (< 2.4s total without any Ruku),
+                    // while never interfering with real prayer, Prayer Mat (~4s+), or Sujood al-Tilawah.
+                    val tooFastWithoutRuku = !s.rukuSeenInCurrent &&
+                        nowMs >= 0L &&
+                        sujud1EnteredAtMs >= 0L &&
+                        (nowMs - sujud1EnteredAtMs) < MIN_DOUBLE_SAJDA_WITHOUT_RUKU_MS
+                    sujud1EnteredAtMs = -1L
                     sujud1ExitMs = -1L
                     rukuReturnedToQiyamAtMs = -1L
-                    if (nowMs >= 0L && p == Posture.JALSA) {
-                        postRakatSittingSinceMs = nowMs
+                    if (tooFastWithoutRuku) {
+                        s.copy(
+                            sajdasInCurrent = 0,
+                            jalsaSeenInCurrent = false,
+                            riseRearmArmed = false,
+                            qiyamSeenInCurrent = p == Posture.QIYAM,
+                        )
                     } else {
-                        postRakatSittingSinceMs = -1L
-                    }
-                    if (p == Posture.QIYAM) {
-                        done.copy(qiyamSeenInCurrent = true)
-                    } else {
-                        done
+                        val done = completeRakat(s)
+                        if (nowMs >= 0L && p == Posture.JALSA) {
+                            postRakatSittingSinceMs = nowMs
+                        } else {
+                            postRakatSittingSinceMs = -1L
+                        }
+                        if (p == Posture.QIYAM) {
+                            done.copy(qiyamSeenInCurrent = true)
+                        } else {
+                            done
+                        }
                     }
                 }
                 // After the first sajda the person must sit (jalsa); rising straight to ruku discards the single sajda
                 s.sajdasInCurrent == 1 && p == Posture.RUKU -> {
+                    sujud1EnteredAtMs = -1L
                     sujud1ExitMs = -1L
                     rukuReturnedToQiyamAtMs = -1L
                     s.copy(
@@ -245,6 +264,7 @@ class RakatCounter(
         // - If Ruku was seen in this cycle: emit MissedSujoodWarning + mark confidence = UNCERTAIN.
         // - If Ruku was NOT seen: ignore cleanly as Sujood al-Tilawah (no warning, confidence unchanged).
         if (s.sajdasInCurrent == 1 && p == Posture.QIYAM) {
+            sujud1EnteredAtMs = -1L
             sujud1ExitMs = -1L
             rukuReturnedToQiyamAtMs = -1L
             s = if (s.rukuSeenInCurrent) {
@@ -319,6 +339,7 @@ class RakatCounter(
         last = Posture.UNKNOWN
         rukuReturnedToQiyamAtMs = -1L
         postRakatSittingSinceMs = -1L
+        sujud1EnteredAtMs = -1L
         sujud1ExitMs = -1L
         val stopped = state.copy(
             sajdasInCurrent = 0,
@@ -375,6 +396,7 @@ class RakatCounter(
         val n = (state.completed + delta).coerceAtLeast(0)
         rukuReturnedToQiyamAtMs = -1L
         postRakatSittingSinceMs = -1L
+        sujud1EnteredAtMs = -1L
         sujud1ExitMs = -1L
         state = state.copy(
             completed = n,
@@ -393,6 +415,7 @@ class RakatCounter(
     fun startFrom(n: Int): CounterState {
         rukuReturnedToQiyamAtMs = -1L
         postRakatSittingSinceMs = -1L
+        sujud1EnteredAtMs = -1L
         sujud1ExitMs = -1L
         state = state.copy(
             completed = (n - 1).coerceAtLeast(0),
@@ -422,6 +445,7 @@ class RakatCounter(
         last = Posture.UNKNOWN
         rukuReturnedToQiyamAtMs = -1L
         postRakatSittingSinceMs = -1L
+        sujud1EnteredAtMs = -1L
         sujud1ExitMs = -1L
     }
 
@@ -430,5 +454,6 @@ class RakatCounter(
         const val TASHAHHUD_LOCK_MS: Long = 2_500L
         const val RISE_REARM_MIN_MS: Long = 400L
         const val RISE_REARM_MAX_WINDOW_MS: Long = 60_000L
+        const val MIN_DOUBLE_SAJDA_WITHOUT_RUKU_MS: Long = 2_400L
     }
 }

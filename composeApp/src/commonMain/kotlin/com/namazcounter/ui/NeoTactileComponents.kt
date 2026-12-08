@@ -5,14 +5,18 @@ import kotlin.math.*
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import kotlinx.coroutines.launch
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -1005,10 +1009,56 @@ fun PrayerActionCard(
     onClick: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
+    val activeAccent = postureSemanticAccent(action.posture, personVisible = true)
+
+    val activationScale = remember { Animatable(1f) }
+    val activationGlow = remember { Animatable(0f) }
+    LaunchedEffect(isActive) {
+        if (isActive) {
+            val peakScale = if (isCorePosturePulse(action.posture)) 1.11f else 1.07f
+            launch {
+                activationScale.snapTo(1f)
+                activationScale.animateTo(
+                    targetValue = peakScale,
+                    animationSpec = tween(durationMillis = 150, easing = AppTheme.SubtleEaseInOut)
+                )
+                activationScale.animateTo(
+                    targetValue = 1.04f,
+                    animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+            launch {
+                activationGlow.snapTo(0f)
+                activationGlow.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 150, easing = AppTheme.SubtleEaseInOut)
+                )
+                activationGlow.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 360, easing = AppTheme.SubtleEaseInOut)
+                )
+            }
+        } else {
+            launch {
+                activationScale.animateTo(
+                    targetValue = 1.0f,
+                    animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+            }
+            launch {
+                activationGlow.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                )
+            }
+        }
+    }
+
+    val pulseGlow = activationGlow.value
     val targetCardBackground = when {
-        isCompleted -> if (AppTheme.isDark) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFFDCFCE7).copy(alpha = 0.88f)
-        isActive -> if (AppTheme.isDark) Color(0xFF0369A1).copy(alpha = 0.50f) else Color(0xFFE0F2FE).copy(alpha = 0.92f)
-        else -> if (AppTheme.isDark) Color(0xFF131D2A).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f)
+        isCompleted -> AppTheme.AccentEmerald.copy(alpha = if (AppTheme.isDark) 0.24f else 0.16f)
+        isActive -> activeAccent.copy(alpha = (if (AppTheme.isDark) 0.22f else 0.18f) + 0.20f * pulseGlow)
+        else -> AppTheme.PillBackground
     }
     val cardBackground by animateColorAsState(
         targetValue = targetCardBackground,
@@ -1016,17 +1066,12 @@ fun PrayerActionCard(
     )
 
     val targetBorderColor = when {
-        isActive -> Color(0xFF38BDF8)
-        isCompleted -> Color(0xFF10B981)
-        else -> if (AppTheme.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.85f)
+        isActive -> activeAccent
+        isCompleted -> AppTheme.AccentEmerald
+        else -> AppTheme.PillBorder
     }
     val borderColor by animateColorAsState(
         targetValue = targetBorderColor,
-        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
-    )
-
-    val cardScale by animateFloatAsState(
-        targetValue = if (isActive) 1.04f else 1.0f,
         animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
     )
 
@@ -1049,13 +1094,14 @@ fun PrayerActionCard(
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
+                val s = activationScale.value
+                scaleX = s
+                scaleY = s
             }
             .clip(RoundedCornerShape(16.dp))
             .background(cardBackground)
             .border(
-                width = if (isActive) 1.5.dp else 1.dp,
+                width = if (isActive) (1.5f + 0.7f * pulseGlow).dp else 1.dp,
                 color = borderColor,
                 shape = RoundedCornerShape(16.dp)
             )
@@ -1068,8 +1114,8 @@ fun PrayerActionCard(
             verticalArrangement = Arrangement.Center
         ) {
             val targetAvatarColor = when {
-                isCompleted -> Color(0xFF059669)
-                isActive -> Color(0xFF0284C7)
+                isCompleted -> AppTheme.AccentEmerald
+                isActive -> activeAccent
                 else -> AppTheme.TextSlate.copy(alpha = 0.45f)
             }
             val avatarColor by animateColorAsState(
@@ -1082,7 +1128,13 @@ fun PrayerActionCard(
             )
             PostureMiniAvatar(
                 posture = action.posture,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier
+                    .size(24.dp)
+                    .graphicsLayer {
+                        val pop = 1f + 0.10f * pulseGlow
+                        scaleX = pop
+                        scaleY = pop
+                    },
                 color = avatarColor
             )
 

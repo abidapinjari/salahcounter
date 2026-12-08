@@ -14,6 +14,7 @@ object EnglishStrings : AppStrings {
     override val quickStart = "QUICK START"
     override val begin = "Begin →"
     override val customSession = "Custom Session"
+    override val customGoalQuickSelectLabel = "Quick Goal"
     override val rakatsLabel = "Rakats"
     override val start = "Start"
     override val rakatsPrayedSuffix = "Rakats Prayed"
@@ -346,4 +347,10 @@ object EnglishStrings : AppStrings {
     override val cameraSwitchPersonAction = "Switch"
     override val cameraTargetLostHint = "Worshipper out of view — holding count"
     override val cameraPersonLabel = "Person %d"
+    override val settingsTrackingSection = "Tracking, Alerts & Sensors"
+    override val settingsDataPrivacySection = "Data, Privacy & App"
+    override val settingsSensorReadinessTitle = "Multi-Sensor Readiness"
+    override val settingsSensorReadinessSummary = "%1/7 sensors ready • Auto fallback active"
+    override val settingsOfflineBadge = "100% Offline"
+    override val settingsCalibrationCoachSubtitle = "Guided posture practice & Wear OS calibration"
 }

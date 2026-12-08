@@ -102,6 +102,7 @@ internal class AndroidMultiSensorEngine(
         var seenPressure = false
         var seenProx = false
         var seenLight = false
+        var accelRegistered = false
 
         val rotMatrix = FloatArray(9)
         val orientationAngles = FloatArray(3)
@@ -114,7 +115,7 @@ internal class AndroidMultiSensorEngine(
 
             val gravityState = when {
                 gravitySensor != null && seenGravity -> SensorAvailabilityState.WORKING
-                gravitySensor == null && accelSensor != null && seenAccel -> SensorAvailabilityState.FALLBACK
+                accelSensor != null && seenAccel -> SensorAvailabilityState.FALLBACK
                 gravitySensor == null && accelSensor == null -> SensorAvailabilityState.MISSING
                 motionStale -> SensorAvailabilityState.NOT_REPORTING
                 gravitySensor != null -> SensorAvailabilityState.WORKING
@@ -123,7 +124,7 @@ internal class AndroidMultiSensorEngine(
 
             val linAccelState = when {
                 linAccelSensor != null && seenLinAccel -> SensorAvailabilityState.WORKING
-                linAccelSensor == null && accelSensor != null && seenAccel -> SensorAvailabilityState.FALLBACK
+                accelSensor != null && seenAccel -> SensorAvailabilityState.FALLBACK
                 linAccelSensor == null && accelSensor == null -> SensorAvailabilityState.MISSING
                 motionStale -> SensorAvailabilityState.NOT_REPORTING
                 linAccelSensor != null -> SensorAvailabilityState.WORKING
@@ -150,7 +151,7 @@ internal class AndroidMultiSensorEngine(
 
         fun emitSnapshot(nowMs: Long, force: Boolean = false) {
             if (!running) return
-            if (!force && nowMs - lastEmitMs < 60L) return
+            if (!force && nowMs - lastEmitMs < 45L) return
             lastEmitMs = nowMs
             val snapshot = SensorSnapshot(
                 gravity = curGravity,
@@ -185,7 +186,7 @@ internal class AndroidMultiSensorEngine(
                         val ax = event.values[0]
                         val ay = event.values[1]
                         val az = event.values[2]
-                        if (gravitySensor == null) {
+                        if (gravitySensor == null || !seenGravity) {
                             curGravity = if (!synthGravityInitialized) {
                                 synthGravityInitialized = true
                                 Vec3(ax, ay, az)
@@ -197,7 +198,7 @@ internal class AndroidMultiSensorEngine(
                                 )
                             }
                         }
-                        if (linAccelSensor == null) {
+                        if (linAccelSensor == null || !seenLinAccel) {
                             curLinAccel = Vec3(ax - curGravity.x, ay - curGravity.y, az - curGravity.z)
                         }
                     }
@@ -230,7 +231,15 @@ internal class AndroidMultiSensorEngine(
                     }
                     Sensor.TYPE_LIGHT -> {
                         seenLight = true
-                        curLightLux = event.values[0]
+                        val newLux = event.values[0]
+                        val prevLux = curLightLux
+                        if (prevLux != null) {
+                            val delta = kotlin.math.abs(newLux - prevLux)
+                            if (delta >= 8f && delta >= prevLux.coerceAtLeast(10f) * 0.20f) {
+                                immediate = true
+                            }
+                        }
+                        curLightLux = newLux
                     }
                 }
                 emitSnapshot(nowMs, force = immediate)
@@ -241,20 +250,36 @@ internal class AndroidMultiSensorEngine(
         // SENSOR_DELAY_GAME (~50Hz) stays safely below Android 12+'s 200Hz cap (zero restricted permissions)
         val motionDelay = SensorManager.SENSOR_DELAY_GAME
         val envDelay = SensorManager.SENSOR_DELAY_NORMAL
+        val matEnvDelay = SensorManager.SENSOR_DELAY_UI
 
         gravitySensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
         if (gravitySensor == null || linAccelSensor == null) {
-            accelSensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
+            accelSensor?.let {
+                sm.registerListener(sensorListener, it, motionDelay, handler)
+                accelRegistered = true
+            }
         }
         linAccelSensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
         gyroSensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
         rotSensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
         pressureSensor?.let { sm.registerListener(sensorListener, it, envDelay, handler) }
-        proximitySensor?.let { sm.registerListener(sensorListener, it, envDelay, handler) }
-        lightSensor?.let { sm.registerListener(sensorListener, it, envDelay, handler) }
+        proximitySensor?.let { sm.registerListener(sensorListener, it, matEnvDelay, handler) }
+        lightSensor?.let { sm.registerListener(sensorListener, it, matEnvDelay, handler) }
 
-        // Publish initial health capabilities immediately, then run a 3s watchdog in case a sensor stalls
+        // Publish initial health capabilities immediately, then run a 1.5s stall-fallback check
+        // (for budget OEMs whose virtual TYPE_GRAVITY/TYPE_LINEAR_ACCELERATION never fires) and a 3s health check.
         emitSnapshot(startedAtMs, force = true)
+        handler.postDelayed(
+            {
+                if (running && !accelRegistered && (!seenGravity || !seenLinAccel)) {
+                    accelSensor?.let {
+                        sm.registerListener(sensorListener, it, motionDelay, handler)
+                        accelRegistered = true
+                    }
+                }
+            },
+            1500L
+        )
         handler.postDelayed(
             {
                 if (running) {

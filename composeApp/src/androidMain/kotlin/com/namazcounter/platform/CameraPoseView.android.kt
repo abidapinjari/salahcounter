@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -17,6 +18,9 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -229,9 +233,20 @@ actual fun CameraPoseView(
                 provider = p
                 val preview = Preview.Builder().build()
                 preview.setSurfaceProvider(previewView.surfaceProvider)
+                val analysisResolutionSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(640, 480),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                        )
+                    )
+                    .build()
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(analysisResolutionSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .setOutputImageRotationEnabled(true)
                     .build()
                 analysisRef.set(analysis)
                 var lastAnalyzedMs = 0L
@@ -243,9 +258,9 @@ actual fun CameraPoseView(
                         return@setAnalyzer
                     }
                     val now = SystemClock.uptimeMillis()
-                    // Throttle analysis to ~13-14 fps (every 75ms) to preserve battery, reduce thermals,
-                    // and minimize GC thrashing during long prayer sessions while easily satisfying the 600ms debounce.
-                    if (now - lastAnalyzedMs < 75L) {
+                    // Reactive ~22 fps pacing (45ms) on bounded 640x480 natively-rotated RGBA frames
+                    // keeps Ruku/Sajda transitions responsive while preserving low CPU & GC overhead.
+                    if (now - lastAnalyzedMs < 45L) {
                         proxy.close()
                         return@setAnalyzer
                     }
@@ -410,9 +425,9 @@ private fun createLandmarker(
         .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(model).build())
         .setRunningMode(RunningMode.LIVE_STREAM)
         .setNumPoses(4)
-        .setMinPoseDetectionConfidence(0.55f)
-        .setMinPosePresenceConfidence(0.55f)
-        .setMinTrackingConfidence(0.55f)
+        .setMinPoseDetectionConfidence(0.42f)
+        .setMinPosePresenceConfidence(0.42f)
+        .setMinTrackingConfidence(0.42f)
         .setResultListener { result, _ ->
             val landmarksList = result.landmarks()
             if (landmarksList.isEmpty()) {

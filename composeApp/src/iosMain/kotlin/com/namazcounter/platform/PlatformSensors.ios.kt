@@ -113,20 +113,37 @@ actual fun SensorStreamEffect(
         }
 
         val hasMotion = motionManager.deviceMotionAvailable
+        val hasRawAccel = motionManager.accelerometerAvailable
         val capabilities = SensorCapabilities(
-            hasGravity = hasMotion,
-            hasLinearAcceleration = hasMotion,
+            hasGravity = hasMotion || hasRawAccel,
+            hasLinearAcceleration = hasMotion || hasRawAccel,
             hasGyroscope = hasMotion,
             hasRotationVector = hasMotion,
             hasProximity = proximityActive,
             hasLight = false,
             hasBarometer = false,
         )
-        val health = SensorHealthReport.fromCapabilities(capabilities)
+        val health = SensorHealthReport(
+            gravity = when {
+                hasMotion -> SensorAvailabilityState.WORKING
+                hasRawAccel -> SensorAvailabilityState.FALLBACK
+                else -> SensorAvailabilityState.MISSING
+            },
+            linearAcceleration = when {
+                hasMotion -> SensorAvailabilityState.WORKING
+                hasRawAccel -> SensorAvailabilityState.FALLBACK
+                else -> SensorAvailabilityState.MISSING
+            },
+            gyroscope = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            rotationVector = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            proximity = if (proximityActive) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+            light = SensorAvailabilityState.MISSING,
+            barometer = SensorAvailabilityState.MISSING,
+        )
 
         var disposed = false
         if (hasMotion) {
-            motionManager.deviceMotionUpdateInterval = 0.06 // ~16 Hz
+            motionManager.deviceMotionUpdateInterval = 0.045 // ~22 Hz
             motionManager.startDeviceMotionUpdatesToQueue(NSOperationQueue.mainQueue) { motion, _ ->
                 if (disposed || motion == null) return@startDeviceMotionUpdatesToQueue
                 val g = motion.gravity.useContents {
@@ -165,6 +182,51 @@ actual fun SensorStreamEffect(
                     )
                 )
             }
+        } else if (hasRawAccel) {
+            var synthGravity = Vec3()
+            var synthInit = false
+            motionManager.accelerometerUpdateInterval = 0.045 // ~22 Hz
+            motionManager.startAccelerometerUpdatesToQueue(NSOperationQueue.mainQueue) { accelData, _ ->
+                if (disposed || accelData == null) return@startAccelerometerUpdatesToQueue
+                val total = accelData.acceleration.useContents {
+                    Vec3((-x * 9.81).toFloat(), (-y * 9.81).toFloat(), (-z * 9.81).toFloat())
+                }
+                synthGravity = if (!synthInit) {
+                    synthInit = true
+                    total
+                } else {
+                    Vec3(
+                        synthGravity.x * 0.80f + total.x * 0.20f,
+                        synthGravity.y * 0.80f + total.y * 0.20f,
+                        synthGravity.z * 0.80f + total.z * 0.20f,
+                    )
+                }
+                val lin = Vec3(
+                    total.x - synthGravity.x,
+                    total.y - synthGravity.y,
+                    total.z - synthGravity.z,
+                )
+                val near = if (proximityActive && device.proximityMonitoringEnabled) {
+                    device.proximityState
+                } else {
+                    null
+                }
+                latestOnSample(
+                    SensorSnapshot(
+                        gravity = synthGravity,
+                        linearAccel = lin,
+                        gyroscope = Vec3(),
+                        rotationPitchDeg = null,
+                        rotationRollDeg = null,
+                        pressureHpa = null,
+                        proximityNear = near,
+                        lightLux = null,
+                        capabilities = capabilities,
+                        timestampMs = currentTimeMillis(),
+                        health = health,
+                    )
+                )
+            }
         } else {
             latestOnSample(
                 SensorSnapshot(
@@ -179,6 +241,7 @@ actual fun SensorStreamEffect(
         onDispose {
             disposed = true
             motionManager.stopDeviceMotionUpdates()
+            motionManager.stopAccelerometerUpdates()
             if (keepAliveWhenLocked) {
                 IosProximityMonitor.release()
             }
@@ -191,10 +254,19 @@ actual fun updateLockScreenSensorStatus(title: String, detail: String) = Unit
 actual fun probeDeviceSensorHealth(): SensorHealthReport {
     val motionManager = CMMotionManager()
     val hasMotion = motionManager.deviceMotionAvailable
+    val hasRawAccel = motionManager.accelerometerAvailable
     val hasProximity = IosProximityMonitor.probeAvailability()
     return SensorHealthReport(
-        gravity = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
-        linearAcceleration = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
+        gravity = when {
+            hasMotion -> SensorAvailabilityState.WORKING
+            hasRawAccel -> SensorAvailabilityState.FALLBACK
+            else -> SensorAvailabilityState.MISSING
+        },
+        linearAcceleration = when {
+            hasMotion -> SensorAvailabilityState.WORKING
+            hasRawAccel -> SensorAvailabilityState.FALLBACK
+            else -> SensorAvailabilityState.MISSING
+        },
         gyroscope = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
         rotationVector = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
         proximity = if (hasProximity) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,

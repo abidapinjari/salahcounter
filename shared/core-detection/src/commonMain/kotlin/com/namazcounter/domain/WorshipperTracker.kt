@@ -264,6 +264,7 @@ class WorshipperTracker(
         tracks.clear()
         lockedTrackId = null
         isManuallyLocked = false
+        postureClassifier.reset()
         lastState = MultiPersonTrackState()
     }
 
@@ -329,6 +330,7 @@ class WorshipperTracker(
         var hasShoulder = false
         var hasHip = false
         var hasLowerBody = false
+        var hasArm = false
         var minX = 1f
         var minY = 1f
         var maxX = 0f
@@ -341,6 +343,10 @@ class WorshipperTracker(
                     bodyVisibleCount++
                     if (i == PoseIndex.LEFT_SHOULDER || i == PoseIndex.RIGHT_SHOULDER) hasShoulder = true
                     if (i == PoseIndex.LEFT_HIP || i == PoseIndex.RIGHT_HIP) hasHip = true
+                    if (i == PoseIndex.LEFT_ELBOW || i == PoseIndex.RIGHT_ELBOW ||
+                        i == PoseIndex.LEFT_WRIST || i == PoseIndex.RIGHT_WRIST) {
+                        hasArm = true
+                    }
                     if (i == PoseIndex.LEFT_KNEE || i == PoseIndex.RIGHT_KNEE ||
                         i == PoseIndex.LEFT_ANKLE || i == PoseIndex.RIGHT_ANKLE) {
                         hasLowerBody = true
@@ -355,14 +361,16 @@ class WorshipperTracker(
             }
         }
         // Reject face-only busts (zero structural body joints) while accepting face-free
-        // structural side/back rigs (>= 4 body joints with shoulder + hip + knee/ankle).
-        val hasStructuralBodyRig = hasShoulder && hasHip && hasLowerBody && bodyVisibleCount >= 4
+        // structural side/back rigs (>= 4 body joints with shoulder + hip + knee/ankle)
+        // as well as foreshortened front-on Ruku/Sajda rigs where knees/ankles tuck behind hips.
+        val hasStructuralBodyRig = hasShoulder && hasHip && (hasLowerBody || hasArm) && bodyVisibleCount >= 4
         if (!hasStructuralBodyRig && (visibleCount < MIN_CONFIDENT_LANDMARKS || bodyVisibleCount < 2)) {
             return null
         }
         val spanX = maxX - minX
         val spanY = maxY - minY
-        if (spanY < 0.06f) return null
+        val isCompactForeshortenedSajda = hasStructuralBodyRig && spanX >= 0.14f && spanY >= 0.04f
+        if (spanY < 0.06f && !isCompactForeshortenedSajda) return null
         if (spanX < 0.04f && !(hasStructuralBodyRig && spanY >= 0.18f)) return null
 
         // Add subtle visual margin around skeletal landmarks so the tap box covers head & shoulders

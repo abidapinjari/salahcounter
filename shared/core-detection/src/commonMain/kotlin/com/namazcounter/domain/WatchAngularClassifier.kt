@@ -354,14 +354,17 @@ class CalibratedAngularClassifier(
         if (dJalsa < bestDeg) { bestDeg = dJalsa; bestLabel = PostureLabel.JALSA }
         lastBestAngleDeg = bestDeg
 
-        // Guard against rapid wrist-check / glasses-adjust / Takbir arm-sweep false entries:
-        // entering a posture requires bounded linear accel, gyro rate, AND low gravity orientation variance.
+        // Guard against rapid wrist-check / glasses-adjust / Takbir arm-sweep / downward arm-drop false entries:
+        // entering a posture requires bounded linear accel, gyro rate, low gravity orientation variance,
+        // and absence of violent vertical drop spikes (preserving GRAVITY_ONLY ablation where accel/gyro == 0).
         val orientationStable = features.gravityVariance <= maxEntryGravityVariance
         val wristFlickSweep = features.gyroRms > 1.35f && features.gravityVariance > 0.035f
+        val violentDropSpike = features.verticalAccelMean < -1.8f && features.gravityVariance > 0.03f
         val calmEnough = features.accelRms <= maxEntryAccelRms &&
             features.gyroRms <= maxEntryGyroRms &&
             orientationStable &&
-            !wristFlickSweep
+            !wristFlickSweep &&
+            !violentDropSpike
 
         // 1. Hysteresis hold check for current active posture (stay locked up to exitThresholdDeg = 32°)
         val currentDeg = when (currentLabel) {
@@ -383,7 +386,9 @@ class CalibratedAngularClassifier(
                 bestDeg < currentDeg * 0.65f
             if (!distinctCloserAnchor) {
                 lastAngleToCurrentDeg = currentDeg
-                lastConfidence = (1f - (currentDeg / exitThresholdDeg)).coerceIn(0.15f, 1f)
+                val angleConf = (1f - (currentDeg / exitThresholdDeg)).coerceIn(0.15f, 1f)
+                val stabilityBonus = if (orientationStable && features.gyroRms < 0.35f) 0.10f else 0f
+                lastConfidence = (angleConf + stabilityBonus).coerceIn(0.15f, 1f)
                 lastIsUpwardRise = false
                 return currentLabel
             }
@@ -393,7 +398,9 @@ class CalibratedAngularClassifier(
         if (bestDeg <= entryThresholdDeg && calmEnough) {
             currentLabel = bestLabel
             lastAngleToCurrentDeg = bestDeg
-            lastConfidence = (1f - (bestDeg / entryThresholdDeg)).coerceIn(0.25f, 1f)
+            val angleConf = (1f - (bestDeg / entryThresholdDeg)).coerceIn(0.25f, 1f)
+            val stabilityBonus = if (features.gravityVariance <= 0.02f && features.gyroRms < 0.35f) 0.12f else 0f
+            lastConfidence = (angleConf + stabilityBonus).coerceIn(0.25f, 1f)
             lastIsUpwardRise = false
             return bestLabel
         }

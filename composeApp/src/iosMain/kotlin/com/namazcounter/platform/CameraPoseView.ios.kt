@@ -128,7 +128,7 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_queue_create
 
-private const val VISION_MIN_FRAME_INTERVAL_MS = 75L // ~13-14 fps matching Android battery throttle
+private const val VISION_MIN_FRAME_INTERVAL_MS = 45L // ~22 fps reactive pacing matching Android
 
 // Extra MediaPipe 33-point indices mapped from Apple Vision's 17 body landmarks
 private const val MP_LEFT_EYE = 2
@@ -363,7 +363,7 @@ private class VisionPoseSampleDelegate(
                 x.toFloat().coerceIn(0f, 1f) to (1.0f - y.toFloat()).coerceIn(0f, 1f)
             }
             landmarks[mpIndex] = Landmark(x = nx, y = ny, z = 0f, visibility = confidence)
-            if (confidence >= 0.5f) {
+            if (confidence >= 0.42f) {
                 confidentCount += 1
                 if (mpIndex >= PoseIndex.LEFT_SHOULDER) {
                     bodyConfidentCount += 1

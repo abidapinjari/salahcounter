@@ -229,6 +229,41 @@ class PostureMovementGraph(
         }
     }
 
+    /**
+     * Evaluates a stabilized transition `(from -> to)` using canonical prayer edges, recent node
+     * history, dwell times, and learned tempo to produce an adjusted confidence score in `0f..1f`.
+     * Zero heap allocations.
+     */
+    fun validateTransitionConfidence(
+        from: Posture,
+        to: Posture,
+        signalQuality: Float,
+    ): Float {
+        val base = signalQuality.coerceIn(0f, 1f)
+        if (to == Posture.UNKNOWN) return 0f
+        if (from == Posture.UNKNOWN || from == to) return base
+        if (!isCanonicalTransition(from, to)) {
+            return (base * 0.35f).coerceIn(0f, 1f)
+        }
+        val prevDwell = recentDwellMs(0)
+        val priorNode = recentPosture(1)
+        // Canonical sequence boost: Ruku -> Qiyam -> Sajda, or Sajda -> Jalsa -> Sajda
+        val matchesCanonicalChain = (priorNode == Posture.RUKU && from == Posture.QIYAM && to == Posture.SAJDA) ||
+            (priorNode == Posture.SAJDA && from == Posture.JALSA && to == Posture.SAJDA) ||
+            (priorNode == Posture.QIYAM && from == Posture.RUKU && to == Posture.QIYAM)
+        val minExpectedDwell = (emaJalsaMs * 18L / 100L).coerceIn(250L, 600L)
+        return when {
+            matchesCanonicalChain -> (base + 0.12f).coerceAtMost(1f)
+            prevDwell in 1L until minExpectedDwell && to == Posture.SAJDA && from == Posture.JALSA ->
+                (base * 0.85f).coerceIn(0.35f, 1f)
+            else -> base
+        }
+    }
+
+    /** Returns true if a stabilized posture transition is anatomically valid on the prayer graph. */
+    fun shouldAcceptStabilizedTransition(from: Posture, to: Posture): Boolean =
+        isCanonicalTransition(from, to)
+
     /** Returns an immutable snapshot of learned adaptive tempo metrics for diagnostics/tests. */
     fun tempoSnapshot(): AdaptivePrayerTempo = AdaptivePrayerTempo(
         emaQiyamMs = emaQiyamMs,

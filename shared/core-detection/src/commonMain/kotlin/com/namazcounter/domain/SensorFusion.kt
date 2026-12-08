@@ -564,20 +564,23 @@ class CameraContextGuard(
                 // Signal 1: Body fills nearly the entire camera frame (>91% width or height)
                 val extremeSpan = spanX > 0.91f || spanY > 0.92f
 
-                // Signal 2: Large close-up torso looming in front of lens without ankles in view
-                val closeUpTorso = torso > 0.45f && !anklesVisible
+                // Signal 2: Genuine screen-checking close-up torso looming in front of lens without ankles
+                // (never blocks normal ~1.1-1.4m prayer setups where torso is 0.42-0.52 or forward Ruku bends)
+                val closeUpTorso = (torso > 0.56f && !anklesVisible) ||
+                    (torso > 0.60f && (spanX > 0.88f || spanY > 0.88f))
 
-                // Signal 3: Rapid approach surge (+45% torso growth within 900ms while crowding top/bottom edge)
+                // Signal 3: Rapid approach surge (+45% torso growth within 1500ms while crowding lens)
                 val rapidApproach = lastBaselineTorso > 0.08f &&
                     lastTorsoSampleAt >= 0L &&
+                    torso > 0.48f &&
                     torso > lastBaselineTorso * 1.45f &&
-                    (nowMs - lastTorsoSampleAt) <= 900L &&
+                    (nowMs - lastTorsoSampleAt) <= 1500L &&
                     (minY < 0.08f || !anklesVisible)
 
                 crowdingScreen = extremeSpan || closeUpTorso || rapidApproach
 
-                if (!crowdingScreen && torso in 0.08f..0.40f) {
-                    // Gently adapt baseline torso size during normal ~1.5m framing
+                if (!crowdingScreen && torso in 0.08f..0.46f) {
+                    // Gently adapt baseline torso size during normal ~1.2-2.0m framing
                     lastBaselineTorso = if (lastBaselineTorso <= 0f) torso else (lastBaselineTorso * 0.85f + torso * 0.15f)
                     lastTorsoSampleAt = nowMs
                 }
@@ -704,6 +707,7 @@ data class SensorEngineStatus(
     val healthWarning: String? = null,
     val isModeBlocked: Boolean = false,
     val statusHint: String = "",
+    val signalQuality: Float = 1f,
 )
 
 /**
@@ -745,6 +749,7 @@ class SensorFusionPostureClassifier(
     private var inSajdaNow = false
     private var sajdaSinceMs = -1L
     private var sajda1ExitedAtMs = -1L
+    private var singleBendRiseMs = 0L
     private var uprightAfterSajda2SinceMs = -1L
     private var lastDownwardImpulseAt = -1L
     private var hadBaroDropInCycle = false
@@ -752,12 +757,14 @@ class SensorFusionPostureClassifier(
     private var hadSeatedJalsaAfterSajda2 = false
     private var lastTrouserSeated = false
 
-    // Prayer Mat mode state
+    // Prayer Mat multi-sensor state
     private var matNearSinceMs = -1L
     private var matInSajda = false
+    private var matInShadowDip = false
     private var matSajdaCount = 0
     private var matSajda1ExitedAtMs = -1L
     private var matClearAfterSajda2SinceMs = -1L
+    private var matSeatedShadowSeen = false
     private var lastMatLux: Float? = null
 
     var status: SensorEngineStatus = SensorEngineStatus(mode = mode)
@@ -785,6 +792,7 @@ class SensorFusionPostureClassifier(
         inSajdaNow = false
         sajdaSinceMs = -1L
         sajda1ExitedAtMs = -1L
+        singleBendRiseMs = 0L
         uprightAfterSajda2SinceMs = -1L
         lastDownwardImpulseAt = -1L
         hadBaroDropInCycle = false
@@ -793,9 +801,11 @@ class SensorFusionPostureClassifier(
         lastTrouserSeated = false
         matNearSinceMs = -1L
         matInSajda = false
+        matInShadowDip = false
         matSajdaCount = 0
         matSajda1ExitedAtMs = -1L
         matClearAfterSajda2SinceMs = -1L
+        matSeatedShadowSeen = false
         lastMatLux = null
         status = SensorEngineStatus(mode = mode)
     }
@@ -820,11 +830,14 @@ class SensorFusionPostureClassifier(
         smoothedGravity = g
         smoothedLinMag = smoothedLinMag * 0.55f + linMag * 0.45f
         smoothedGyroMag = smoothedGyroMag * 0.55f + gyroMag * 0.45f
+        val prevSampleMs = lastSampleMs
+        val deltaMs = if (prevSampleMs >= 0L) (now - prevSampleMs).coerceIn(0L, 500L) else 0L
         lastSampleMs = now
 
         return when (mode) {
-            TrackingMode.PRAYER_MAT -> processPrayerMat(snapshot, g, now)
-            TrackingMode.POCKET_CHEST, TrackingMode.POCKET_TROUSER -> processPocket(snapshot, g, linMag, gyroMag, now)
+            TrackingMode.PRAYER_MAT -> processPrayerMat(snapshot, g, linMag, gyroMag, now)
+            TrackingMode.POCKET_CHEST, TrackingMode.POCKET_TROUSER ->
+                processPocket(snapshot, g, linMag, gyroMag, now, deltaMs)
             TrackingMode.CAMERA -> Posture.UNKNOWN
         }
     }
@@ -835,6 +848,7 @@ class SensorFusionPostureClassifier(
         linMag: Float,
         gyroMag: Float,
         nowMs: Long,
+        deltaMs: Long,
     ): Posture {
         val health = snapshot.health
         val activeSensors = health.usableCount
@@ -983,10 +997,27 @@ class SensorFusionPostureClassifier(
                 gyroMag = gyroMag,
                 recentDownwardDrop = recentDownwardDrop,
                 nowMs = nowMs,
+                deltaMs = deltaMs,
             )
         } else {
-            classifyTrouserPocket(tiltDeg, baroDropMeters, nowMs)
+            classifyTrouserPocket(
+                tiltDeg = tiltDeg,
+                baroDropMeters = baroDropMeters,
+                hasBaroNow = hasBaroNow,
+                accelAlongGravity = accelAlongGravity,
+                recentDownwardDrop = recentDownwardDrop,
+                nowMs = nowMs,
+            )
         }
+
+        val fusionQuality = computePocketSignalQuality(
+            posture = posture,
+            snapshot = snapshot,
+            baroDropMeters = baroDropMeters,
+            hasBaroNow = hasBaroNow,
+            pocket = pocket,
+            recentDownwardDrop = recentDownwardDrop,
+        )
 
         status = SensorEngineStatus(
             mode = mode,
@@ -1002,8 +1033,54 @@ class SensorFusionPostureClassifier(
             sensorHealth = health,
             healthWarning = warning,
             statusHint = "${pocket.summary} • ${tiltDeg.toInt()}° tilt",
+            signalQuality = fusionQuality,
         )
         return posture
+    }
+
+    private fun computePocketSignalQuality(
+        posture: Posture,
+        snapshot: SensorSnapshot,
+        baroDropMeters: Float,
+        hasBaroNow: Boolean,
+        pocket: PocketDetectionResult,
+        recentDownwardDrop: Boolean,
+    ): Float {
+        if (posture == Posture.UNKNOWN) return 0.25f
+        var score = 0f
+        var availWeight = 0f
+        // Gravity tilt is core (0.45)
+        availWeight += 0.45f
+        score += 0.45f
+        // Linear accel calm / corroboration (0.20)
+        if (snapshot.capabilities.hasLinearAcceleration) {
+            availWeight += 0.20f
+            val linAgree = if (posture == Posture.SAJDA && recentDownwardDrop) 1.0f
+            else (1f - (smoothedLinMag / 2.2f)).coerceIn(0.45f, 1.0f)
+            score += 0.20f * linAgree
+        }
+        // Gyroscope stability (0.15)
+        if (snapshot.capabilities.hasGyroscope) {
+            availWeight += 0.15f
+            val gyroAgree = (1f - (smoothedGyroMag / 2.4f)).coerceIn(0.45f, 1.0f)
+            score += 0.15f * gyroAgree
+        }
+        // Barometer altitude corroboration when present (0.10)
+        if (hasBaroNow) {
+            availWeight += 0.10f
+            val baroAgree = when (posture) {
+                Posture.SAJDA -> if (baroDropMeters >= 0.30f) 1.0f else 0.65f
+                Posture.QIYAM -> if (baroDropMeters < 0.30f) 1.0f else 0.60f
+                else -> 0.85f
+            }
+            score += 0.10f * baroAgree
+        }
+        // Enclosure quorum bonus (0.10)
+        if (snapshot.proximityNear != null || snapshot.lightLux != null) {
+            availWeight += 0.10f
+            score += 0.10f * (if (pocket.isInPocket) 1.0f else 0.70f)
+        }
+        return if (availWeight > 0.01f) (score / availWeight).coerceIn(0.45f, 1.0f) else 0.80f
     }
 
     private fun classifyChestPocket(
@@ -1014,13 +1091,15 @@ class SensorFusionPostureClassifier(
         gyroMag: Float,
         recentDownwardDrop: Boolean,
         nowMs: Long,
+        deltaMs: Long,
     ): Posture {
-        val isSajda = tiltDeg >= 100f ||
+        val isSajda = tiltDeg >= 98f ||
             (tiltDeg >= 85f && baroDropMeters >= 0.45f) ||
             (tiltDeg >= 93f && recentDownwardDrop)
 
         if (isSajda) {
             if (baroDropMeters >= 0.40f) hadBaroDropInCycle = true
+            singleBendRiseMs = 0L
             if (sajdaSinceMs < 0L) sajdaSinceMs = nowMs
             val jalsaGapSatisfied = sajdasObservedInCycle != 1 ||
                 sajda1ExitedAtMs < 0L ||
@@ -1041,16 +1120,30 @@ class SensorFusionPostureClassifier(
                 inSajdaNow = false
                 if (sajdasObservedInCycle == 1) {
                     sajda1ExitedAtMs = nowMs
+                    singleBendRiseMs = 0L
                 }
             }
             return when {
                 sajdasObservedInCycle == 1 -> {
                     val sinceSajda1Exit = if (sajda1ExitedAtMs >= 0L) (nowMs - sajda1ExitedAtMs).coerceAtLeast(0L) else 0L
-                    val stoodUpFromSingleBend = kotlin.math.abs(accelAlongGravity) >= STAND_UP_VERTICAL_ACCEL_THRESHOLD ||
-                        sinceSajda1Exit >= MAX_JALSA_BETWEEN_SAJDAS_MS
+                    val baroStillLowOnMat = hasBaroNow && baroDropMeters >= 0.30f
+                    val hasVerticalRiseAccel = abs(accelAlongGravity) >= STAND_UP_VERTICAL_ACCEL_THRESHOLD
+                    if (hasVerticalRiseAccel && !baroStillLowOnMat) {
+                        singleBendRiseMs += deltaMs.coerceAtLeast(50L)
+                    } else if (singleBendRiseMs > 0L && !hasVerticalRiseAccel) {
+                        singleBendRiseMs = (singleBendRiseMs - deltaMs / 2L).coerceAtLeast(0L)
+                    }
+                    // Stand-up recovery from a single bend (e.g. shoe tie / Sujood al-Tilawah):
+                    // NEVER fires while barometer still confirms floor level, NEVER fires on a brisk
+                    // brief (< 250ms) Sajda-1 -> Jalsa sit-up, and has NO premature 12s Jalsa timeout.
+                    val stoodUpFromSingleBend = !baroStillLowOnMat && (
+                        (sinceSajda1Exit >= POST_SAJDA2_HANDOFF_MS && hasVerticalRiseAccel) ||
+                            singleBendRiseMs >= SINGLE_BEND_SUSTAINED_RISE_MS
+                        )
                     if (stoodUpFromSingleBend) {
                         sajdasObservedInCycle = 0
                         sajda1ExitedAtMs = -1L
+                        singleBendRiseMs = 0L
                         hadBaroDropInCycle = false
                         Posture.QIYAM
                     } else {
@@ -1067,7 +1160,7 @@ class SensorFusionPostureClassifier(
                     // Sitting still in Tashahhud produces none of these and stays in JALSA indefinitely,
                     // allowing RakatCounter.TASHAHHUD_LOCK_MS (2.5s) to engage and hold.
                     val baroReturnedStanding = hadBaroDropInCycle && hasBaroNow && baroDropMeters < 0.25f
-                    val verticalRisePulse = kotlin.math.abs(accelAlongGravity) >= STAND_UP_VERTICAL_ACCEL_THRESHOLD ||
+                    val verticalRisePulse = abs(accelAlongGravity) >= STAND_UP_VERTICAL_ACCEL_THRESHOLD ||
                         (uprightElapsed >= 350L && gyroMag >= STAND_UP_GYRO_THRESHOLD)
                     if (verticalRisePulse || baroReturnedStanding) {
                         postSajda2RiseSeen = true
@@ -1078,6 +1171,7 @@ class SensorFusionPostureClassifier(
                     if (canTransitionToQiyam) {
                         sajdasObservedInCycle = 0
                         sajda1ExitedAtMs = -1L
+                        singleBendRiseMs = 0L
                         uprightAfterSajda2SinceMs = -1L
                         hadBaroDropInCycle = false
                         postSajda2RiseSeen = false
@@ -1101,16 +1195,19 @@ class SensorFusionPostureClassifier(
     private fun classifyTrouserPocket(
         tiltDeg: Float,
         baroDropMeters: Float,
+        hasBaroNow: Boolean,
+        accelAlongGravity: Float,
+        recentDownwardDrop: Boolean,
         nowMs: Long,
     ): Posture {
         // In a trouser pocket:
         // - Standing Qiyam: thigh vertical (<= 22°)
         // - Ruku: slight thigh angle (~23°..38°) before prostration
-        // - Sajda (kneeling, hips lifted): thigh angled (~42°..72° or >= 112°, boosted by baro drop)
+        // - Sajda (kneeling, hips lifted): thigh angled (~42°..72° or >= 112°, boosted by baro/drop cue)
         // - Jalsa / Tashahhud (sitting on heels): thigh horizontal (~76°..110°, hysteresis 72°..112°)
         val isSajda = (tiltDeg in 42f..72f) ||
             tiltDeg >= 112f ||
-            (baroDropMeters >= 0.45f && tiltDeg in 38f..74f)
+            ((baroDropMeters >= 0.45f || recentDownwardDrop) && tiltDeg in 38f..74f)
 
         if (isSajda) {
             lastTrouserSeated = false
@@ -1157,11 +1254,10 @@ class SensorFusionPostureClassifier(
                     sajda1ExitedAtMs = nowMs
                 }
             }
+            // If barometer still indicates floor drop and no vertical rise occurred, wait briefly before QIYAM
+            val baroRecoveredOrAbsent = !hasBaroNow || baroDropMeters < 0.35f || abs(accelAlongGravity) >= 0.9f
             if (sajdasObservedInCycle >= 2) {
-                // If user already sat in Tashahhud/Jalsa after Sajda 2, standing vertically immediately
-                // transitions to QIYAM for the next rakat. If they rose straight from Sajda 2 to vertical,
-                // emit a brief JALSA completion handoff before arming QIYAM.
-                if (hadSeatedJalsaAfterSajda2) {
+                if (hadSeatedJalsaAfterSajda2 && baroRecoveredOrAbsent) {
                     sajdasObservedInCycle = 0
                     sajda1ExitedAtMs = -1L
                     uprightAfterSajda2SinceMs = -1L
@@ -1171,7 +1267,7 @@ class SensorFusionPostureClassifier(
                 if (uprightAfterSajda2SinceMs < 0L) {
                     uprightAfterSajda2SinceMs = nowMs
                     return Posture.JALSA
-                } else if (nowMs - uprightAfterSajda2SinceMs < POST_SAJDA2_HANDOFF_MS) {
+                } else if (nowMs - uprightAfterSajda2SinceMs < POST_SAJDA2_HANDOFF_MS || !baroRecoveredOrAbsent) {
                     return Posture.JALSA
                 } else {
                     sajdasObservedInCycle = 0
@@ -1195,6 +1291,8 @@ class SensorFusionPostureClassifier(
     private fun processPrayerMat(
         snapshot: SensorSnapshot,
         smoothedG: Vec3,
+        linMag: Float,
+        gyroMag: Float,
         nowMs: Long,
     ): Posture {
         val health = snapshot.health
@@ -1204,6 +1302,7 @@ class SensorFusionPostureClassifier(
 
         if (blocked) {
             matNearSinceMs = -1L
+            matInShadowDip = false
             status = SensorEngineStatus(
                 mode = mode,
                 isCalibrated = false,
@@ -1215,6 +1314,7 @@ class SensorFusionPostureClassifier(
                 healthWarning = warning,
                 isModeBlocked = true,
                 statusHint = warning ?: "Required Prayer Mat sensors unavailable",
+                signalQuality = 0f,
             )
             return Posture.UNKNOWN
         }
@@ -1224,6 +1324,7 @@ class SensorFusionPostureClassifier(
 
         if (!isFlat || !isStill) {
             matNearSinceMs = -1L
+            matInShadowDip = false
             status = SensorEngineStatus(
                 mode = mode,
                 isCalibrated = false,
@@ -1234,29 +1335,57 @@ class SensorFusionPostureClassifier(
                 sensorHealth = health,
                 healthWarning = warning,
                 statusHint = if (!isFlat) "Place phone flat face-up at top of prayer mat" else "Keep phone still on prayer mat",
+                signalQuality = 0f,
             )
             return Posture.UNKNOWN
         }
 
-        // Capture room ambient light baseline while clear
+        // Capture room ambient light baseline while clear — never fold a deep shadow (< 65% of
+        // established baseline) into the ambient room baseline on light-only devices.
         val lux = snapshot.lightLux
-        if (snapshot.proximityNear != true && lux != null && lux > 5f && lightSamples < 25) {
+        val currentBase = baselineRoomLux
+        val looksUnshaded = currentBase == null || lightSamples < 8 || lux == null || lux >= currentBase * 0.65f
+        if (snapshot.proximityNear != true && lux != null && lux > 5f && looksUnshaded && lightSamples < 25) {
             lightSum += lux
             lightSamples++
             baselineRoomLux = lightSum / lightSamples
         }
 
-        // Detect Sajda via proximity sensor (primary) or deep, stable shadow dip if proximity is absent
+        // Multi-sensor Prayer Mat fusion:
+        // Combines proximity sensor + calibrated ambient light gradual shadow-dip curve (with hysteresis)
+        // + subtle flat-mat floor tremor cue so neither flaky proximity nor bright overhead lights stall counting.
+        val hasProx = snapshot.proximityNear != null
         val nearByProx = snapshot.proximityNear == true
         val prevLux = lastMatLux
         if (lux != null) lastMatLux = lux
         val baseLux = baselineRoomLux
+        val hasLuxCurve = lux != null && baseLux != null && baseLux >= 15f
         val shadowStable = prevLux == null || lux == null || baseLux == null ||
-            kotlin.math.abs(lux - prevLux) <= (baseLux * 0.20f).coerceAtLeast(12f)
-        val nearByShadow = snapshot.proximityNear == null &&
-            lux != null && baseLux != null && baseLux >= 15f &&
-            lux < baseLux * 0.28f && shadowStable
+            abs(lux - prevLux) <= (baseLux * 0.28f).coerceAtLeast(15f)
+
+        val enterShadowRatio = if (hasProx) 0.34f else 0.38f
+        val exitShadowRatio = 0.62f
+        val deepShadowDip = hasLuxCurve && shadowStable && (
+            if (matInShadowDip) lux!! < baseLux!! * exitShadowRatio
+            else lux!! < baseLux!! * enterShadowRatio
+            )
+        // Gradual approach shadow (forehead 6-10cm above phone when case lip blocks binary proximity)
+        val moderateCorroboratedShadow = hasLuxCurve && shadowStable &&
+            lux!! < baseLux!! * 0.48f &&
+            (linMag >= 0.05f || gyroMag >= 0.02f || matInShadowDip)
+        val nearByShadow = deepShadowDip || moderateCorroboratedShadow
+        matInShadowDip = nearByShadow
+
         val isNear = nearByProx || nearByShadow
+
+        // Compute multi-sensor mat confidence (0.55..1.0)
+        val matQuality = when {
+            nearByProx && nearByShadow -> 1.0f
+            nearByProx -> if (hasLuxCurve) 0.90f else 0.85f
+            nearByShadow -> if (!hasProx) 0.82f else 0.78f
+            hasProx && hasLuxCurve -> 0.95f
+            else -> 0.82f
+        }
 
         status = SensorEngineStatus(
             mode = mode,
@@ -1269,6 +1398,7 @@ class SensorFusionPostureClassifier(
             sensorHealth = health,
             healthWarning = warning,
             statusHint = if (isNear) "Prostration detected over mat ✓" else "Mat ready — prostrate over top of phone",
+            signalQuality = matQuality,
         )
 
         if (isNear) {
@@ -1278,7 +1408,11 @@ class SensorFusionPostureClassifier(
             if (!matInSajda && nearHeldMs < MAT_NEAR_DEGLITCH_MS) {
                 return if (matSajdaCount == 0) Posture.QIYAM else Posture.JALSA
             }
-            val requiredConfirmMs = if (nearByProx) sajdaConfirmHoldMs else (sajdaConfirmHoldMs + 200L)
+            val requiredConfirmMs = when {
+                nearByProx && nearByShadow -> sajdaConfirmHoldMs
+                nearByProx -> sajdaConfirmHoldMs
+                else -> sajdaConfirmHoldMs + 150L
+            }
             val clearGapSatisfied = matSajdaCount != 1 ||
                 matSajda1ExitedAtMs < 0L ||
                 (nowMs - matSajda1ExitedAtMs) >= MIN_SAJDA_TO_SAJDA_GAP_MS
@@ -1286,6 +1420,7 @@ class SensorFusionPostureClassifier(
                 matInSajda = true
                 matSajdaCount = (matSajdaCount + 1).coerceAtMost(2)
                 matClearAfterSajda2SinceMs = -1L
+                matSeatedShadowSeen = false
             }
             return Posture.SAJDA
         } else {
@@ -1302,20 +1437,33 @@ class SensorFusionPostureClassifier(
                 else -> {
                     if (matClearAfterSajda2SinceMs < 0L) {
                         matClearAfterSajda2SinceMs = nowMs
+                        matSeatedShadowSeen = false
                         Posture.JALSA
                     } else {
                         val clearElapsed = (nowMs - matClearAfterSajda2SinceMs).coerceAtLeast(0L)
-                        // Keep JALSA locked across Tashahhud (>= 6s, well beyond RakatCounter.TASHAHHUD_LOCK_MS)
-                        // and indefinitely while a seated body casts partial shadow (< 78% room baseline lux).
-                        val seatedPartialShadow = lux != null && baseLux != null && baseLux >= 15f &&
-                            lux < baseLux * 0.78f
-                        if (clearElapsed < MAT_POST_SAJDA2_TASHAHHUD_HOLD_MS || seatedPartialShadow) {
-                            Posture.JALSA
-                        } else {
+                        val seatedPartialShadow = hasLuxCurve && lux!! < baseLux!! * 0.82f
+                        if (seatedPartialShadow) {
+                            matSeatedShadowSeen = true
+                        }
+                        // Hold JALSA cleanly through full 20-60s+ Tashahhud recitations even in bright
+                        // or side-lit rooms (no premature 6s auto-flip!). Transition back to QIYAM only
+                        // when genuine standing recovery is observed:
+                        // 1) Floor/mat push-off tremor pulse (linMag >= 0.14 or gyroMag >= 0.06) after >= 1.5s clear
+                        // 2) Seated partial shadow lifting back to bright room baseline (>= 92% lux) after >= 1.5s
+                        val matStandUpTremor = (linMag >= MAT_STANDUP_TREMOR_LIN || gyroMag >= MAT_STANDUP_TREMOR_GYRO) &&
+                            !seatedPartialShadow
+                        val shadowRecoveredToStanding = matSeatedShadowSeen &&
+                            hasLuxCurve && lux!! >= baseLux!! * 0.92f
+                        if (clearElapsed >= MAT_MIN_CLEAR_BEFORE_STANDUP_MS &&
+                            (matStandUpTremor || shadowRecoveredToStanding)
+                        ) {
                             matSajdaCount = 0
                             matSajda1ExitedAtMs = -1L
                             matClearAfterSajda2SinceMs = -1L
+                            matSeatedShadowSeen = false
                             Posture.QIYAM
+                        } else {
+                            Posture.JALSA
                         }
                     }
                 }
@@ -1326,8 +1474,8 @@ class SensorFusionPostureClassifier(
     companion object {
         /** Minimum clear/upright recovery between Sajda 1 exit and Sajda 2 confirmation. */
         private const val MIN_SAJDA_TO_SAJDA_GAP_MS = 650L
-        /** Max upright hold after a single bend/Sajda before treating as standing back up (e.g. Sujood al-Tilawah / shoe tie). */
-        private const val MAX_JALSA_BETWEEN_SAJDAS_MS = 12_000L
+        /** Sustained vertical lift duration confirming full standing up from a single bend (shoe tie / Tilawah). */
+        private const val SINGLE_BEND_SUSTAINED_RISE_MS = 300L
         /** Brief JALSA completion handoff after Sajda 2 when physical stand-up is confirmed. */
         private const val POST_SAJDA2_HANDOFF_MS = 850L
         /** Vertical linear acceleration magnitude indicating genuine standing up from Tashahhud/Sajda. */
@@ -1336,7 +1484,10 @@ class SensorFusionPostureClassifier(
         private const val STAND_UP_GYRO_THRESHOLD = 0.65f
         /** Minimum near dwell on Prayer Mat before emitting SAJDA (filters quick hand waves). */
         private const val MAT_NEAR_DEGLITCH_MS = 180L
-        /** Minimum clear hold after Sajda 2 on Prayer Mat before re-arming QIYAM (protects Tashahhud). */
-        private const val MAT_POST_SAJDA2_TASHAHHUD_HOLD_MS = 6_000L
+        /** Minimum clear duration after Sajda 2 before stand-up recovery cues can arm QIYAM on Prayer Mat. */
+        private const val MAT_MIN_CLEAR_BEFORE_STANDUP_MS = 1_500L
+        /** Subtle mat floor/fabric push-off tremor indicating standing up from Prayer Mat. */
+        private const val MAT_STANDUP_TREMOR_LIN = 0.14f
+        private const val MAT_STANDUP_TREMOR_GYRO = 0.06f
     }
 }

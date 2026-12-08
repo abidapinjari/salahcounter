@@ -2,7 +2,10 @@ package com.namazcounter.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -58,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -78,6 +82,7 @@ import com.namazcounter.domain.SensorEngineStatus
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.TrackingMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -485,27 +490,74 @@ fun SensorSessionBackdrop(
 
             @Composable
             fun SensorHalo() {
+                var lastHaloPosture by remember { mutableStateOf(posture) }
+                val haloPulseScale = remember { Animatable(1f) }
+                val haloPulseGlow = remember { Animatable(0f) }
+
+                LaunchedEffect(posture, status.isCalibrated) {
+                    if (status.isCalibrated && shouldTriggerPosturePulse(lastHaloPosture, posture)) {
+                        val peakScale = if (isCorePosturePulse(posture)) 1.09f else 1.05f
+                        launch {
+                            haloPulseScale.snapTo(1f)
+                            haloPulseScale.animateTo(
+                                targetValue = peakScale,
+                                animationSpec = tween(durationMillis = 150, easing = AppTheme.SubtleEaseInOut),
+                            )
+                            haloPulseScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+                            )
+                        }
+                        launch {
+                            haloPulseGlow.snapTo(0f)
+                            haloPulseGlow.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 150, easing = AppTheme.SubtleEaseInOut),
+                            )
+                            haloPulseGlow.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(durationMillis = 360, easing = AppTheme.SubtleEaseInOut),
+                            )
+                        }
+                    }
+                    lastHaloPosture = posture
+                }
+
+                val targetAccent = when {
+                    status.isWalkingRejected -> AppTheme.AccentAmber
+                    status.isCalibrated && posture != Posture.UNKNOWN ->
+                        postureSemanticAccent(posture = posture, personVisible = true)
+                    status.isCalibrated -> AppTheme.AccentEmerald
+                    else -> AppTheme.ElectricBlueTop
+                }
+                val accent by animateColorAsState(
+                    targetValue = targetAccent,
+                    animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut),
+                )
+                val glow = haloPulseGlow.value
+
                 Box(
-                    modifier = Modifier.size(haloSize),
+                    modifier = Modifier
+                        .size(haloSize)
+                        .graphicsLayer {
+                            val s = haloPulseScale.value
+                            scaleX = s
+                            scaleY = s
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    val accent = when {
-                        status.isWalkingRejected -> AppTheme.AccentAmber
-                        status.isCalibrated -> AppTheme.AccentEmerald
-                        else -> AppTheme.ElectricBlueTop
-                    }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val strokeW = (if (isCompactHeight) 4.dp else 6.dp).toPx()
                         val pad = strokeW
                         val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
                         drawArc(
-                            color = accent.copy(alpha = 0.16f),
+                            color = accent.copy(alpha = 0.16f + 0.24f * glow),
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = false,
                             topLeft = Offset(pad, pad),
                             size = arcSize,
-                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            style = Stroke(width = strokeW * (1f + 0.25f * glow), cap = StrokeCap.Round)
                         )
                         drawArc(
                             brush = Brush.sweepGradient(listOf(AppTheme.ElectricBlueTop, accent, AppTheme.SanctuaryGold)),
@@ -522,8 +574,14 @@ fun SensorSessionBackdrop(
                         if (status.isCalibrated) {
                             PostureMiniAvatar(
                                 posture = posture,
-                                modifier = Modifier.size(if (isCompactHeight) 24.dp else 44.dp),
-                                color = if (status.isWalkingRejected) AppTheme.AccentAmber else AppTheme.ElectricBlueTop
+                                modifier = Modifier
+                                    .size(if (isCompactHeight) 24.dp else 44.dp)
+                                    .graphicsLayer {
+                                        val s = 1f + 0.12f * glow
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                color = accent
                             )
                             Text(
                                 text = if (mode == TrackingMode.PRAYER_MAT) strings.sensorMatReady else "${status.tiltFromBaselineDeg.toInt()}°",
