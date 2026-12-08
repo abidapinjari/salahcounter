@@ -283,6 +283,7 @@ class CalibratedAngularClassifier(
     private val exitThresholdDeg: Float = 32f,
     private val maxEntryAccelRms: Float = 2.4f,
     private val maxEntryGyroRms: Float = 2.2f,
+    private val maxEntryGravityVariance: Float = 0.065f,
 ) {
     init {
         require(entryThresholdDeg > 0f && exitThresholdDeg > entryThresholdDeg) {
@@ -353,7 +354,14 @@ class CalibratedAngularClassifier(
         if (dJalsa < bestDeg) { bestDeg = dJalsa; bestLabel = PostureLabel.JALSA }
         lastBestAngleDeg = bestDeg
 
-        val calmEnough = features.accelRms <= maxEntryAccelRms && features.gyroRms <= maxEntryGyroRms
+        // Guard against rapid wrist-check / glasses-adjust / Takbir arm-sweep false entries:
+        // entering a posture requires bounded linear accel, gyro rate, AND low gravity orientation variance.
+        val orientationStable = features.gravityVariance <= maxEntryGravityVariance
+        val wristFlickSweep = features.gyroRms > 1.35f && features.gravityVariance > 0.035f
+        val calmEnough = features.accelRms <= maxEntryAccelRms &&
+            features.gyroRms <= maxEntryGyroRms &&
+            orientationStable &&
+            !wristFlickSweep
 
         // 1. Hysteresis hold check for current active posture (stay locked up to exitThresholdDeg = 32°)
         val currentDeg = when (currentLabel) {
@@ -381,7 +389,7 @@ class CalibratedAngularClassifier(
             }
         }
 
-        // 2. Entry check into closest posture (requires <= entryThresholdDeg = 25° and non-violent motion)
+        // 2. Entry check into closest posture (requires <= entryThresholdDeg = 25° and stable wrist)
         if (bestDeg <= entryThresholdDeg && calmEnough) {
             currentLabel = bestLabel
             lastAngleToCurrentDeg = bestDeg

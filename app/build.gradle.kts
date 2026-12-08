@@ -116,6 +116,11 @@ android {
     packaging {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
+            "/META-INF/androidx/**/LICENSE.txt",
+            "/META-INF/*.txt",
+            "/META-INF/*.version",
+            "/META-INF/LICENSE*",
+            "/META-INF/NOTICE*",
             "/META-INF/versions/**",
             "/META-INF/INDEX.LIST",
             "/META-INF/DEPENDENCIES",

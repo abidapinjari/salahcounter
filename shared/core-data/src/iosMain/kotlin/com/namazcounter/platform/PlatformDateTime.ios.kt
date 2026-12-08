@@ -53,7 +53,7 @@ private fun formattersForCurrentLocaleLocked(): CachedIosFormatters {
 actual fun formatHistoryDateTime(timestampMillis: Long): Pair<String, String> = dateTimeLock.withLock {
     val date = NSDate.dateWithTimeIntervalSince1970(timestampMillis / 1000.0)
     val fmts = formattersForCurrentLocaleLocked()
-    (fmts.dateFormatter.stringFromDate(date) ?: "") to (fmts.timeFormatter.stringFromDate(date) ?: "")
+    fmts.dateFormatter.stringFromDate(date) to fmts.timeFormatter.stringFromDate(date)
 }
 
 actual fun currentTimeMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()

@@ -792,9 +792,16 @@ class SensorFusionPostureClassifierTest {
             t = feedWindow(classifier, session, t, 1_600L) { ts ->
                 SensorSnapshot(gravity = gravityAtTilt(115f), capabilities = allCaps, timestampMs = ts)
             }
-            // Rise upright -> completes rakat via Jalsa then arms Qiyam for next rakat
+            // Rise upright with realistic vertical stand-up impulse -> completes rakat via Jalsa then arms Qiyam for next rakat
+            val riseStartMs = t
             t = feedWindow(classifier, session, t, 2_600L) { ts ->
-                SensorSnapshot(gravity = gravityAtTilt(0f), capabilities = allCaps, timestampMs = ts)
+                val standPulse = if (ts - riseStartMs in 900L..1_300L) Vec3(0f, 1.45f, 0f) else Vec3()
+                SensorSnapshot(
+                    gravity = gravityAtTilt(0f),
+                    linearAccel = standPulse,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
             }
             assertEquals(rakatIdx + 1, session.state.value.counter.completed)
         }

@@ -307,7 +307,7 @@ fun WearCalibrationScreen(
                             crownOrientation = crown,
                             handStyle = handStyle,
                         ),
-                        anchors = readyAnchors!!,
+                        anchors = readyAnchors,
                     )
                 } else {
                     null
@@ -641,7 +641,7 @@ fun WearCalibrationScreen(
                             )
                         } else if (holdError != null) {
                             Text(
-                                text = holdError ?: "",
+                                text = holdError,
                                 style = MaterialTheme.typography.caption3,
                                 color = WearPalette.WarningAmber,
                                 textAlign = TextAlign.Center,

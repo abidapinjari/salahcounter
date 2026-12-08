@@ -19,18 +19,23 @@ data class SessionState(
     val paused: Boolean = false,
 )
 
-/** Wires classifier -> stabilizer -> counter. Call [onFrame] for every camera frame (null = nobody detected). */
+/** Wires classifier -> movement graph -> stabilizer -> timestamp-aware counter. */
 class PrayerSession(
     prayer: Prayer,
     private val classifier: PostureClassifier = PostureClassifier(),
     private val stabilizer: PostureStabilizer = PostureStabilizer(),
     private val absentAfterMs: Long = 2000,
+    private val movementGraph: PostureMovementGraph = PostureMovementGraph(),
 ) {
     private var counter = RakatCounter(prayer.rakats)
     private var lastSeenAt = 0L
 
     /** Optional listener notified immediately on confirmed posture transitions and completed rakats. */
     var onEvent: ((SessionEvent) -> Unit)? = null
+
+    /** Snapshot of learned adaptive prayer tempo & glitch-healing statistics. */
+    val adaptiveTempo: AdaptivePrayerTempo
+        get() = movementGraph.tempoSnapshot()
 
     private val _state = MutableStateFlow(
         SessionState(prayer = prayer, counter = counter.state)
@@ -41,19 +46,33 @@ class PrayerSession(
         val cur = _state.value
         if (!cur.running || cur.paused) return
         val raw = classifier.classify(frame)
-        if (frame != null && raw != Posture.UNKNOWN) {
+        val rigQuality = if (raw == Posture.UNKNOWN) 0f else classifier.lastRigQuality
+        val filteredRaw = movementGraph.filterRawPosture(
+            raw = raw,
+            nowMs = nowMs,
+            quality = rigQuality,
+            isUpwardRise = false,
+        )
+        if (frame != null && filteredRaw != Posture.UNKNOWN) {
             lastSeenAt = nowMs
         }
-        val visible = (frame != null && raw != Posture.UNKNOWN) || (lastSeenAt > 0L && nowMs - lastSeenAt <= absentAfterMs)
+        val visible = (frame != null && filteredRaw != Posture.UNKNOWN) ||
+            (lastSeenAt > 0L && nowMs - lastSeenAt <= absentAfterMs)
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
-        val stable = stabilizer.update(raw, nowMs)
-        val c = counter.onPosture(stable)
+        val stable = stabilizer.update(filteredRaw, nowMs)
+        val c = counter.onPosture(stable, nowMs)
+        movementGraph.recordStablePosture(
+            stable = stable,
+            nowMs = nowMs,
+            quality = rigQuality,
+            rakatCompletedNow = c.completed > prevCompleted,
+        )
         val nextPosture = if (visible) stable else Posture.UNKNOWN
         _state.value = cur.copy(
             counter = c,
             posture = nextPosture,
-            personVisible = visible
+            personVisible = visible,
         )
         emitTransitions(prevPosture, nextPosture, prevCompleted, c, nowMs)
     }
@@ -62,6 +81,7 @@ class PrayerSession(
         val cur = _state.value
         if (cur.paused) return
         stabilizer.reset()
+        movementGraph.clearActiveTransition()
         counter.clearLastPosture()
         lastSeenAt = 0L
         _state.value = cur.copy(
@@ -76,6 +96,7 @@ class PrayerSession(
         val cur = _state.value
         if (!cur.paused && cur.running) return
         stabilizer.reset()
+        movementGraph.clearActiveTransition()
         counter.clearLastPosture()
         lastSeenAt = 0L
         _state.value = cur.copy(
@@ -88,23 +109,42 @@ class PrayerSession(
 
     /**
      * Feeds a raw posture inferred by [SensorFusionPostureClassifier] (Pocket Mode or Prayer Mat Mode)
-     * through the exact same [PostureStabilizer] and [RakatCounter] pipeline used by Camera Mode.
+     * through the exact same [PostureMovementGraph], [PostureStabilizer], and timestamp-aware
+     * [RakatCounter] pipeline used by Camera Mode.
      */
-    fun onSensorPosture(raw: Posture, nowMs: Long, isSensorReady: Boolean) {
+    fun onSensorPosture(
+        raw: Posture,
+        nowMs: Long,
+        isSensorReady: Boolean,
+        signalQuality: Float = 1f,
+    ) {
         val cur = _state.value
         if (!cur.running || cur.paused) return
         if (!isSensorReady) {
             stabilizer.reset()
+            movementGraph.clearActiveTransition()
             _state.value = cur.copy(posture = Posture.UNKNOWN, personVisible = false)
             return
         }
-        if (raw != Posture.UNKNOWN) {
+        val filteredRaw = movementGraph.filterRawPosture(
+            raw = raw,
+            nowMs = nowMs,
+            quality = signalQuality,
+            isUpwardRise = false,
+        )
+        if (filteredRaw != Posture.UNKNOWN) {
             lastSeenAt = nowMs
         }
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
-        val stable = stabilizer.update(raw, nowMs)
-        val c = counter.onPosture(stable)
+        val stable = stabilizer.update(filteredRaw, nowMs)
+        val c = counter.onPosture(stable, nowMs)
+        movementGraph.recordStablePosture(
+            stable = stable,
+            nowMs = nowMs,
+            quality = signalQuality,
+            rakatCompletedNow = c.completed > prevCompleted,
+        )
         _state.value = cur.copy(
             counter = c,
             posture = stable,
@@ -122,6 +162,7 @@ class PrayerSession(
         val cur = _state.value
         if (cur.paused) return
         stabilizer.reset()
+        movementGraph.clearActiveTransition()
         counter.clearLastPosture()
         _state.value = cur.copy(posture = Posture.UNKNOWN)
     }
@@ -151,6 +192,7 @@ class PrayerSession(
     fun setPrayer(prayer: Prayer) {
         counter = RakatCounter(prayer.rakats)
         stabilizer.reset()
+        movementGraph.reset()
         lastSeenAt = 0L
         _state.value = SessionState(
             prayer = prayer,
@@ -168,7 +210,7 @@ class PrayerSession(
         if (cur.paused) return
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
-        val c = counter.onPosture(p)
+        val c = if (nowMs > 0L) counter.onPosture(p, nowMs) else counter.onPosture(p)
         _state.value = cur.copy(counter = c, posture = p, personVisible = true)
         emitTransitions(prevPosture, p, prevCompleted, c, nowMs)
     }
@@ -176,6 +218,7 @@ class PrayerSession(
     fun reset() {
         counter.reset()
         stabilizer.reset()
+        movementGraph.reset()
         lastSeenAt = 0L
         _state.value = _state.value.copy(counter = counter.state, posture = Posture.UNKNOWN)
     }

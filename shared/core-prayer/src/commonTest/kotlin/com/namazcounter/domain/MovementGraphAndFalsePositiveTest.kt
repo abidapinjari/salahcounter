@@ -1,0 +1,147 @@
+package com.namazcounter.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class MovementGraphAndFalsePositiveTest {
+
+    @Test
+    fun midSajdaGlitchHealsCleanlyWithoutDoubleCountOrFalseMissedSujoodWarning() {
+        val fajr = Prayers.all.first { it.id == "fajr_fard" }
+        val engine = DefaultPrayerRecognitionEngine(
+            SessionConfig(
+                prayer = fajr,
+                captureSource = CaptureSource.CAMERA,
+                minHoldMs = 600L,
+                graceMs = 1_200L,
+            ),
+        )
+
+        var t = 1_000L
+        fun hold(label: PostureLabel, durationMs: Long, confidence: Float = 0.95f) {
+            val end = t + durationMs
+            while (t <= end) {
+                engine.stepPosture(label, t, confidence = confidence)
+                t += 100L
+            }
+        }
+
+        // Qiyam -> Ruku -> Qawmah -> Sajda 1
+        hold(PostureLabel.QIYAM, 1_000L)
+        hold(PostureLabel.RUKU, 1_000L)
+        hold(PostureLabel.QIYAM, 1_000L)
+        hold(PostureLabel.SAJDA, 1_200L)
+        assertEquals(1, engine.currentSnapshot.counter.sajdasInCurrent)
+
+        // Inject 350ms mid-Sajda occlusion + noisy low-confidence JALSA glitch -> MUST heal into Sajda 1!
+        hold(PostureLabel.UNKNOWN, 150L, confidence = 0f)
+        hold(PostureLabel.JALSA, 200L, confidence = 0.25f)
+        hold(PostureLabel.SAJDA, 900L, confidence = 0.95f)
+
+        assertEquals(1, engine.currentSnapshot.counter.sajdasInCurrent, "Glitch must NOT double-count Sajda 1 as Sajda 2")
+        assertEquals(0, engine.currentSnapshot.counter.missedSujoodWarnings)
+        assertTrue(engine.adaptiveTempo.glitchesHealed >= 1)
+
+        // Complete genuine Jalsa -> Sajda 2 -> Jalsa -> completes exactly 1 rakat
+        hold(PostureLabel.JALSA, 1_000L)
+        hold(PostureLabel.SAJDA, 1_200L)
+        hold(PostureLabel.JALSA, 1_000L)
+
+        assertEquals(1, engine.currentSnapshot.counter.completed)
+        assertEquals(0, engine.currentSnapshot.counter.missedSujoodWarnings)
+        assertEquals(CounterConfidence.HIGH, engine.currentSnapshot.counter.confidence)
+    }
+
+    @Test
+    fun watchTakbirQunootAndWatchCheckHandRaisesCountZeroRakats() {
+        val anchors = WatchPostureAnchors.defaultFor(PrayerHandStyle.FOLDED_CHEST)
+        val engine = WatchPrayerRecognitionEngine(
+            config = SessionConfig(
+                prayer = Prayers.all.first { it.id == "dhuhr_fard" },
+                captureSource = CaptureSource.WATCH_WRIST,
+                handStyle = PrayerHandStyle.FOLDED_CHEST,
+                minHoldMs = 600L,
+                graceMs = 1_200L,
+            ),
+            anchors = anchors,
+        )
+
+        var t = 1_000L
+        fun feedVec(vec: Vec3, durationMs: Long, ax: Float = 0f, ay: Float = 0f, az: Float = 0f, wx: Float = 0f) {
+            val end = t + durationMs
+            while (t <= end) {
+                engine.processSample(
+                    gx = vec.x * 9.81f, gy = vec.y * 9.81f, gz = vec.z * 9.81f,
+                    ax = ax, ay = ay, az = az, wx = wx, wy = 0f, wz = 0f, nowMs = t,
+                )
+                t += 40L
+            }
+        }
+
+        // Stand in Qiyam
+        feedVec(anchors.qiyam, 2_000L)
+        // Perform 3 Takbir / Qunoot hand raises & watch-checks (raised arm / tilted wrist with motion, then back to Qiyam)
+        val raisedHands = Vec3(-0.10f, 0.45f, 0.88f).normalized()
+        repeat(3) {
+            feedVec(raisedHands, 900L, ax = 0.6f, ay = 0.9f, wx = 1.6f)
+            feedVec(anchors.qiyam, 2_000L)
+        }
+        assertEquals(0, engine.currentSnapshot.counter.completed)
+        assertEquals(0, engine.currentSnapshot.counter.sajdasInCurrent)
+        assertFalse(engine.currentSnapshot.counter.rukuSeenInCurrent)
+    }
+
+    @Test
+    fun fastPrayerAndSlowTaraweehWitrQunootCountAccurately() {
+        val fajr = Prayers.all.first { it.id == "fajr_fard" }
+
+        // 1. Fast prayer (~20s per rakat)
+        val fastEngine = DefaultPrayerRecognitionEngine(
+            SessionConfig(prayer = fajr, captureSource = CaptureSource.CAMERA, maxSensorGapMs = 5_000L),
+        )
+        var t = 0L
+        fun stepFast(label: PostureLabel, holdMs: Long) {
+            val end = t + holdMs
+            while (t <= end) {
+                fastEngine.stepPosture(label, t)
+                t += 200L
+            }
+        }
+        repeat(2) {
+            stepFast(PostureLabel.QIYAM, 6_000L)
+            stepFast(PostureLabel.RUKU, 2_000L)
+            stepFast(PostureLabel.QIYAM, 1_500L)
+            stepFast(PostureLabel.SAJDA, 2_500L)
+            stepFast(PostureLabel.JALSA, 1_500L)
+            stepFast(PostureLabel.SAJDA, 2_500L)
+            stepFast(PostureLabel.JALSA, 2_000L)
+        }
+        assertEquals(2, fastEngine.currentSnapshot.counter.completed)
+        assertEquals(0, fastEngine.currentSnapshot.counter.rakatsWithoutRuku)
+
+        // 2. Slow Taraweeh / Witr prayer with 35s Qiyam + 30s Qunoot standing after Ruku (ruku expires after 25s
+        // per safety guard, yet complete 2 Sajdas + Jalsa still cleanly completes the Witr rakat!)
+        val slowEngine = DefaultPrayerRecognitionEngine(
+            SessionConfig(prayer = fajr, captureSource = CaptureSource.CAMERA, maxSensorGapMs = 5_000L),
+        )
+        var ts = 0L
+        fun stepSlow(label: PostureLabel, holdMs: Long) {
+            val end = ts + holdMs
+            while (ts <= end) {
+                slowEngine.stepPosture(label, ts)
+                ts += 500L
+            }
+        }
+        stepSlow(PostureLabel.QIYAM, 35_000L)
+        stepSlow(PostureLabel.RUKU, 5_000L)
+        stepSlow(PostureLabel.QIYAM, 30_000L) // Long Witr Qunoot standing (> 25s)
+        stepSlow(PostureLabel.SAJDA, 5_000L)
+        stepSlow(PostureLabel.JALSA, 3_000L)
+        stepSlow(PostureLabel.SAJDA, 5_000L)
+        stepSlow(PostureLabel.JALSA, 4_000L)
+        assertEquals(1, slowEngine.currentSnapshot.counter.completed)
+        assertTrue(slowEngine.currentSnapshot.counter.inTashahhudLock, "4s post-Sajda 2 Jalsa must lock Tashahhud")
+    }
+}

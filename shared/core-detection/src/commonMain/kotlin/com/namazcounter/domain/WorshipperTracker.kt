@@ -325,6 +325,10 @@ class WorshipperTracker(
     private fun extractCandidate(frame: PoseFrame): Candidate? {
         val landmarks = frame.landmarks
         var visibleCount = 0
+        var bodyVisibleCount = 0
+        var hasShoulder = false
+        var hasHip = false
+        var hasLowerBody = false
         var minX = 1f
         var minY = 1f
         var maxX = 0f
@@ -333,6 +337,15 @@ class WorshipperTracker(
             val lm = landmarks[i]
             if (lm.visibility >= MIN_VISIBILITY) {
                 visibleCount++
+                if (i >= PoseIndex.LEFT_SHOULDER) {
+                    bodyVisibleCount++
+                    if (i == PoseIndex.LEFT_SHOULDER || i == PoseIndex.RIGHT_SHOULDER) hasShoulder = true
+                    if (i == PoseIndex.LEFT_HIP || i == PoseIndex.RIGHT_HIP) hasHip = true
+                    if (i == PoseIndex.LEFT_KNEE || i == PoseIndex.RIGHT_KNEE ||
+                        i == PoseIndex.LEFT_ANKLE || i == PoseIndex.RIGHT_ANKLE) {
+                        hasLowerBody = true
+                    }
+                }
                 val x = lm.x.coerceIn(0f, 1f)
                 val y = lm.y.coerceIn(0f, 1f)
                 if (x < minX) minX = x
@@ -341,8 +354,16 @@ class WorshipperTracker(
                 if (y > maxY) maxY = y
             }
         }
-        if (visibleCount < MIN_CONFIDENT_LANDMARKS) return null
-        if ((maxX - minX) < 0.04f || (maxY - minY) < 0.06f) return null
+        // Reject face-only busts (zero structural body joints) while accepting face-free
+        // structural side/back rigs (>= 4 body joints with shoulder + hip + knee/ankle).
+        val hasStructuralBodyRig = hasShoulder && hasHip && hasLowerBody && bodyVisibleCount >= 4
+        if (!hasStructuralBodyRig && (visibleCount < MIN_CONFIDENT_LANDMARKS || bodyVisibleCount < 2)) {
+            return null
+        }
+        val spanX = maxX - minX
+        val spanY = maxY - minY
+        if (spanY < 0.06f) return null
+        if (spanX < 0.04f && !(hasStructuralBodyRig && spanY >= 0.18f)) return null
 
         // Add subtle visual margin around skeletal landmarks so the tap box covers head & shoulders
         val padX = ((maxX - minX) * 0.10f).coerceIn(0.02f, 0.05f)

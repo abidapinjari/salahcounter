@@ -325,7 +325,7 @@ private class VisionPoseSampleDelegate(
             if (!performed) {
                 emptyList()
             } else {
-                val observations = (poseRequest.results as? List<*>)
+                val observations = poseRequest.results
                     ?.filterIsInstance<VNHumanBodyPoseObservation>()
                     ?.take(4)
                     .orEmpty()
@@ -351,6 +351,7 @@ private class VisionPoseSampleDelegate(
 
         val landmarks = MutableList(PoseIndex.COUNT) { Landmark(x = 0f, y = 0f, z = 0f, visibility = 0f) }
         var confidentCount = 0
+        var bodyConfidentCount = 0
 
         for ((jointKey, mpIndex) in jointIndexMap) {
             if (jointKey == null) continue
@@ -364,11 +365,15 @@ private class VisionPoseSampleDelegate(
             landmarks[mpIndex] = Landmark(x = nx, y = ny, z = 0f, visibility = confidence)
             if (confidence >= 0.5f) {
                 confidentCount += 1
+                if (mpIndex >= PoseIndex.LEFT_SHOULDER) {
+                    bodyConfidentCount += 1
+                }
             }
         }
 
-        // Empty-room protection: emit null if insufficient real anatomical landmarks are detected
-        if (confidentCount < 6) return null
+        // Empty-room & face-only protection: pass face-free structural body rigs (>= 4 body joints)
+        // or full multi-joint frames with at least 2 body joints; reject face-only busts/noise.
+        if (bodyConfidentCount < 4 && (confidentCount < 6 || bodyConfidentCount < 2)) return null
         return PoseFrame(landmarks = landmarks, timestampMs = nowMs)
     }
 }

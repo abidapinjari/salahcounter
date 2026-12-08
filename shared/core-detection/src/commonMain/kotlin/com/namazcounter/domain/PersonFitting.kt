@@ -30,37 +30,58 @@ object PersonFittingDetector {
      */
     fun hasExcessiveGap(frame: PoseFrame?): Boolean {
         if (frame == null) return false
-        val visible = frame.landmarks.filter { it.visibility >= MIN_VISIBILITY }
-        if (visible.size < 4) return false
+        val landmarks = frame.landmarks
+        var visibleCount = 0
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for (i in 0 until landmarks.size) {
+            val lm = landmarks[i]
+            if (lm.visibility >= MIN_VISIBILITY) {
+                visibleCount++
+                if (lm.x < minX) minX = lm.x
+                if (lm.x > maxX) maxX = lm.x
+                if (lm.y < minY) minY = lm.y
+                if (lm.y > maxY) maxY = lm.y
+            }
+        }
+        if (visibleCount < 4) return false
 
         // If the person is clipping, they do not have ample gap
         if (shouldZoomOut(frame)) return false
 
-        val minX = visible.minOf { it.x }
-        val maxX = visible.maxOf { it.x }
-        val minY = visible.minOf { it.y }
-        val maxY = visible.maxOf { it.y }
-
         // Must have comfortable margins on ALL four borders (focusing on ~1.5m envelope)
-        val safeMarginsOnAllSides = minX >= FOCUSED_MARGIN_X && maxX <= (1f - FOCUSED_MARGIN_X) &&
+        return minX >= FOCUSED_MARGIN_X && maxX <= (1f - FOCUSED_MARGIN_X) &&
             minY >= FOCUSED_MARGIN_Y && maxY <= (1f - FOCUSED_MARGIN_Y)
-
-        return safeMarginsOnAllSides
     }
 
     /**
      * Returns true if the person is clipping borders or truncated, indicating the camera
      * needs to adjust zoom to fit the full prayer envelope.
+     *
+     * Completely face-free: never uses nose/eye visibility (which fails for back-facing,
+     * bowed, or hijab/niqab worshippers) and instead estimates head clearance from shoulders + torso.
      */
     fun shouldZoomOut(frame: PoseFrame?): Boolean {
         if (frame == null) return false
-        val visible = frame.landmarks.filter { it.visibility >= MIN_VISIBILITY }
-        if (visible.size < 4) return false
-
-        val minX = visible.minOf { it.x }
-        val maxX = visible.maxOf { it.x }
-        val minY = visible.minOf { it.y }
-        val maxY = visible.maxOf { it.y }
+        val landmarks = frame.landmarks
+        var visibleCount = 0
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for (i in 0 until landmarks.size) {
+            val lm = landmarks[i]
+            if (lm.visibility >= MIN_VISIBILITY) {
+                visibleCount++
+                if (lm.x < minX) minX = lm.x
+                if (lm.x > maxX) maxX = lm.x
+                if (lm.y < minY) minY = lm.y
+                if (lm.y > maxY) maxY = lm.y
+            }
+        }
+        if (visibleCount < 4) return false
 
         // 1. Confident landmarks genuinely clipping the edge margin
         if (minX < EDGE_MARGIN || maxX > (1f - EDGE_MARGIN) ||
@@ -74,17 +95,43 @@ object PersonFittingDetector {
         }
 
         // 3. Lower body truncated: hips visible, ankles missing, and lowest point near bottom edge
-        val hipsVisible = isVisible(frame[PoseIndex.LEFT_HIP]) || isVisible(frame[PoseIndex.RIGHT_HIP])
+        val lh = frame[PoseIndex.LEFT_HIP]
+        val rh = frame[PoseIndex.RIGHT_HIP]
+        val hipsVisible = isVisible(lh) || isVisible(rh)
         val anklesVisible = isVisible(frame[PoseIndex.LEFT_ANKLE]) || isVisible(frame[PoseIndex.RIGHT_ANKLE])
         if (hipsVisible && !anklesVisible && maxY > 0.82f) {
             return true
         }
 
-        // 4. Upper body truncated: shoulders visible, nose missing, and highest point near top edge
-        val shouldersVisible = isVisible(frame[PoseIndex.LEFT_SHOULDER]) || isVisible(frame[PoseIndex.RIGHT_SHOULDER])
-        val noseVisible = isVisible(frame[PoseIndex.NOSE])
-        if (shouldersVisible && !noseVisible && minY < 0.18f) {
-            return true
+        // 4. Face-free upper body truncation: estimate head crown above shoulders via torso proportion.
+        // Never checks NOSE visibility, so back-facing / hijab / bowed worshippers don't falsely zoom out.
+        val ls = frame[PoseIndex.LEFT_SHOULDER]
+        val rs = frame[PoseIndex.RIGHT_SHOULDER]
+        val lsOk = isVisible(ls)
+        val rsOk = isVisible(rs)
+        if (lsOk || rsOk) {
+            val topShoulderY = when {
+                lsOk && rsOk -> minOf(ls!!.y, rs!!.y)
+                lsOk -> ls!!.y
+                else -> rs!!.y
+            }
+            if (topShoulderY < 0.22f) {
+                val hipY = when {
+                    isVisible(lh) && isVisible(rh) -> (lh!!.y + rh!!.y) * 0.5f
+                    isVisible(lh) -> lh!!.y
+                    isVisible(rh) -> rh!!.y
+                    else -> Float.NaN
+                }
+                val estimatedTorso = if (!hipY.isNaN()) {
+                    kotlin.math.abs(hipY - topShoulderY).coerceAtLeast(0.08f)
+                } else {
+                    ((maxY - minY) * 0.35f).coerceAtLeast(0.08f)
+                }
+                val estimatedHeadTopY = topShoulderY - estimatedTorso * 0.35f
+                if (estimatedHeadTopY < EDGE_MARGIN) {
+                    return true
+                }
+            }
         }
 
         return false
@@ -104,8 +151,7 @@ object PersonFittingDetector {
         if (currentZoom <= effectiveMinZoom + 0.01f) return currentZoom
 
         // Gentle, bounded 10% zoom step instead of aggressive 20% drops
-        val target = (currentZoom * 0.90f).coerceAtLeast(effectiveMinZoom)
-        return target
+        return (currentZoom * 0.90f).coerceAtLeast(effectiveMinZoom)
     }
 
     private fun isVisible(landmark: Landmark?): Boolean =

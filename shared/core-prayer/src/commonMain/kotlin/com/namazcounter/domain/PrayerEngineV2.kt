@@ -109,6 +109,11 @@ class DefaultPrayerRecognitionEngine(
         maxGapMs = config.maxSensorGapMs,
         enforceMinRate = false,
     )
+    private val movementGraph = PostureMovementGraph()
+
+    /** Adaptive prayer tempo snapshot learned from confirmed posture transitions. */
+    val adaptiveTempo: AdaptivePrayerTempo
+        get() = movementGraph.tempoSnapshot()
 
     private var startedAtMs: Long = -1L
     private var lastSnapshot: RecognitionSnapshot = RecognitionSnapshot(
@@ -153,6 +158,7 @@ class DefaultPrayerRecognitionEngine(
 
         if (guardBlocking) {
             stabilizer.reset()
+            movementGraph.clearActiveTransition()
             val nextCounter = if (gapStatus.hasGap) {
                 counter.freezeOnGap()
             } else {
@@ -180,14 +186,28 @@ class DefaultPrayerRecognitionEngine(
 
         if (gapStatus.hasGap) {
             stabilizer.reset()
+            movementGraph.clearActiveTransition()
             counter.freezeOnGap()
         }
 
         val prevUiPosture = lastSnapshot.uiPosture
         val prevCompleted = counter.state.completed
+        val clampedConfidence = confidence.coerceIn(0f, 1f)
         val rawUiPosture = rawLabel.toUiPosture()
-        val stableUiPosture = stabilizer.update(rawUiPosture, nowMs)
+        val filteredRaw = movementGraph.filterRawPosture(
+            raw = rawUiPosture,
+            nowMs = nowMs,
+            quality = clampedConfidence,
+            isUpwardRise = false,
+        )
+        val stableUiPosture = stabilizer.update(filteredRaw, nowMs)
         val nextCounter = counter.onPosture(stableUiPosture, nowMs)
+        movementGraph.recordStablePosture(
+            stable = stableUiPosture,
+            nowMs = nowMs,
+            quality = clampedConfidence,
+            rakatCompletedNow = nextCounter.completed > prevCompleted,
+        )
 
         val stableLabel = when {
             stableUiPosture == Posture.UNKNOWN -> PostureLabel.UNKNOWN
@@ -233,6 +253,7 @@ class DefaultPrayerRecognitionEngine(
     override fun stopSession(endedAtMs: Long): PrayerSessionResult {
         val stopped = counter.stopSession()
         stabilizer.reset()
+        movementGraph.clearActiveTransition()
         lastSnapshot = lastSnapshot.copy(
             timestampMs = endedAtMs,
             stableLabel = PostureLabel.UNKNOWN,
@@ -244,6 +265,7 @@ class DefaultPrayerRecognitionEngine(
 
     override fun reset() {
         stabilizer.reset()
+        movementGraph.reset()
         counter.reset()
         gapDetector.reset()
         startedAtMs = -1L

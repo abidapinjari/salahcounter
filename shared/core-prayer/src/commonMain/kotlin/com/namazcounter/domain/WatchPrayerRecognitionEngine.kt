@@ -42,6 +42,11 @@ class WatchPrayerRecognitionEngine(
         allowRiseRearm = true,
         initialConfidence = initialConfidence,
     )
+    private val movementGraph = PostureMovementGraph()
+
+    /** Adaptive prayer tempo snapshot learned from confirmed posture transitions. */
+    val adaptiveTempo: AdaptivePrayerTempo
+        get() = movementGraph.tempoSnapshot()
 
     private var startedAtMs: Long = -1L
     private var upwardTransitionStartMs: Long = -1L
@@ -103,6 +108,7 @@ class WatchPrayerRecognitionEngine(
             features.reset()
             classifier.reset()
             stabilizer.reset()
+            movementGraph.clearActiveTransition()
             upwardTransitionStartMs = -1L
             val frozen = counter.freezeOnGap()
             // Still push the fresh sample into the reset ring buffer so recovery begins immediately
@@ -197,6 +203,7 @@ class WatchPrayerRecognitionEngine(
         }
         if (guardBlocking) {
             stabilizer.reset()
+            movementGraph.clearActiveTransition()
             upwardTransitionStartMs = -1L
             val nextCounter = if (gapStatus.hasGap) {
                 counter.freezeOnGap()
@@ -224,6 +231,7 @@ class WatchPrayerRecognitionEngine(
         }
         if (gapStatus.hasGap) {
             stabilizer.reset()
+            movementGraph.clearActiveTransition()
             upwardTransitionStartMs = -1L
             val frozen = counter.freezeOnGap()
             val snap = RecognitionSnapshot(
@@ -284,6 +292,7 @@ class WatchPrayerRecognitionEngine(
             if (!wasArmed && updated.riseRearmArmed) {
                 // Reset stabilizer so Sajda 2 requires a genuine fresh hold after rise re-arming
                 stabilizer.reset()
+                movementGraph.clearActiveTransition()
             }
         } else if (!inSajda1WaitingForRise ||
             rawLabel == PostureLabel.SAJDA ||
@@ -295,9 +304,22 @@ class WatchPrayerRecognitionEngine(
             upwardTransitionStartMs = -1L
         }
 
+        val clampedConfidence = confidence.coerceIn(0f, 1f)
         val rawUiPosture = rawLabel.toUiPosture()
-        val stableUiPosture = stabilizer.update(rawUiPosture, nowMs)
+        val filteredRaw = movementGraph.filterRawPosture(
+            raw = rawUiPosture,
+            nowMs = nowMs,
+            quality = clampedConfidence,
+            isUpwardRise = isUpwardRise || rawLabel == PostureLabel.TRANSITION,
+        )
+        val stableUiPosture = stabilizer.update(filteredRaw, nowMs)
         val nextCounter = counter.onPosture(stableUiPosture, nowMs)
+        movementGraph.recordStablePosture(
+            stable = stableUiPosture,
+            nowMs = nowMs,
+            quality = clampedConfidence,
+            rakatCompletedNow = nextCounter.completed > prevCompleted,
+        )
 
         val stableLabel = when {
             stableUiPosture == Posture.UNKNOWN -> PostureLabel.UNKNOWN
@@ -344,6 +366,7 @@ class WatchPrayerRecognitionEngine(
     override fun stopSession(endedAtMs: Long): PrayerSessionResult {
         val stopped = counter.stopSession()
         stabilizer.reset()
+        movementGraph.clearActiveTransition()
         upwardTransitionStartMs = -1L
         lastSnapshot = lastSnapshot.copy(
             timestampMs = endedAtMs,
@@ -359,6 +382,7 @@ class WatchPrayerRecognitionEngine(
         classifier.reset()
         gapDetector.reset()
         stabilizer.reset()
+        movementGraph.reset()
         counter.reset()
         startedAtMs = -1L
         upwardTransitionStartMs = -1L
