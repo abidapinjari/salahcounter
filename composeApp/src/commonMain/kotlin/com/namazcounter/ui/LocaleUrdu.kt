@@ -375,4 +375,8 @@ object UrduStrings : AppStrings {
     override val settingsSensorReadinessSummary = "%1/7 سینسرز تیار • خودکار فال بیک فعال"
     override val settingsOfflineBadge = "100% آف لائن"
     override val settingsCalibrationCoachSubtitle = "رہنمائی شدہ حالتوں کی مشق اور Wear OS کیلیبریشن"
+    override val sensorNotifChannelName = "نماز سینسر ٹریکنگ"
+    override val sensorNotifChannelDesc = "اسکرین لاک ہونے پر بھی جیب اور جائے نماز کی حالت ٹریکنگ فعال رکھتا ہے"
+    override val sensorNotifDefaultTitle = "نماز کاؤنٹر • سینسر ٹریکنگ"
+    override val sensorNotifDefaultDetail = "اسکرین لاک ہونے پر نماز کی حرکات ٹریک ہو رہی ہیں"
 }

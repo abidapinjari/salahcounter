@@ -16,12 +16,16 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import com.namazcounter.domain.SensorAvailabilityState
 import com.namazcounter.domain.SensorCapabilities
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
 import com.namazcounter.domain.Vec3
+import com.namazcounter.shared.R
+import com.namazcounter.ui.AppLocale
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.PI
 
@@ -359,11 +363,11 @@ object AndroidSensorServiceBus {
         }
     }
 
-    fun updateNotification(title: String, detail: String) {
+    fun updateNotification(title: String, detail: String, immediate: Boolean = false) {
         if (!isRunning) return
         val svc = activeService ?: return
         try {
-            svc.updateLiveNotification(title, detail)
+            svc.updateLiveNotification(title, detail, immediate = immediate)
         } catch (_: Throwable) {}
     }
 
@@ -408,6 +412,53 @@ object AndroidSensorServiceBus {
 }
 
 /**
+ * Pure debounce/coalescing scheduler state for foreground notification updates so bursts stay
+ * safely below Android 14+ notification rate limits while milestone events post immediately.
+ */
+internal class NotificationUpdateCoalescer(
+    private val minIntervalMs: Long = 250L,
+) {
+    enum class Action { POST_NOW, SCHEDULE_DELAYED }
+
+    data class Decision(
+        val action: Action,
+        val delayMs: Long = 0L,
+    )
+
+    private var lastPostedMs: Long = Long.MIN_VALUE / 4
+    private var pendingTitle: String? = null
+    private var pendingDetail: String? = null
+
+    fun submit(title: String, detail: String, nowMs: Long, immediate: Boolean = false): Decision {
+        val elapsed = nowMs - lastPostedMs
+        return if (immediate || elapsed >= minIntervalMs) {
+            pendingTitle = null
+            pendingDetail = null
+            lastPostedMs = nowMs
+            Decision(Action.POST_NOW, 0L)
+        } else {
+            pendingTitle = title
+            pendingDetail = detail
+            Decision(Action.SCHEDULE_DELAYED, (minIntervalMs - elapsed).coerceAtLeast(1L))
+        }
+    }
+
+    fun drainPending(nowMs: Long): Pair<String, String>? {
+        val title = pendingTitle ?: return null
+        val detail = pendingDetail ?: return null
+        pendingTitle = null
+        pendingDetail = null
+        lastPostedMs = nowMs
+        return title to detail
+    }
+
+    fun clear() {
+        pendingTitle = null
+        pendingDetail = null
+    }
+}
+
+/**
  * Android Foreground Service (`foregroundServiceType="specialUse"`) that keeps the multi-sensor
  * fusion stream alive with a [PowerManager.PARTIAL_WAKE_LOCK] while the phone screen is locked
  * inside a shirt/trouser pocket or resting on the prayer mat.
@@ -415,6 +466,19 @@ object AndroidSensorServiceBus {
 class PrayerSensorForegroundService : Service() {
     private var sensorEngine: AndroidMultiSensorEngine? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val notifyLock = Any()
+    private val notifyCoalescer = NotificationUpdateCoalescer(NOTIFICATION_DEBOUNCE_MS)
+    private var notifyScheduled = false
+    private val pendingNotifyRunnable = Runnable {
+        val pending = synchronized(notifyLock) {
+            notifyScheduled = false
+            notifyCoalescer.drainPending(SystemClock.elapsedRealtime())
+        }
+        if (pending != null) {
+            postNotificationNow(pending.first, pending.second)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -430,10 +494,12 @@ class PrayerSensorForegroundService : Service() {
             return START_NOT_STICKY
         }
 
+        ensureNotificationChannel()
+        val strings = AppLocale.strings
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-            ?: "Namaz Counter • Pocket Sensors Active"
+            ?: strings.sensorNotifDefaultTitle
         val detail = intent?.getStringExtra(EXTRA_DETAIL)?.takeIf { it.isNotBlank() }
-            ?: "Tracking prayer movements while screen is locked"
+            ?: strings.sensorNotifDefaultDetail
 
         val notification = buildNotification(title, detail)
 
@@ -453,6 +519,9 @@ class PrayerSensorForegroundService : Service() {
                 return START_NOT_STICKY
             }
 
+            synchronized(notifyLock) {
+                notifyCoalescer.submit(title, detail, SystemClock.elapsedRealtime(), immediate = true)
+            }
             acquireWakeLock()
             val engine = AndroidMultiSensorEngine(applicationContext) { snapshot ->
                 AndroidSensorServiceBus.dispatch(snapshot)
@@ -463,13 +532,40 @@ class PrayerSensorForegroundService : Service() {
             engine.start()
         } else {
             AndroidSensorServiceBus.activeService = this
-            updateLiveNotification(title, detail)
+            updateLiveNotification(title, detail, immediate = true)
         }
 
         return START_STICKY
     }
 
-    internal fun updateLiveNotification(title: String, detail: String) {
+    internal fun updateLiveNotification(title: String, detail: String, immediate: Boolean = false) {
+        val nowMs = SystemClock.elapsedRealtime()
+        var postImmediately = false
+        var scheduleDelayMs = -1L
+        synchronized(notifyLock) {
+            val decision = notifyCoalescer.submit(title, detail, nowMs, immediate = immediate)
+            when (decision.action) {
+                NotificationUpdateCoalescer.Action.POST_NOW -> {
+                    notifyScheduled = false
+                    postImmediately = true
+                }
+                NotificationUpdateCoalescer.Action.SCHEDULE_DELAYED -> {
+                    if (!notifyScheduled) {
+                        notifyScheduled = true
+                        scheduleDelayMs = decision.delayMs
+                    }
+                }
+            }
+        }
+        if (postImmediately) {
+            mainHandler.removeCallbacks(pendingNotifyRunnable)
+            postNotificationNow(title, detail)
+        } else if (scheduleDelayMs >= 0L) {
+            mainHandler.postDelayed(pendingNotifyRunnable, scheduleDelayMs)
+        }
+    }
+
+    private fun postNotificationNow(title: String, detail: String) {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.notify(NOTIFICATION_ID, buildNotification(title, detail))
@@ -477,6 +573,11 @@ class PrayerSensorForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(pendingNotifyRunnable)
+        synchronized(notifyLock) {
+            notifyScheduled = false
+            notifyCoalescer.clear()
+        }
         AndroidSensorServiceBus.isRunning = false
         if (AndroidSensorServiceBus.activeService === this) {
             AndroidSensorServiceBus.activeService = null
@@ -511,19 +612,18 @@ class PrayerSensorForegroundService : Service() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "Prayer Sensor Tracking",
-                    NotificationManager.IMPORTANCE_LOW,
-                ).apply {
-                    description = "Keeps pocket and prayer mat posture tracking active while screen is locked"
-                    setShowBadge(false)
-                    enableVibration(false)
-                    setSound(null, null)
-                }
-                nm.createNotificationChannel(channel)
+            val strings = AppLocale.strings
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                strings.sensorNotifChannelName,
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = strings.sensorNotifChannelDesc
+                setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
             }
+            nm.createNotificationChannel(channel)
         }
     }
 
@@ -552,7 +652,7 @@ class PrayerSensorForegroundService : Service() {
         return builder
             .setContentTitle(title)
             .setContentText(detail)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_namaz)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -568,6 +668,7 @@ class PrayerSensorForegroundService : Service() {
     companion object {
         const val CHANNEL_ID = "namaz_sensor_tracking"
         const val NOTIFICATION_ID = 4201
+        const val NOTIFICATION_DEBOUNCE_MS = 250L
         const val ACTION_START = "com.namazcounter.action.START_SENSORS"
         const val ACTION_UPDATE = "com.namazcounter.action.UPDATE_SENSORS"
         const val ACTION_STOP = "com.namazcounter.action.STOP_SENSORS"

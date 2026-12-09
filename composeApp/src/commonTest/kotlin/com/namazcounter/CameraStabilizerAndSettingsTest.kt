@@ -165,6 +165,10 @@ class CameraStabilizerAndSettingsTest {
             assertTrue(s.settingsOfflineBadge.isNotBlank(), "${lang.code}: settingsOfflineBadge blank")
             assertTrue(s.settingsCalibrationCoachSubtitle.isNotBlank(), "${lang.code}: settingsCalibrationCoachSubtitle blank")
             assertTrue(s.customGoalQuickSelectLabel.isNotBlank(), "${lang.code}: customGoalQuickSelectLabel blank")
+            assertTrue(s.sensorNotifChannelName.isNotBlank(), "${lang.code}: sensorNotifChannelName blank")
+            assertTrue(s.sensorNotifChannelDesc.isNotBlank(), "${lang.code}: sensorNotifChannelDesc blank")
+            assertTrue(s.sensorNotifDefaultTitle.isNotBlank(), "${lang.code}: sensorNotifDefaultTitle blank")
+            assertTrue(s.sensorNotifDefaultDetail.isNotBlank(), "${lang.code}: sensorNotifDefaultDetail blank")
         }
         assertTrue(AppLanguage.ARABIC.isRtl)
         assertTrue(AppLanguage.URDU.isRtl)
@@ -416,5 +420,142 @@ class CameraStabilizerAndSettingsTest {
             prefs.setString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, origWitrRakats)
             prefs.setString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, origTaraweehSetSize)
         }
+    }
+
+    @Test
+    fun keepScreenAwakePolicyProtectsIosPocketAndReleasesAndroidPocket() {
+        // On Android JVM host tests, Android returns false because FGS + PARTIAL_WAKE_LOCK keeps sensors alive.
+        assertFalse(
+            com.namazcounter.ui.shouldKeepScreenAwakeInPocket(),
+            "Android should not hold keepScreenOn in Pocket mode because FGS + PARTIAL_WAKE_LOCK handles it"
+        )
+
+        // iOS Pocket Mode (keepAwakeInPocket = true): MUST stay awake even while pocket shield is active
+        assertTrue(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = false,
+                isPocketMode = true,
+                isCameraOrMatMode = false,
+                pocketShieldActive = false,
+                keepAwakeInPocket = true,
+            )
+        )
+        assertTrue(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = false,
+                isPocketMode = true,
+                isCameraOrMatMode = false,
+                pocketShieldActive = true,
+                keepAwakeInPocket = true,
+            )
+        )
+        // Paused iOS Pocket session releases awake lock
+        assertFalse(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = true,
+                isPocketMode = true,
+                isCameraOrMatMode = false,
+                pocketShieldActive = true,
+                keepAwakeInPocket = true,
+            )
+        )
+
+        // Android Pocket Mode (keepAwakeInPocket = false): releases screen-on regardless of shield state
+        assertFalse(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = false,
+                isPocketMode = true,
+                isCameraOrMatMode = false,
+                pocketShieldActive = false,
+                keepAwakeInPocket = false,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = false,
+                isPocketMode = true,
+                isCameraOrMatMode = false,
+                pocketShieldActive = true,
+                keepAwakeInPocket = false,
+            )
+        )
+
+        // Camera & Prayer Mat stay awake when active & unshielded, release when paused or shielded
+        assertTrue(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = false,
+                isPocketMode = false,
+                isCameraOrMatMode = true,
+                pocketShieldActive = false,
+                keepAwakeInPocket = false,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = true,
+                isPocketMode = false,
+                isCameraOrMatMode = true,
+                pocketShieldActive = false,
+                keepAwakeInPocket = true,
+            )
+        )
+    }
+
+    @Test
+    fun sensorStatusEmissionGateSuppressesIdleTicksAndPassesDiscreteUpdates() {
+        val base = com.namazcounter.domain.SensorEngineStatus(
+            mode = com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+            isCalibrated = true,
+            calibrationEpoch = 1,
+            calibrationProgress = 1f,
+            tiltFromBaselineDeg = 4.2f,
+            isPhoneEnclosed = true,
+            statusHint = "In Pocket • Tracking active",
+        )
+        // Sub-degree tilt jitter while unshielded -> suppressed
+        assertFalse(
+            com.namazcounter.ui.shouldEmitSensorStatus(
+                current = base,
+                updated = base.copy(tiltFromBaselineDeg = 4.9f, motionEnergy = 0.08f),
+                showDebug = false,
+                isShielded = false,
+            )
+        )
+        // Tilt change behind pure-black pocket shield -> suppressed
+        assertFalse(
+            com.namazcounter.ui.shouldEmitSensorStatus(
+                current = base,
+                updated = base.copy(tiltFromBaselineDeg = 85f),
+                showDebug = false,
+                isShielded = true,
+            )
+        )
+        // Calibration epoch bump behind shield -> emitted immediately
+        assertTrue(
+            com.namazcounter.ui.shouldEmitSensorStatus(
+                current = base,
+                updated = base.copy(calibrationEpoch = 2),
+                showDebug = false,
+                isShielded = true,
+            )
+        )
+        // Significant unshielded tilt change (>= 2 deg) -> emitted
+        assertTrue(
+            com.namazcounter.ui.shouldEmitSensorStatus(
+                current = base,
+                updated = base.copy(tiltFromBaselineDeg = 7.1f),
+                showDebug = false,
+                isShielded = false,
+            )
+        )
+        // Debug overlay open -> always emitted
+        assertTrue(
+            com.namazcounter.ui.shouldEmitSensorStatus(
+                current = base,
+                updated = base.copy(tiltFromBaselineDeg = 4.3f),
+                showDebug = true,
+                isShielded = true,
+            )
+        )
     }
 }

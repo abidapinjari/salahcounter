@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
+import com.namazcounter.ui.AppLocale
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
@@ -26,14 +27,15 @@ actual fun SensorStreamEffect(
 
     LaunchedEffect(enabled, keepAliveWhenLocked, sessionLabel) {
         if (enabled && keepAliveWhenLocked) {
+            val strings = AppLocale.strings
             val title = if (sessionLabel.isNotBlank()) {
-                "Namaz Counter • $sessionLabel"
+                "${strings.appName} • $sessionLabel"
             } else {
-                "Namaz Counter • Sensor Tracking"
+                strings.sensorNotifDefaultTitle
             }
             AndroidSensorServiceBus.updateNotification(
                 title = title,
-                detail = "Sensors active while screen is locked",
+                detail = strings.sensorNotifDefaultDetail,
             )
         }
     }
@@ -58,15 +60,16 @@ actual fun SensorStreamEffect(
 
         if (keepAliveWhenLocked) {
             AndroidSensorServiceBus.addListener(mainThreadCallback)
+            val strings = AppLocale.strings
             val title = if (sessionLabel.isNotBlank()) {
-                "Namaz Counter • $sessionLabel"
+                "${strings.appName} • $sessionLabel"
             } else {
-                "Namaz Counter • Sensor Tracking"
+                strings.sensorNotifDefaultTitle
             }
             val started = AndroidSensorServiceBus.startService(
                 context = context,
                 title = title,
-                detail = "Sensors active while screen is locked",
+                detail = strings.sensorNotifDefaultDetail,
             )
             val fallbackEngine = if (!started) {
                 AndroidMultiSensorEngine(context.applicationContext, mainThreadCallback).apply { start() }
@@ -90,8 +93,8 @@ actual fun SensorStreamEffect(
     }
 }
 
-actual fun updateLockScreenSensorStatus(title: String, detail: String) {
-    AndroidSensorServiceBus.updateNotification(title, detail)
+actual fun updateLockScreenSensorStatus(title: String, detail: String, immediate: Boolean) {
+    AndroidSensorServiceBus.updateNotification(title, detail, immediate = immediate)
 }
 
 actual fun probeDeviceSensorHealth(): SensorHealthReport =

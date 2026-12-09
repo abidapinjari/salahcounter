@@ -194,9 +194,10 @@ fun WatchCompanionCard(
             }
 
             if (watchState.isSupported) {
-                val calibSummary = if (syncedProfile != null) {
-                    val wrist = syncedProfile!!.wristSideKey ?: "left"
-                    val hand = syncedProfile!!.handStyleKey ?: "folded"
+                val profile = syncedProfile
+                val calibSummary = if (profile != null) {
+                    val wrist = profile.wristSideKey ?: "left"
+                    val hand = profile.handStyleKey ?: "folded"
                     strings.settingsSyncedWatchCalibration
                         .replace("%1", wrist)
                         .replace("%2", hand)

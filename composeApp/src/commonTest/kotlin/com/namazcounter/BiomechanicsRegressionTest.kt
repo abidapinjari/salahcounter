@@ -1,6 +1,7 @@
 package com.namazcounter
 
 import com.namazcounter.domain.MatchStatus
+import com.namazcounter.domain.PocketEnclosureDetector
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.PrayerSession
 import com.namazcounter.domain.Prayers
@@ -231,5 +232,202 @@ class BiomechanicsRegressionTest {
         }
         assertEquals(0, trouserSession.state.value.counter.completed)
         assertEquals(0, trouserSession.state.value.counter.sajdasInCurrent)
+    }
+
+    @Test
+    fun trouserPocketDeepHorizontalThighCountsTwoFullRakats() {
+        val classifier = SensorFusionPostureClassifier(TrackingMode.POCKET_TROUSER)
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+        var t = 1_000L
+        val standingPressure = 1013.25f
+        val floorPressure = 1013.33f // +0.08 hPa => ~0.67m lower elevation (floor cue)
+
+        // 1. Calibrate standing upright inside trouser pocket
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                pressureHpa = standingPressure,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(classifier.status.isCalibrated)
+        assertEquals(1, classifier.status.calibrationEpoch)
+
+        repeat(2) { rakatIdx ->
+            // Standing Qiyam (0 deg)
+            t = feedWindow(classifier, session, t, 1_000L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(0f),
+                    pressureHpa = standingPressure,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Ruku (30 deg thigh angle)
+            t = feedWindow(classifier, session, t, 1_000L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(30f),
+                    pressureHpa = standingPressure + 0.02f,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Brief upright recovery before Sajda
+            t = feedWindow(classifier, session, t, 800L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(0f),
+                    pressureHpa = standingPressure,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Deep horizontal-thigh Sajda 1 (80 deg with floor pressure drop)
+            t = feedWindow(classifier, session, t, 1_600L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(80f),
+                    pressureHpa = floorPressure,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            assertEquals(Posture.SAJDA, session.state.value.posture, "Rakat ${rakatIdx + 1} Sajda 1 must classify as SAJDA at 80 deg")
+
+            // Seated Jalsa (95 deg) held for 1.8s — stationary Jalsa must NOT misfire into Sajda 2
+            t = feedWindow(classifier, session, t, 1_800L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(95f),
+                    pressureHpa = floorPressure,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            assertEquals(Posture.JALSA, session.state.value.posture, "Rakat ${rakatIdx + 1} seated Jalsa at 95 deg must stay JALSA")
+            assertEquals(1, session.state.value.counter.sajdasInCurrent, "Stationary Jalsa at 95 deg must not double-count Sajda")
+
+            // Deep horizontal-thigh Sajda 2 (80 deg, >= 10 deg below 95 deg Jalsa peak + floor cue)
+            t = feedWindow(classifier, session, t, 1_600L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(80f),
+                    pressureHpa = floorPressure,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            assertEquals(Posture.SAJDA, session.state.value.posture, "Rakat ${rakatIdx + 1} Sajda 2 must classify as SAJDA at 80 deg")
+
+            // Seated Jalsa after Sajda 2 (95 deg)
+            t = feedWindow(classifier, session, t, 1_400L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(95f),
+                    pressureHpa = floorPressure,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Stand back up to Qiyam (0 deg, standing pressure restored)
+            t = feedWindow(classifier, session, t, 1_200L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(0f),
+                    pressureHpa = standingPressure,
+                    proximityNear = true,
+                    lightLux = 0f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            assertEquals(rakatIdx + 1, session.state.value.counter.completed)
+        }
+        assertEquals(2, session.state.value.counter.completed)
+        assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
+    }
+
+    @Test
+    fun pocketOutsideCalibrationReanchorsInsidePocketAndIncrementsEpoch() {
+        val classifier = SensorFusionPostureClassifier(TrackingMode.POCKET_CHEST)
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+        var t = 1_000L
+
+        // 1. Initial calibration completes while handheld OUTSIDE the pocket (40 deg hand viewing angle, bright light)
+        val handheldG = gravityAtTilt(40f)
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = handheldG,
+                pressureHpa = 1013.10f,
+                proximityNear = false,
+                lightLux = 240f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(classifier.status.isCalibrated)
+        assertEquals(1, classifier.status.calibrationEpoch, "Initial calibration must bump epoch to 1")
+        assertFalse(classifier.status.isPhoneEnclosed)
+
+        // 2. Slip phone into shirt pocket (0 deg upright inside pocket, proximity near + dark + subtle living motion)
+        val pocketUprightG = gravityAtTilt(0f)
+        t = feedWindow(classifier, session, t, 900L) { ts ->
+            SensorSnapshot(
+                gravity = pocketUprightG,
+                linearAccel = Vec3(0.05f, 0.02f, 0.01f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(classifier.status.isPhoneEnclosed)
+        assertEquals(2, classifier.status.calibrationEpoch, "Placing phone inside pocket must re-anchor baseline and bump epoch to 2")
+
+        // 3. Subsequent steady ticks inside pocket stay anchored at ~0 deg and do NOT increment epoch again
+        t = feedWindow(classifier, session, t, 1_000L) { ts ->
+            SensorSnapshot(
+                gravity = pocketUprightG,
+                linearAccel = Vec3(0.05f, 0.02f, 0.01f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(2, classifier.status.calibrationEpoch, "Re-anchor must happen once per calibration cycle")
+        assertTrue(classifier.status.tiltFromBaselineDeg < 3f, "Tilt relative to new inside-pocket baseline should be near 0 deg")
+    }
+
+    @Test
+    fun pocketEnclosureDetectorCachesSteadyStateResultWithoutReallocating() {
+        val detector = PocketEnclosureDetector()
+        val snap1 = SensorSnapshot(
+            gravity = Vec3(0.2f, 9.75f, 0.5f),
+            linearAccel = Vec3(0.06f, 0.02f, 0.01f),
+            proximityNear = true,
+            lightLux = 0f,
+            capabilities = allCaps,
+            timestampMs = 1_000L,
+        )
+        val r1 = detector.evaluate(snap1)
+        val r2 = detector.evaluate(snap1.copy(timestampMs = 1_045L))
+        assertTrue(r1.isInPocket)
+        assertTrue(r1.matchedSignals.size >= 3)
+        assertTrue(r1.summary.isNotBlank())
+        assertTrue(r1 === r2, "Steady-state 22 Hz ticks must reuse cached PocketDetectionResult without allocations")
     }
 }

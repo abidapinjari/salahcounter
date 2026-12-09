@@ -83,6 +83,7 @@ import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.InAppReviewTracker
 import com.namazcounter.platform.PlatformStoreActions
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import com.namazcounter.domain.MatchStatus
@@ -152,9 +153,10 @@ fun App() {
             }
 
             // Active prayer sessions always take priority so Settings is never opened over a running session.
+            val activePrayer = selected
             val route = when {
                 !onboarded -> AppRoute.Onboarding
-                selected != null -> AppRoute.Session(selected!!, selectedMasbuqOffset)
+                activePrayer != null -> AppRoute.Session(activePrayer, selectedMasbuqOffset)
                 showSettings -> AppRoute.Settings
                 else -> AppRoute.Picker
             }
@@ -298,9 +300,12 @@ private fun PrayerPickerScreen(
         enabled = showPickerSensorDebug,
         keepAliveWhenLocked = false,
         onSample = { snap ->
+            if (!showPickerSensorDebug) return@SensorStreamEffect
             pickerSnapshot = snap
             val pocket = pickerPocketDetector.evaluate(snap)
-            pickerPocketResult = pocket
+            if (pocket != pickerPocketResult) {
+                pickerPocketResult = pocket
+            }
             if (pocket.isInPocket != pickerLastPocket) {
                 pickerLastPocket = pocket.isInPocket
                 pickerLogs = pickerLogBuffer.add("POCKET", pocket.summary, snap.timestampMs)
@@ -1387,17 +1392,27 @@ private fun SessionScreen(
             )
         )
     }
+    val latestSnapshotRef = remember(session) { arrayOfNulls<SensorSnapshot>(1) }
+    var latestSensorHealth by remember(session) { mutableStateOf(initialSensorHealth) }
     var latestSnapshot by remember(session) { mutableStateOf<SensorSnapshot?>(null) }
     val debugLogBuffer = remember(session, trackingMode) { SensorDebugLogBuffer(maxEntries = 60) }
     var debugLogs by remember(session, trackingMode) { mutableStateOf<List<SensorDebugLogEntry>>(emptyList()) }
     var showSensorDebug by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(showSensorDebug) {
+        if (showSensorDebug) {
+            latestSnapshot = latestSnapshotRef[0]
+            if (!trackingMode.usesCamera) {
+                sensorStatus = sensorClassifier.status
+            }
+        }
+    }
     var lastLoggedGuardReason by remember(session) { mutableStateOf(CameraGuardReason.CLEAR) }
     var lastLoggedPocketIn by remember(session, trackingMode) { mutableStateOf(false) }
     var lastLoggedHealthWarn by remember(session, trackingMode) { mutableStateOf<String?>(null) }
 
     var pocketShieldActive by remember(session, trackingMode) { mutableStateOf(false) }
     var manuallyUnlockedAt by remember(session, trackingMode) { mutableStateOf(0L) }
-    var wasCalibrated by remember(session, trackingMode) { mutableStateOf(false) }
+    var lastCalibrationEpoch by remember(session, trackingMode) { mutableStateOf(0) }
 
     fun hasUnsavedMeaningfulWork(): Boolean {
         val currentCompleted = session.state.value.counter.completed
@@ -1517,7 +1532,8 @@ private fun SessionScreen(
                                 "Prayer target completed ✓"
                             } else {
                                 "${trackingMode.shortLabel} • Tracking active"
-                            }
+                            },
+                            immediate = true,
                         )
                     }
                 }
@@ -1650,11 +1666,15 @@ private fun SessionScreen(
         }
     )
 
-    // Keep screen awake ONLY during active, unshielded Camera & Prayer Mat sessions while letting
-    // Pocket mode and dim shield release keep-screen-on cleanly for battery conservation.
+    // Keep screen awake during active unshielded Camera & Prayer Mat sessions, and on iOS during
+    // active Pocket sessions (behind the pure-black OLED shield) so auto-lock never freezes CoreMotion.
     KeepScreenAwakeEffect(
-        enabled = !state.paused && !pocketShieldActive &&
-            (trackingMode == TrackingMode.CAMERA || trackingMode == TrackingMode.PRAYER_MAT)
+        enabled = shouldKeepScreenAwakeForSession(
+            isPaused = state.paused,
+            isPocketMode = trackingMode.isPocket,
+            isCameraOrMatMode = trackingMode == TrackingMode.CAMERA || trackingMode == TrackingMode.PRAYER_MAT,
+            pocketShieldActive = pocketShieldActive,
+        )
     )
 
     // Real-time hardware multi-sensor stream (Foreground Service + WakeLock in Pocket / Prayer Mat modes)
@@ -1663,10 +1683,18 @@ private fun SessionScreen(
         keepAliveWhenLocked = !trackingMode.usesCamera,
         sessionLabel = "${prayer.name} • ${trackingMode.shortLabel}",
         onSample = { snapshot ->
-            latestSnapshot = snapshot
+            latestSnapshotRef[0] = snapshot
+            if (snapshot.health != latestSensorHealth) {
+                latestSensorHealth = snapshot.health
+            }
+            if (showSensorDebug) {
+                latestSnapshot = snapshot
+            }
             if (trackingMode.usesCamera) {
                 val updatedGuard = cameraGuard.onSensorSample(snapshot)
-                guardState = updatedGuard
+                if (showSensorDebug || updatedGuard != guardState) {
+                    guardState = updatedGuard
+                }
                 if (updatedGuard.reason != lastLoggedGuardReason) {
                     lastLoggedGuardReason = updatedGuard.reason
                     debugLogs = debugLogBuffer.add(
@@ -1688,26 +1716,38 @@ private fun SessionScreen(
                     session.holdForContextGuard()
                 }
             } else {
-                val rawPosture = sensorClassifier.process(snapshot)
+                val rawPosture = sensorClassifier.process(snapshot, buildDebugHint = showSensorDebug)
                 val updatedStatus = sensorClassifier.status
-                sensorStatus = updatedStatus
+                if (shouldEmitSensorStatus(sensorStatus, updatedStatus, showSensorDebug, pocketShieldActive)) {
+                    sensorStatus = updatedStatus
+                }
 
-                // Synchronous calibration haptic & lock-screen notification (fires even when screen is locked!)
-                if (updatedStatus.isCalibrated && !wasCalibrated) {
-                    wasCalibrated = true
+                // Synchronous calibration & inside-pocket re-anchor haptic + lock-screen notification
+                if (updatedStatus.isCalibrated && updatedStatus.calibrationEpoch > lastCalibrationEpoch) {
+                    val isReanchor = lastCalibrationEpoch > 0
+                    lastCalibrationEpoch = updatedStatus.calibrationEpoch
                     PlatformFeedback.calibrated()
                     debugLogs = debugLogBuffer.add(
                         category = "CALIB",
-                        message = "${trackingMode.shortLabel} baseline locked (${updatedStatus.activeSensorCount} sensors)",
+                        message = if (isReanchor) {
+                            "Pocket baseline re-anchored"
+                        } else {
+                            "${trackingMode.shortLabel} baseline locked (${updatedStatus.activeSensorCount} sensors)"
+                        },
                         timestampMs = snapshot.timestampMs
                     )
                     val cnt = session.state.value.counter
                     updateLockScreenSensorStatus(
-                        title = "${prayer.name} • ${cnt.completed}/${cnt.target} Rakats",
-                        detail = "${trackingMode.shortLabel} calibrated • Listening for postures"
+                        title = "${currentHistoryPrayerName()} • ${cnt.completed}/${cnt.target} Rakats",
+                        detail = if (isReanchor) {
+                            "${trackingMode.shortLabel} re-anchored • Listening for postures"
+                        } else {
+                            "${trackingMode.shortLabel} calibrated • Listening for postures"
+                        },
+                        immediate = true,
                     )
-                } else if (!updatedStatus.isCalibrated && wasCalibrated) {
-                    wasCalibrated = false
+                } else if (!updatedStatus.isCalibrated && updatedStatus.calibrationEpoch == 0 && lastCalibrationEpoch != 0) {
+                    lastCalibrationEpoch = 0
                 }
 
                 if (updatedStatus.isPhoneEnclosed != lastLoggedPocketIn) {
@@ -1734,14 +1774,14 @@ private fun SessionScreen(
                     isSensorReady = updatedStatus.isCalibrated && !updatedStatus.isWalkingRejected && !updatedStatus.isModeBlocked,
                     signalQuality = updatedStatus.signalQuality,
                 )
-                // Auto-engage dim OLED touch-lock once phone is safely calibrated inside the pocket
+                // Auto-engage pure-black OLED touch-lock once phone is safely calibrated inside the pocket
                 if (
                     trackingMode.isPocket &&
                     !pocketShieldActive &&
                     !showSensorDebug &&
                     updatedStatus.isCalibrated &&
                     updatedStatus.isPhoneEnclosed &&
-                    (snapshot.timestampMs - manuallyUnlockedAt > 4000L)
+                    (snapshot.timestampMs - manuallyUnlockedAt > 8000L)
                 ) {
                     pocketShieldActive = true
                 }
@@ -1767,13 +1807,14 @@ private fun SessionScreen(
 
         val onRecalibrateSensors: () -> Unit = {
             sensorClassifier.reset()
-            wasCalibrated = false
+            lastCalibrationEpoch = 0
+            val currentHealth = latestSensorHealth
             sensorStatus = SensorEngineStatus(
                 mode = trackingMode,
-                activeSensorCount = (latestSnapshot?.health ?: initialSensorHealth).usableCount,
-                sensorHealth = latestSnapshot?.health ?: initialSensorHealth,
-                healthWarning = (latestSnapshot?.health ?: initialSensorHealth).warningForMode(trackingMode),
-                isModeBlocked = (latestSnapshot?.health ?: initialSensorHealth).isModeBlocked(trackingMode),
+                activeSensorCount = currentHealth.usableCount,
+                sensorHealth = currentHealth,
+                healthWarning = currentHealth.warningForMode(trackingMode),
+                isModeBlocked = currentHealth.isModeBlocked(trackingMode),
             )
             session.holdForContextGuard()
             debugLogs = debugLogBuffer.add("CALIB", "Manual recalibration started", currentTimeMillis())
@@ -2080,7 +2121,7 @@ private fun SessionScreen(
                         }
                     )
                     if (!guardState.isBlockingCounting) {
-                        val camHealth = latestSnapshot?.health ?: initialSensorHealth
+                        val camHealth = latestSensorHealth
                         val camHealthWarning = camHealth.warningForMode(TrackingMode.CAMERA)
                         if (camHealthWarning != null) {
                             SensorHealthBanner(
@@ -2542,8 +2583,8 @@ private fun SessionScreen(
                                 worshipperTracker.reset()
                                 trackState = MultiPersonTrackState()
                                 sensorClassifier.reset()
-                                wasCalibrated = false
-                                val currentHealth = latestSnapshot?.health ?: initialSensorHealth
+                                lastCalibrationEpoch = 0
+                                val currentHealth = latestSensorHealth
                                 sensorStatus = SensorEngineStatus(
                                     mode = trackingMode,
                                     activeSensorCount = currentHealth.usableCount,
@@ -2690,7 +2731,7 @@ private fun SessionScreen(
             SensorDebugOverlay(
                 mode = trackingMode,
                 snapshot = latestSnapshot,
-                health = latestSnapshot?.health ?: initialSensorHealth,
+                health = latestSensorHealth,
                 status = if (trackingMode.usesCamera) null else sensorStatus,
                 guardState = if (trackingMode.usesCamera) guardState else null,
                 pocketDetection = if (trackingMode.usesCamera) cameraGuard.pocketDetection else sensorStatus.pocketDetection,
@@ -2961,4 +3002,41 @@ private fun PrayerMonogramBadge(
         )
     }
 }
+
+/**
+ * Gates 22 Hz [SensorEngineStatus] emissions to Compose State so steady postures and the pure-black
+ * pocket shield avoid redundant recompositions while discrete state transitions and live debug views
+ * stay instantaneous.
+ */
+internal fun shouldEmitSensorStatus(
+    current: SensorEngineStatus,
+    updated: SensorEngineStatus,
+    showDebug: Boolean,
+    isShielded: Boolean,
+): Boolean {
+    if (showDebug) return true
+    if (
+        current.mode != updated.mode ||
+        current.isCalibrated != updated.isCalibrated ||
+        current.calibrationEpoch != updated.calibrationEpoch ||
+        current.isWalkingRejected != updated.isWalkingRejected ||
+        current.isPhoneEnclosed != updated.isPhoneEnclosed ||
+        current.isMatFlatAndStill != updated.isMatFlatAndStill ||
+        current.isModeBlocked != updated.isModeBlocked ||
+        current.activeSensorCount != updated.activeSensorCount ||
+        current.healthWarning != updated.healthWarning ||
+        current.statusHint != updated.statusHint ||
+        current.sensorHealth != updated.sensorHealth
+    ) {
+        return true
+    }
+    if (isShielded) return false
+    if (!updated.isCalibrated) {
+        return (updated.calibrationProgress * 50f).toInt() != (current.calibrationProgress * 50f).toInt()
+    }
+    val tiltDeltaDeg = abs(updated.tiltFromBaselineDeg.toInt() - current.tiltFromBaselineDeg.toInt())
+    if (tiltDeltaDeg >= 2) return true
+    return (updated.pocketDetection.confidence * 20f).toInt() != (current.pocketDetection.confidence * 20f).toInt()
+}
+
 

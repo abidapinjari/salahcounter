@@ -97,8 +97,8 @@ class PostureClassifier(
 
         val hasBilateralShoulder = ls != null && rs != null
         val hasBilateralHip = lh != null && rh != null
-        val shoulderWidth = if (hasBilateralShoulder) hypot(ls!!.x - rs!!.x, ls.y - rs.y) else 0f
-        val hipWidth = if (hasBilateralHip) hypot(lh!!.x - rh!!.x, lh.y - rh.y) else 0f
+        val shoulderWidth = if (ls != null && rs != null) hypot(ls.x - rs.x, ls.y - rs.y) else 0f
+        val hipWidth = if (lh != null && rh != null) hypot(lh.x - rh.x, lh.y - rh.y) else 0f
 
         // Detect foreshortened front/back-facing Ruku or Sajda where 2D torso collapses toward 0
         // even though real human bilateral shoulders/hips or 3D Z-lean remain intact.

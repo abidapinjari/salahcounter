@@ -2,10 +2,19 @@ package com.namazcounter.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,11 +51,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -523,7 +534,9 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
         )
     }
     LaunchedEffect(watchState.isSupported) {
-        if (!watchState.isSupported && preferWatch) {
+        if (watchState.isSupported) {
+            PhoneWatchSyncBridge.refreshConnection()
+        } else if (preferWatch) {
             preferWatch = false
             persistOnboardingPrimaryDevice(false)
         }
@@ -608,36 +621,23 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.width(8.dp))
-                    val statusText = when {
-                        !watchState.isSupported -> strings.watchIosPhase8
-                        watchState.isConnected -> strings.watchConnectedPrefix.replace(
-                            "%1",
-                            watchState.connectedNodeName ?: strings.onboardingModeWatch
-                        )
-                        else -> strings.onboardingWatchStatusStandby
-                    }
-                    val statusTint = when {
-                        watchState.isConnected -> AppTheme.AccentEmerald
-                        watchState.isSupported -> AppTheme.SanctuaryGold
-                        else -> AppTheme.TextSecondary
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(statusTint.copy(alpha = if (AppTheme.isDark) 0.16f else 0.12f))
-                            .border(1.dp, statusTint.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                            .testTag("onboarding_v2_watch_status_badge")
-                    ) {
-                        Text(
-                            text = statusText,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusTint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    WatchLiveConnectionStatusChip(
+                        isSupported = watchState.isSupported,
+                        isConnected = watchState.isConnected,
+                        statusText = when {
+                            !watchState.isSupported -> strings.watchIosPhase8
+                            watchState.isConnected -> strings.watchConnectedPrefix.replace(
+                                "%1",
+                                watchState.connectedNodeName ?: strings.onboardingModeWatch
+                            )
+                            else -> strings.onboardingWatchStatusStandby
+                        },
+                        onRefresh = {
+                            if (watchState.isSupported) {
+                                PhoneWatchSyncBridge.refreshConnection()
+                            }
+                        },
+                    )
                 }
 
                 Row(
@@ -671,16 +671,36 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                     )
                 }
 
-                Text(
-                    text = when {
-                        !watchState.isSupported -> strings.watchSyncIosPlanned
-                        preferWatch -> strings.onboardingPrimaryWatchHint
-                        else -> strings.onboardingPrimaryPhoneHint
+                AnimatedContent(
+                    targetState = Pair(watchState.isSupported, preferWatch),
+                    transitionSpec = {
+                        val enterSpec = tween<Float>(
+                            durationMillis = AppTheme.MotionStandardMs,
+                            easing = AppTheme.SubtleEaseInOut,
+                        )
+                        val exitSpec = tween<Float>(
+                            durationMillis = AppTheme.MotionFastMs,
+                            easing = AppTheme.SubtleEaseInOut,
+                        )
+                        (fadeIn(enterSpec) + scaleIn(initialScale = 0.96f, animationSpec = enterSpec))
+                            .togetherWith(fadeOut(exitSpec) + scaleOut(targetScale = 0.98f, animationSpec = exitSpec))
                     },
-                    fontSize = 12.sp,
-                    color = AppTheme.TextSecondary,
-                    lineHeight = 17.sp
-                )
+                    label = "onboarding_primary_device_hint_transition",
+                ) { (supported, watchPreferred) ->
+                    Text(
+                        text = when {
+                            !supported -> strings.watchSyncIosPlanned
+                            watchPreferred -> strings.onboardingPrimaryWatchHint
+                            else -> strings.onboardingPrimaryPhoneHint
+                        },
+                        fontSize = 12.sp,
+                        color = AppTheme.TextSecondary,
+                        lineHeight = 17.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("onboarding_v2_primary_device_hint")
+                    )
+                }
             }
 
             // Card 2: Optional Camera Access
@@ -927,6 +947,119 @@ private fun OnboardingV2SlideScaffold(
 }
 
 @Composable
+private fun WatchLiveConnectionStatusChip(
+    isSupported: Boolean,
+    isConnected: Boolean,
+    statusText: String,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val targetTint = when {
+        isConnected -> AppTheme.AccentEmerald
+        isSupported -> AppTheme.SanctuaryGold
+        else -> AppTheme.TextSecondary
+    }
+    val statusTint by animateColorAsState(
+        targetValue = targetTint,
+        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut),
+        label = "watch_status_tint",
+    )
+    val pulseTransition = rememberInfiniteTransition(label = "watch_status_pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = if (isConnected) 1.75f else if (isSupported) 1.35f else 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (isConnected) 1250 else 1800,
+                easing = FastOutSlowInEasing,
+            ),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "watch_status_dot_scale",
+    )
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = if (isSupported) 0.55f else 0.0f,
+        targetValue = if (isConnected) 0.10f else if (isSupported) 0.16f else 0.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (isConnected) 1250 else 1800,
+                easing = FastOutSlowInEasing,
+            ),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "watch_status_dot_alpha",
+    )
+
+    Box(
+        modifier = modifier
+            .heightIn(min = if (isSupported) 48.dp else 28.dp)
+            .semantics { contentDescription = statusText }
+            .then(
+                if (isSupported) {
+                    Modifier.clickable(role = Role.Button, onClick = onRefresh)
+                } else {
+                    Modifier
+                }
+            )
+            .testTag("onboarding_v2_watch_status_badge"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(statusTint.copy(alpha = if (AppTheme.isDark) 0.16f else 0.12f))
+                .border(1.dp, statusTint.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSupported) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .graphicsLayer {
+                                scaleX = pulseScale
+                                scaleY = pulseScale
+                                alpha = pulseAlpha
+                            }
+                            .clip(CircleShape)
+                            .background(statusTint)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(statusTint)
+                )
+            }
+            AnimatedContent(
+                targetState = statusText,
+                transitionSpec = {
+                    val enterSpec = tween<Float>(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)
+                    (fadeIn(enterSpec) + scaleIn(initialScale = 0.94f, animationSpec = enterSpec))
+                        .togetherWith(fadeOut(enterSpec))
+                },
+                label = "watch_status_label_transition",
+            ) { labelText ->
+                Text(
+                    text = labelText,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusTint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun OnboardingFocusChip(
     text: String,
     isSelected: Boolean,
@@ -936,6 +1069,27 @@ private fun OnboardingFocusChip(
     enabled: Boolean = true,
 ) {
     val activeSelected = enabled && isSelected
+    val chipScale by animateFloatAsState(
+        targetValue = when {
+            !enabled -> 0.97f
+            activeSelected -> 1.02f
+            else -> 0.985f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "focus_chip_scale",
+    )
+    val chipAlpha by animateFloatAsState(
+        targetValue = when {
+            !enabled -> 0.48f
+            activeSelected -> 1.0f
+            else -> 0.84f
+        },
+        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut),
+        label = "focus_chip_alpha",
+    )
     val bgColor by animateColorAsState(
         targetValue = if (activeSelected) {
             AppTheme.SanctuaryTeal.copy(alpha = if (AppTheme.isDark) 0.18f else 0.14f)
@@ -963,12 +1117,24 @@ private fun OnboardingFocusChip(
         animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut),
         label = "focus_chip_label"
     )
+    val dotScale by animateFloatAsState(
+        targetValue = if (activeSelected) 1.2f else 0.9f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "focus_chip_dot_scale",
+    )
 
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
             .testTag(testTag)
-            .alpha(if (enabled) 1f else 0.50f)
+            .graphicsLayer {
+                scaleX = chipScale
+                scaleY = chipScale
+                alpha = chipAlpha
+            }
             .clip(RoundedCornerShape(14.dp))
             .background(bgColor)
             .border(
@@ -987,6 +1153,10 @@ private fun OnboardingFocusChip(
             Box(
                 modifier = Modifier
                     .size(7.dp)
+                    .graphicsLayer {
+                        scaleX = dotScale
+                        scaleY = dotScale
+                    }
                     .clip(CircleShape)
                     .background(
                         when {

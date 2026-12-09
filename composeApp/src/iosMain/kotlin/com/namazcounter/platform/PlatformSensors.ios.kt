@@ -11,6 +11,9 @@ import com.namazcounter.domain.SensorSnapshot
 import com.namazcounter.domain.Vec3
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
+import platform.CoreMotion.CMAltimeter
+import platform.CoreMotion.CMAuthorizationStatusDenied
+import platform.CoreMotion.CMAuthorizationStatusRestricted
 import platform.CoreMotion.CMMotionManager
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSThread
@@ -18,6 +21,15 @@ import platform.UIKit.UIDevice
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import kotlin.math.PI
+
+private const val IOS_REFERENCE_SEA_LEVEL_HPA = 1013.25f
+private const val IOS_HPA_PER_METER = 0.12f
+
+private fun isIosAltimeterPermitted(): Boolean {
+    if (!CMAltimeter.isRelativeAltitudeAvailable()) return false
+    val status = CMAltimeter.authorizationStatus()
+    return status != CMAuthorizationStatusDenied && status != CMAuthorizationStatusRestricted
+}
 
 /**
  * Balanced ref-counted controller for `UIDevice.currentDevice.proximityMonitoringEnabled`.
@@ -114,16 +126,21 @@ actual fun SensorStreamEffect(
 
         val hasMotion = motionManager.deviceMotionAvailable
         val hasRawAccel = motionManager.accelerometerAvailable
-        val capabilities = SensorCapabilities(
+        var altimeterActive = isIosAltimeterPermitted()
+        var curPressureHpa: Float? = null
+        val altimeter: CMAltimeter? = if (altimeterActive) CMAltimeter() else null
+
+        fun currentCapabilities(): SensorCapabilities = SensorCapabilities(
             hasGravity = hasMotion || hasRawAccel,
             hasLinearAcceleration = hasMotion || hasRawAccel,
             hasGyroscope = hasMotion,
             hasRotationVector = hasMotion,
             hasProximity = proximityActive,
             hasLight = false,
-            hasBarometer = false,
+            hasBarometer = altimeterActive,
         )
-        val health = SensorHealthReport(
+
+        fun currentHealth(): SensorHealthReport = SensorHealthReport(
             gravity = when {
                 hasMotion -> SensorAvailabilityState.WORKING
                 hasRawAccel -> SensorAvailabilityState.FALLBACK
@@ -138,10 +155,31 @@ actual fun SensorStreamEffect(
             rotationVector = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
             proximity = if (proximityActive) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
             light = SensorAvailabilityState.MISSING,
-            barometer = SensorAvailabilityState.MISSING,
+            barometer = if (altimeterActive) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
         )
 
+        var capabilities = currentCapabilities()
+        var health = currentHealth()
+
         var disposed = false
+        if (altimeter != null) {
+            altimeter.startRelativeAltitudeUpdatesToQueue(NSOperationQueue.mainQueue) { data, error ->
+                if (disposed) return@startRelativeAltitudeUpdatesToQueue
+                if (error != null) {
+                    altimeterActive = false
+                    curPressureHpa = null
+                    capabilities = currentCapabilities()
+                    health = currentHealth()
+                    altimeter.stopRelativeAltitudeUpdates()
+                    return@startRelativeAltitudeUpdatesToQueue
+                }
+                val altitudeMeters = data?.relativeAltitude?.doubleValue?.toFloat() ?: return@startRelativeAltitudeUpdatesToQueue
+                // Decreasing altitude (descending into Sajda) raises synthetic hPa relative to 1013.25
+                // to match SensorFusion's positive downward drop convention ((pressure - baseline) / 0.12f).
+                curPressureHpa = IOS_REFERENCE_SEA_LEVEL_HPA - (altitudeMeters * IOS_HPA_PER_METER)
+            }
+        }
+
         if (hasMotion) {
             motionManager.deviceMotionUpdateInterval = 0.045 // ~22 Hz
             motionManager.startDeviceMotionUpdatesToQueue(NSOperationQueue.mainQueue) { motion, _ ->
@@ -173,7 +211,7 @@ actual fun SensorStreamEffect(
                         gyroscope = gyro,
                         rotationPitchDeg = pitchDeg,
                         rotationRollDeg = rollDeg,
-                        pressureHpa = null,
+                        pressureHpa = curPressureHpa,
                         proximityNear = near,
                         lightLux = null,
                         capabilities = capabilities,
@@ -218,7 +256,7 @@ actual fun SensorStreamEffect(
                         gyroscope = Vec3(),
                         rotationPitchDeg = null,
                         rotationRollDeg = null,
-                        pressureHpa = null,
+                        pressureHpa = curPressureHpa,
                         proximityNear = near,
                         lightLux = null,
                         capabilities = capabilities,
@@ -231,6 +269,7 @@ actual fun SensorStreamEffect(
             latestOnSample(
                 SensorSnapshot(
                     gravity = Vec3(),
+                    pressureHpa = curPressureHpa,
                     capabilities = capabilities,
                     timestampMs = currentTimeMillis(),
                     health = health,
@@ -242,6 +281,7 @@ actual fun SensorStreamEffect(
             disposed = true
             motionManager.stopDeviceMotionUpdates()
             motionManager.stopAccelerometerUpdates()
+            altimeter?.stopRelativeAltitudeUpdates()
             if (keepAliveWhenLocked) {
                 IosProximityMonitor.release()
             }
@@ -249,13 +289,14 @@ actual fun SensorStreamEffect(
     }
 }
 
-actual fun updateLockScreenSensorStatus(title: String, detail: String) = Unit
+actual fun updateLockScreenSensorStatus(title: String, detail: String, immediate: Boolean) = Unit
 
 actual fun probeDeviceSensorHealth(): SensorHealthReport {
     val motionManager = CMMotionManager()
     val hasMotion = motionManager.deviceMotionAvailable
     val hasRawAccel = motionManager.accelerometerAvailable
     val hasProximity = IosProximityMonitor.probeAvailability()
+    val hasBarometer = isIosAltimeterPermitted()
     return SensorHealthReport(
         gravity = when {
             hasMotion -> SensorAvailabilityState.WORKING
@@ -271,6 +312,6 @@ actual fun probeDeviceSensorHealth(): SensorHealthReport {
         rotationVector = if (hasMotion) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
         proximity = if (hasProximity) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
         light = SensorAvailabilityState.MISSING,
-        barometer = SensorAvailabilityState.MISSING,
+        barometer = if (hasBarometer) SensorAvailabilityState.WORKING else SensorAvailabilityState.MISSING,
     )
 }

@@ -375,4 +375,8 @@ object ArabicStrings : AppStrings {
     override val settingsSensorReadinessSummary = "%1/7 حساس جاهز • التبديل التلقائي فعّال"
     override val settingsOfflineBadge = "بدون إنترنت 100%"
     override val settingsCalibrationCoachSubtitle = "تدريب موجه للوضعيات ومعايرة ساعة Wear OS"
+    override val sensorNotifChannelName = "تتبع حساسات الصلاة"
+    override val sensorNotifChannelDesc = "يبقي تتبع الجيب وسجادة الصلاة نشطاً أثناء قفل الشاشة"
+    override val sensorNotifDefaultTitle = "عداد الصلاة • تتبع الحساسات"
+    override val sensorNotifDefaultDetail = "تتبع حركات الصلاة أثناء قفل الشاشة"
 }

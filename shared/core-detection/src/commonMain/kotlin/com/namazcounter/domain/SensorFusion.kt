@@ -70,15 +70,13 @@ data class SensorCapabilities(
     val hasBarometer: Boolean = false,
 ) {
     val activeSensorCount: Int
-        get() = listOf(
-            hasGravity,
-            hasLinearAcceleration,
-            hasGyroscope,
-            hasRotationVector,
-            hasProximity,
-            hasLight,
-            hasBarometer,
-        ).count { it }
+        get() = (if (hasGravity) 1 else 0) +
+            (if (hasLinearAcceleration) 1 else 0) +
+            (if (hasGyroscope) 1 else 0) +
+            (if (hasRotationVector) 1 else 0) +
+            (if (hasProximity) 1 else 0) +
+            (if (hasLight) 1 else 0) +
+            (if (hasBarometer) 1 else 0)
 }
 
 /** Live hardware availability & runtime responsiveness state for each individual sensor. */
@@ -112,15 +110,13 @@ data class SensorHealthReport(
     val barometer: SensorAvailabilityState = SensorAvailabilityState.MISSING,
 ) {
     val usableCount: Int
-        get() = listOf(
-            gravity,
-            linearAcceleration,
-            gyroscope,
-            rotationVector,
-            proximity,
-            light,
-            barometer,
-        ).count { it.isUsable }
+        get() = (if (gravity.isUsable) 1 else 0) +
+            (if (linearAcceleration.isUsable) 1 else 0) +
+            (if (gyroscope.isUsable) 1 else 0) +
+            (if (rotationVector.isUsable) 1 else 0) +
+            (if (proximity.isUsable) 1 else 0) +
+            (if (light.isUsable) 1 else 0) +
+            (if (barometer.isUsable) 1 else 0)
 
     fun items(): List<SensorHealthItem> = listOf(
         SensorHealthItem("gravity", "Gravity / Tilt", gravity, describe(gravity, "3-axis torso & mat tilt")),
@@ -219,6 +215,11 @@ class PocketEnclosureDetector {
     var latest: PocketDetectionResult = PocketDetectionResult()
         private set
 
+    private var lastSignalMask = -1
+    private var lastInPocket = false
+    private var lastPct = -1
+    private var lastLuxLabelInt = -1
+
     fun reset() {
         baselineRoomLux = null
         luxSamples = 0
@@ -226,6 +227,10 @@ class PocketEnclosureDetector {
         lastMotionSpikeMs = -1L
         lastLivingMotionMs = -1L
         enclosedSinceMs = -1L
+        lastSignalMask = -1
+        lastInPocket = false
+        lastPct = -1
+        lastLuxLabelInt = -1
         latest = PocketDetectionResult()
     }
 
@@ -252,14 +257,16 @@ class PocketEnclosureDetector {
 
         var weightedScore = 0f
         var availableWeight = 0f
-        val signals = mutableListOf<String>()
+        var signalMask = 0
+        var signalCount = 0
 
         // Signal 1: Proximity sensor (skin / cloth directly against device) — weight 0.36
         if (snapshot.proximityNear != null) {
             availableWeight += 0.36f
             if (snapshot.proximityNear) {
                 weightedScore += 0.36f
-                signals += "Proximity Near"
+                signalMask = signalMask or BIT_PROX
+                signalCount++
             }
         }
 
@@ -271,11 +278,13 @@ class PocketEnclosureDetector {
             when {
                 lux < 12f || sharpDrop -> {
                     weightedScore += 0.26f
-                    signals += if (sharpDrop) "Darkness Drop (${lux.toInt()} lx)" else "Dark (${lux.toInt()} lx)"
+                    signalMask = signalMask or (if (sharpDrop) BIT_DARK_DROP else BIT_DARK)
+                    signalCount++
                 }
                 lux < 30f -> {
                     weightedScore += 0.14f
-                    signals += "Dim (${lux.toInt()} lx)"
+                    signalMask = signalMask or BIT_DIM
+                    signalCount++
                 }
             }
         }
@@ -287,7 +296,8 @@ class PocketEnclosureDetector {
             when {
                 !snapshot.isFlatFaceUp && !snapshot.isFaceDown -> {
                     weightedScore += 0.20f
-                    signals += "Pocket Angle"
+                    signalMask = signalMask or BIT_ANGLE
+                    signalCount++
                 }
                 snapshot.isFaceDown -> {
                     // Phone can face downward inside loose pocket during Sajda or sitting
@@ -303,7 +313,8 @@ class PocketEnclosureDetector {
             val recentBodyMotion = lastLivingMotionMs >= 0L && (now - lastLivingMotionMs) <= 8_000L
             if (recentBodyMotion) {
                 weightedScore += 0.10f
-                signals += "Body Motion"
+                signalMask = signalMask or BIT_MOTION
+                signalCount++
             } else if (enclosedSinceMs >= 0L) {
                 // Already confirmed in pocket and standing very still in Qiyam
                 weightedScore += 0.05f
@@ -316,15 +327,17 @@ class PocketEnclosureDetector {
             val recentlyInserted = lastMotionSpikeMs >= 0L && (now - lastMotionSpikeMs) <= 5_000L
             if (recentlyInserted && (snapshot.proximityNear == true || (lux != null && lux < 15f))) {
                 weightedScore += 0.08f
-                signals += "Insertion Gesture"
+                signalMask = signalMask or BIT_INSERT
+                signalCount++
             }
         }
 
         // Optional bonus signal when Camera Mode observes an occluded / dark camera frame simultaneously
         var normalized = if (availableWeight > 0.01f) (weightedScore / availableWeight) else 0f
-        if (cameraOccluded && signals.isNotEmpty()) {
+        if (cameraOccluded && signalCount > 0) {
             normalized = (normalized + 0.14f).coerceAtMost(1f)
-            signals += "Lens Occluded"
+            signalMask = signalMask or BIT_OCCLUDED
+            signalCount++
         }
 
         // Hard anti-single-signal & physical veto guards:
@@ -337,7 +350,7 @@ class PocketEnclosureDetector {
         val isInPocket = !brightAmbientVeto &&
             !flatFaceUpVeto &&
             hasEnclosureCore &&
-            signals.size >= 2 &&
+            signalCount >= 2 &&
             normalized >= 0.68f
 
         if (isInPocket) {
@@ -346,20 +359,88 @@ class PocketEnclosureDetector {
             enclosedSinceMs = -1L
         }
 
-        val pct = (normalized * 100f).toInt().coerceIn(0, 100)
-        val summary = when {
-            isInPocket -> "In Pocket ($pct% • ${signals.take(3).joinToString(" + ")})"
-            signals.isNotEmpty() -> "Not in pocket ($pct% • ${signals.take(2).joinToString(", ")})"
-            else -> "Open / Handheld"
+        val clampedConfidence = normalized.coerceIn(0f, 1f)
+        val pct = (clampedConfidence * 100f).toInt().coerceIn(0, 100)
+        val hasLightBit = (signalMask and (BIT_DARK_DROP or BIT_DARK or BIT_DIM)) != 0
+        val luxLabelInt = if (hasLightBit && lux != null) lux.toInt() else -1
+
+        // Steady-state hot-path fast return: zero list/string/result allocations when discrete state is unchanged.
+        if (signalMask == lastSignalMask &&
+            isInPocket == lastInPocket &&
+            pct == lastPct &&
+            luxLabelInt == lastLuxLabelInt
+        ) {
+            return latest
         }
 
+        val signals = buildSignalLabels(signalMask, luxLabelInt)
+        val summary = when {
+            isInPocket -> buildSummary("In Pocket", pct, signals, 3, " + ")
+            signals.isNotEmpty() -> buildSummary("Not in pocket", pct, signals, 2, ", ")
+            else -> SUMMARY_OPEN_HANDHELD
+        }
+
+        lastSignalMask = signalMask
+        lastInPocket = isInPocket
+        lastPct = pct
+        lastLuxLabelInt = luxLabelInt
         latest = PocketDetectionResult(
             isInPocket = isInPocket,
-            confidence = normalized.coerceIn(0f, 1f),
+            confidence = clampedConfidence,
             matchedSignals = signals,
             summary = summary,
         )
         return latest
+    }
+
+    private fun buildSignalLabels(mask: Int, luxInt: Int): List<String> {
+        if (mask == 0) return emptyList()
+        val list = ArrayList<String>(6)
+        if ((mask and BIT_PROX) != 0) list.add(LABEL_PROX)
+        if ((mask and BIT_DARK_DROP) != 0) list.add("Darkness Drop ($luxInt lx)")
+        if ((mask and BIT_DARK) != 0) list.add("Dark ($luxInt lx)")
+        if ((mask and BIT_DIM) != 0) list.add("Dim ($luxInt lx)")
+        if ((mask and BIT_ANGLE) != 0) list.add(LABEL_ANGLE)
+        if ((mask and BIT_MOTION) != 0) list.add(LABEL_MOTION)
+        if ((mask and BIT_INSERT) != 0) list.add(LABEL_INSERT)
+        if ((mask and BIT_OCCLUDED) != 0) list.add(LABEL_OCCLUDED)
+        return list
+    }
+
+    private fun buildSummary(
+        prefix: String,
+        pct: Int,
+        signals: List<String>,
+        maxItems: Int,
+        separator: String,
+    ): String {
+        val sb = StringBuilder(48)
+        sb.append(prefix).append(" (").append(pct).append("% • ")
+        val count = minOf(signals.size, maxItems)
+        for (i in 0 until count) {
+            if (i > 0) sb.append(separator)
+            sb.append(signals[i])
+        }
+        sb.append(')')
+        return sb.toString()
+    }
+
+    private companion object {
+        private const val BIT_PROX = 1 shl 0
+        private const val BIT_DARK_DROP = 1 shl 1
+        private const val BIT_DARK = 1 shl 2
+        private const val BIT_DIM = 1 shl 3
+        private const val BIT_ANGLE = 1 shl 4
+        private const val BIT_MOTION = 1 shl 5
+        private const val BIT_INSERT = 1 shl 6
+        private const val BIT_OCCLUDED = 1 shl 7
+
+        private const val LABEL_PROX = "Proximity Near"
+        private const val LABEL_ANGLE = "Pocket Angle"
+        private const val LABEL_MOTION = "Body Motion"
+        private const val LABEL_INSERT = "Insertion Gesture"
+        private const val LABEL_OCCLUDED = "Lens Occluded"
+        private const val SUMMARY_OPEN_HANDHELD = "Open / Handheld"
     }
 }
 
@@ -694,6 +775,7 @@ class CameraContextGuard(
 data class SensorEngineStatus(
     val mode: TrackingMode = TrackingMode.CAMERA,
     val isCalibrated: Boolean = false,
+    val calibrationEpoch: Int = 0,
     val calibrationProgress: Float = 0f,
     val tiltFromBaselineDeg: Float = 0f,
     val motionEnergy: Float = 0f,
@@ -724,6 +806,16 @@ class SensorFusionPostureClassifier(
     private val sajdaConfirmHoldMs: Long = 700L,
 ) {
     private var calibrationStartMs = -1L
+    private var calibrationEpoch = 0
+    private var calibratedOutsidePocket = false
+    private var reanchorStartMs = -1L
+    private var reanchorGravSumX = 0f
+    private var reanchorGravSumY = 0f
+    private var reanchorGravSumZ = 0f
+    private var reanchorGravSamples = 0
+    private var reanchorPressureSum = 0f
+    private var reanchorPressureSamples = 0
+
     private var gravSumX = 0f
     private var gravSumY = 0f
     private var gravSumZ = 0f
@@ -756,6 +848,8 @@ class SensorFusionPostureClassifier(
     private var postSajda2RiseSeen = false
     private var hadSeatedJalsaAfterSajda2 = false
     private var lastTrouserSeated = false
+    private var trouserSajdaAnchorTiltDeg = -1f
+    private var trouserJalsaPeakTiltDeg = -1f
 
     // Prayer Mat multi-sensor state
     private var matNearSinceMs = -1L
@@ -766,12 +860,22 @@ class SensorFusionPostureClassifier(
     private var matClearAfterSajda2SinceMs = -1L
     private var matSeatedShadowSeen = false
     private var lastMatLux: Float? = null
+    private var matCalibratedOnce = false
 
     var status: SensorEngineStatus = SensorEngineStatus(mode = mode)
         private set
 
     fun reset() {
         calibrationStartMs = -1L
+        calibrationEpoch = 0
+        calibratedOutsidePocket = false
+        reanchorStartMs = -1L
+        reanchorGravSumX = 0f
+        reanchorGravSumY = 0f
+        reanchorGravSumZ = 0f
+        reanchorGravSamples = 0
+        reanchorPressureSum = 0f
+        reanchorPressureSamples = 0
         gravSumX = 0f
         gravSumY = 0f
         gravSumZ = 0f
@@ -799,6 +903,8 @@ class SensorFusionPostureClassifier(
         postSajda2RiseSeen = false
         hadSeatedJalsaAfterSajda2 = false
         lastTrouserSeated = false
+        trouserSajdaAnchorTiltDeg = -1f
+        trouserJalsaPeakTiltDeg = -1f
         matNearSinceMs = -1L
         matInSajda = false
         matInShadowDip = false
@@ -807,11 +913,16 @@ class SensorFusionPostureClassifier(
         matClearAfterSajda2SinceMs = -1L
         matSeatedShadowSeen = false
         lastMatLux = null
+        matCalibratedOnce = false
         status = SensorEngineStatus(mode = mode)
     }
 
-    /** Processes one [SensorSnapshot] and returns the raw inferred [Posture]. */
-    fun process(snapshot: SensorSnapshot): Posture {
+    /**
+     * Processes one [SensorSnapshot] and returns the raw inferred [Posture].
+     * Set [buildDebugHint] to true only while a live diagnostics sheet is open so hot-path
+     * ticks avoid per-frame string interpolation allocations.
+     */
+    fun process(snapshot: SensorSnapshot, buildDebugHint: Boolean = false): Posture {
         val now = snapshot.timestampMs
         val linMag = snapshot.linearAccel.magnitude()
         val gyroMag = snapshot.gyroscope.magnitude()
@@ -837,7 +948,7 @@ class SensorFusionPostureClassifier(
         return when (mode) {
             TrackingMode.PRAYER_MAT -> processPrayerMat(snapshot, g, linMag, gyroMag, now)
             TrackingMode.POCKET_CHEST, TrackingMode.POCKET_TROUSER ->
-                processPocket(snapshot, g, linMag, gyroMag, now, deltaMs)
+                processPocket(snapshot, g, linMag, gyroMag, now, deltaMs, buildDebugHint)
             TrackingMode.CAMERA -> Posture.UNKNOWN
         }
     }
@@ -849,6 +960,7 @@ class SensorFusionPostureClassifier(
         gyroMag: Float,
         nowMs: Long,
         deltaMs: Long,
+        buildDebugHint: Boolean,
     ): Posture {
         val health = snapshot.health
         val activeSensors = health.usableCount
@@ -860,6 +972,7 @@ class SensorFusionPostureClassifier(
             status = SensorEngineStatus(
                 mode = mode,
                 isCalibrated = false,
+                calibrationEpoch = calibrationEpoch,
                 calibrationProgress = 0f,
                 motionEnergy = smoothedLinMag,
                 isPhoneEnclosed = pocket.isInPocket,
@@ -868,7 +981,7 @@ class SensorFusionPostureClassifier(
                 sensorHealth = health,
                 healthWarning = warning,
                 isModeBlocked = true,
-                statusHint = warning ?: "Required motion sensor unavailable",
+                statusHint = warning ?: HINT_MOTION_UNAVAILABLE,
             )
             return Posture.UNKNOWN
         }
@@ -884,6 +997,7 @@ class SensorFusionPostureClassifier(
                 status = SensorEngineStatus(
                     mode = mode,
                     isCalibrated = false,
+                    calibrationEpoch = calibrationEpoch,
                     calibrationProgress = 0f,
                     motionEnergy = smoothedLinMag,
                     isPhoneEnclosed = pocket.isInPocket,
@@ -891,7 +1005,7 @@ class SensorFusionPostureClassifier(
                     activeSensorCount = activeSensors,
                     sensorHealth = health,
                     healthWarning = warning,
-                    statusHint = "Place phone in pocket & stand still (Qiyam)",
+                    statusHint = HINT_PLACE_IN_POCKET,
                 )
                 return Posture.UNKNOWN
             }
@@ -917,16 +1031,19 @@ class SensorFusionPostureClassifier(
                 if (pressureSamples > 0) {
                     baselinePressureHpa = pressureSum / pressureSamples
                 }
+                calibratedOutsidePocket = !pocket.isInPocket
+                calibrationEpoch += 1
                 status = SensorEngineStatus(
                     mode = mode,
                     isCalibrated = true,
+                    calibrationEpoch = calibrationEpoch,
                     calibrationProgress = 1f,
                     isPhoneEnclosed = pocket.isInPocket,
                     pocketDetection = pocket,
                     activeSensorCount = activeSensors,
                     sensorHealth = health,
                     healthWarning = warning,
-                    statusHint = "Calibrated ✓ Safe to lock screen & pray",
+                    statusHint = HINT_CALIBRATED_READY,
                 )
                 return Posture.QIYAM
             }
@@ -934,6 +1051,7 @@ class SensorFusionPostureClassifier(
             status = SensorEngineStatus(
                 mode = mode,
                 isCalibrated = false,
+                calibrationEpoch = calibrationEpoch,
                 calibrationProgress = progress,
                 motionEnergy = smoothedLinMag,
                 isPhoneEnclosed = pocket.isInPocket,
@@ -941,15 +1059,74 @@ class SensorFusionPostureClassifier(
                 activeSensorCount = activeSensors,
                 sensorHealth = health,
                 healthWarning = warning,
-                statusHint = "Calibrating upright Qiyam…",
+                statusHint = HINT_CALIBRATING_QIYAM,
             )
             return Posture.UNKNOWN
         }
 
+        // 1b. Automatic inside-pocket baseline re-anchor if initial calibration finished while handheld
+        // before the worshipper slipped the phone into their pocket.
+        if (calibratedOutsidePocket && pocket.isInPocket && sajdasObservedInCycle == 0 && !inSajdaNow) {
+            val isSteady = gyroMag < 1.1f && linMag < 2.2f && smoothedG.magnitude() > 5f
+            if (isSteady) {
+                if (reanchorStartMs < 0L) reanchorStartMs = nowMs
+                val reanchorElapsed = (nowMs - reanchorStartMs).coerceAtLeast(0L)
+                // Allow smoothedGravity EMA to converge after slipping phone into pocket before averaging
+                if (reanchorElapsed >= POCKET_REANCHOR_SETTLE_MS) {
+                    reanchorGravSumX += smoothedG.x
+                    reanchorGravSumY += smoothedG.y
+                    reanchorGravSumZ += smoothedG.z
+                    reanchorGravSamples++
+                    snapshot.pressureHpa?.let {
+                        reanchorPressureSum += it
+                        reanchorPressureSamples++
+                    }
+                }
+                if (reanchorElapsed >= POCKET_REANCHOR_HOLD_MS && reanchorGravSamples > 0) {
+                    baselineGravity = Vec3(
+                        reanchorGravSumX / reanchorGravSamples,
+                        reanchorGravSumY / reanchorGravSamples,
+                        reanchorGravSumZ / reanchorGravSamples,
+                    ).normalized()
+                    if (reanchorPressureSamples > 0) {
+                        baselinePressureHpa = reanchorPressureSum / reanchorPressureSamples
+                    }
+                    calibratedOutsidePocket = false
+                    reanchorStartMs = -1L
+                    reanchorGravSumX = 0f; reanchorGravSumY = 0f; reanchorGravSumZ = 0f; reanchorGravSamples = 0
+                    reanchorPressureSum = 0f; reanchorPressureSamples = 0
+                    calibrationEpoch += 1
+                    status = SensorEngineStatus(
+                        mode = mode,
+                        isCalibrated = true,
+                        calibrationEpoch = calibrationEpoch,
+                        calibrationProgress = 1f,
+                        tiltFromBaselineDeg = 0f,
+                        motionEnergy = smoothedLinMag,
+                        baroDropMeters = 0f,
+                        isWalkingRejected = false,
+                        isPhoneEnclosed = true,
+                        pocketDetection = pocket,
+                        activeSensorCount = activeSensors,
+                        sensorHealth = health,
+                        healthWarning = warning,
+                        statusHint = HINT_REANCHORED_READY,
+                        signalQuality = 1f,
+                    )
+                    return Posture.QIYAM
+                }
+            } else {
+                reanchorStartMs = -1L
+                reanchorGravSumX = 0f; reanchorGravSumY = 0f; reanchorGravSumZ = 0f; reanchorGravSamples = 0
+                reanchorPressureSum = 0f; reanchorPressureSamples = 0
+            }
+        }
+
         // 2. Compute fused biomechanical features
-        val tiltDeg = smoothedG.angleDegreesTo(baseG)
+        val activeBaseG = baselineGravity ?: baseG
+        val tiltDeg = smoothedG.angleDegreesTo(activeBaseG)
         // World-vertical acceleration along calibrated gravity vector (positive = accelerating downward)
-        val accelAlongGravity = snapshot.linearAccel.dot(baseG)
+        val accelAlongGravity = snapshot.linearAccel.dot(activeBaseG)
         if (accelAlongGravity > 1.8f) {
             lastDownwardImpulseAt = nowMs
         }
@@ -957,11 +1134,13 @@ class SensorFusionPostureClassifier(
 
         // Optional barometric altitude drop (at sea level, +0.12 hPa ≈ 1 meter lower).
         // If the slow environmental barometer emits its first reading after calibration, latch it while upright.
-        if (baselinePressureHpa == null && snapshot.pressureHpa != null && tiltDeg <= 20f && smoothedLinMag < 1.2f) {
-            baselinePressureHpa = snapshot.pressureHpa
+        val pressureHpa = snapshot.pressureHpa
+        if (baselinePressureHpa == null && pressureHpa != null && tiltDeg <= 20f && smoothedLinMag < 1.2f) {
+            baselinePressureHpa = pressureHpa
         }
-        val baroDropMeters = if (snapshot.pressureHpa != null && baselinePressureHpa != null) {
-            ((snapshot.pressureHpa - baselinePressureHpa!!) / 0.12f).coerceIn(-2f, 3f)
+        val basePressure = baselinePressureHpa
+        val baroDropMeters = if (pressureHpa != null && basePressure != null) {
+            ((pressureHpa - basePressure) / 0.12f).coerceIn(-2f, 3f)
         } else {
             0f
         }
@@ -972,6 +1151,7 @@ class SensorFusionPostureClassifier(
             status = SensorEngineStatus(
                 mode = mode,
                 isCalibrated = true,
+                calibrationEpoch = calibrationEpoch,
                 calibrationProgress = 1f,
                 tiltFromBaselineDeg = tiltDeg,
                 motionEnergy = smoothedLinMag,
@@ -982,12 +1162,12 @@ class SensorFusionPostureClassifier(
                 activeSensorCount = activeSensors,
                 sensorHealth = health,
                 healthWarning = warning,
-                statusHint = "Movement detected — waiting to settle",
+                statusHint = HINT_WALKING_WAIT,
             )
             return Posture.UNKNOWN
         }
 
-        val hasBaroNow = snapshot.pressureHpa != null && baselinePressureHpa != null
+        val hasBaroNow = pressureHpa != null && basePressure != null
         val posture = if (mode == TrackingMode.POCKET_CHEST) {
             classifyChestPocket(
                 tiltDeg = tiltDeg,
@@ -1019,9 +1199,18 @@ class SensorFusionPostureClassifier(
             recentDownwardDrop = recentDownwardDrop,
         )
 
+        val hint = if (buildDebugHint) {
+            "${pocket.summary} • ${tiltDeg.toInt()}° tilt"
+        } else if (pocket.isInPocket) {
+            HINT_IN_POCKET_ACTIVE
+        } else {
+            HINT_TRACKING_ACTIVE
+        }
+
         status = SensorEngineStatus(
             mode = mode,
             isCalibrated = true,
+            calibrationEpoch = calibrationEpoch,
             calibrationProgress = 1f,
             tiltFromBaselineDeg = tiltDeg,
             motionEnergy = smoothedLinMag,
@@ -1032,7 +1221,7 @@ class SensorFusionPostureClassifier(
             activeSensorCount = activeSensors,
             sensorHealth = health,
             healthWarning = warning,
-            statusHint = "${pocket.summary} • ${tiltDeg.toInt()}° tilt",
+            statusHint = hint,
             signalQuality = fusionQuality,
         )
         return posture
@@ -1203,11 +1392,28 @@ class SensorFusionPostureClassifier(
         // In a trouser pocket:
         // - Standing Qiyam: thigh vertical (<= 22°)
         // - Ruku: slight thigh angle (~23°..38°) before prostration
-        // - Sajda (kneeling, hips lifted): thigh angled (~42°..72° or >= 112°, boosted by baro/drop cue)
-        // - Jalsa / Tashahhud (sitting on heels): thigh horizontal (~76°..110°, hysteresis 72°..112°)
-        val isSajda = (tiltDeg in 42f..72f) ||
+        // - Sajda (kneeling, hips lifted): typically ~42°..72° (or >= 112°), or deep horizontal thigh
+        //   (~74°..95°) when corroborated by floor elevation/drop cue; Sajda 2 after deep horizontal
+        //   Sajda 1 re-enters when thigh dips >= 10° below seated Jalsa peak tilt with floor cue.
+        // - Jalsa / Tashahhud (sitting on heels): thigh horizontal (~76°..110°, or >= anchor + 10°).
+        val floorCue = baroDropMeters >= 0.45f || recentDownwardDrop
+        val normalSajdaAngle = (tiltDeg in 42f..72f) ||
             tiltDeg >= 112f ||
-            ((baroDropMeters >= 0.45f || recentDownwardDrop) && tiltDeg in 38f..74f)
+            (floorCue && tiltDeg in 38f..74f)
+        val deepHorizontalSajda1 = floorCue &&
+            !lastTrouserSeated &&
+            sajdasObservedInCycle == 0 &&
+            tiltDeg in 74f..95f
+        val holdingDeepHorizontalSajda = inSajdaNow &&
+            trouserSajdaAnchorTiltDeg >= 72f &&
+            tiltDeg in 38f..(trouserSajdaAnchorTiltDeg + DEEP_SAJDA_HOLD_MARGIN_DEG)
+        val sajda2FromSeated = sajdasObservedInCycle == 1 &&
+            !inSajdaNow &&
+            trouserSajdaAnchorTiltDeg >= 72f &&
+            trouserJalsaPeakTiltDeg >= 86f &&
+            floorCue &&
+            tiltDeg in 38f..(trouserJalsaPeakTiltDeg - DEEP_SAJDA_REL_DROP_DEG)
+        val isSajda = normalSajdaAngle || deepHorizontalSajda1 || holdingDeepHorizontalSajda || sajda2FromSeated
 
         if (isSajda) {
             lastTrouserSeated = false
@@ -1218,6 +1424,10 @@ class SensorFusionPostureClassifier(
             if (!inSajdaNow && jalsaGapSatisfied && (nowMs - sajdaSinceMs) >= sajdaConfirmHoldMs) {
                 inSajdaNow = true
                 sajdasObservedInCycle = (sajdasObservedInCycle + 1).coerceAtMost(2)
+                if (sajdasObservedInCycle == 1) {
+                    trouserSajdaAnchorTiltDeg = tiltDeg
+                    trouserJalsaPeakTiltDeg = -1f
+                }
                 uprightAfterSajda2SinceMs = -1L
                 hadSeatedJalsaAfterSajda2 = false
             }
@@ -1225,17 +1435,25 @@ class SensorFusionPostureClassifier(
         }
         sajdaSinceMs = -1L
 
-        val isSeatedHorizontal = if (lastTrouserSeated) {
-            tiltDeg in 72f..112f
-        } else {
-            tiltDeg in 76f..110f
+        val seatMinDeg = when {
+            trouserSajdaAnchorTiltDeg >= 72f -> (trouserSajdaAnchorTiltDeg + DEEP_SAJDA_REL_DROP_DEG).coerceAtLeast(86f)
+            lastTrouserSeated -> 73f
+            else -> 76f
         }
+        val isSeatedHorizontal = tiltDeg in seatMinDeg..115f
         if (isSeatedHorizontal) {
             lastTrouserSeated = true
             if (inSajdaNow) {
                 inSajdaNow = false
                 if (sajdasObservedInCycle == 1) {
                     sajda1ExitedAtMs = nowMs
+                }
+            }
+            if (sajdasObservedInCycle >= 1) {
+                trouserJalsaPeakTiltDeg = if (trouserJalsaPeakTiltDeg < 0f) {
+                    tiltDeg
+                } else {
+                    maxOf(trouserJalsaPeakTiltDeg, tiltDeg)
                 }
             }
             if (sajdasObservedInCycle >= 2) {
@@ -1262,6 +1480,8 @@ class SensorFusionPostureClassifier(
                     sajda1ExitedAtMs = -1L
                     uprightAfterSajda2SinceMs = -1L
                     hadSeatedJalsaAfterSajda2 = false
+                    trouserSajdaAnchorTiltDeg = -1f
+                    trouserJalsaPeakTiltDeg = -1f
                     return Posture.QIYAM
                 }
                 if (uprightAfterSajda2SinceMs < 0L) {
@@ -1273,11 +1493,15 @@ class SensorFusionPostureClassifier(
                     sajdasObservedInCycle = 0
                     sajda1ExitedAtMs = -1L
                     uprightAfterSajda2SinceMs = -1L
+                    trouserSajdaAnchorTiltDeg = -1f
+                    trouserJalsaPeakTiltDeg = -1f
                     return Posture.QIYAM
                 }
             }
             sajdasObservedInCycle = 0
             sajda1ExitedAtMs = -1L
+            trouserSajdaAnchorTiltDeg = -1f
+            trouserJalsaPeakTiltDeg = -1f
             return Posture.QIYAM
         }
 
@@ -1306,6 +1530,7 @@ class SensorFusionPostureClassifier(
             status = SensorEngineStatus(
                 mode = mode,
                 isCalibrated = false,
+                calibrationEpoch = calibrationEpoch,
                 calibrationProgress = 0f,
                 motionEnergy = smoothedLinMag,
                 isMatFlatAndStill = false,
@@ -1313,7 +1538,7 @@ class SensorFusionPostureClassifier(
                 sensorHealth = health,
                 healthWarning = warning,
                 isModeBlocked = true,
-                statusHint = warning ?: "Required Prayer Mat sensors unavailable",
+                statusHint = warning ?: HINT_MAT_UNAVAILABLE,
                 signalQuality = 0f,
             )
             return Posture.UNKNOWN
@@ -1328,16 +1553,22 @@ class SensorFusionPostureClassifier(
             status = SensorEngineStatus(
                 mode = mode,
                 isCalibrated = false,
+                calibrationEpoch = calibrationEpoch,
                 calibrationProgress = 0f,
                 motionEnergy = smoothedLinMag,
                 isMatFlatAndStill = false,
                 activeSensorCount = activeSensors,
                 sensorHealth = health,
                 healthWarning = warning,
-                statusHint = if (!isFlat) "Place phone flat face-up at top of prayer mat" else "Keep phone still on prayer mat",
+                statusHint = if (!isFlat) HINT_MAT_PLACE_FLAT else HINT_MAT_KEEP_STILL,
                 signalQuality = 0f,
             )
             return Posture.UNKNOWN
+        }
+
+        if (!matCalibratedOnce) {
+            matCalibratedOnce = true
+            calibrationEpoch += 1
         }
 
         // Capture room ambient light baseline while clear — never fold a deep shadow (< 65% of
@@ -1365,13 +1596,13 @@ class SensorFusionPostureClassifier(
 
         val enterShadowRatio = if (hasProx) 0.34f else 0.38f
         val exitShadowRatio = 0.62f
-        val deepShadowDip = hasLuxCurve && shadowStable && (
-            if (matInShadowDip) lux!! < baseLux!! * exitShadowRatio
-            else lux!! < baseLux!! * enterShadowRatio
+        val deepShadowDip = lux != null && baseLux != null && baseLux >= 15f && shadowStable && (
+            if (matInShadowDip) lux < baseLux * exitShadowRatio
+            else lux < baseLux * enterShadowRatio
             )
         // Gradual approach shadow (forehead 6-10cm above phone when case lip blocks binary proximity)
-        val moderateCorroboratedShadow = hasLuxCurve && shadowStable &&
-            lux!! < baseLux!! * 0.48f &&
+        val moderateCorroboratedShadow = lux != null && baseLux != null && baseLux >= 15f && shadowStable &&
+            lux < baseLux * 0.48f &&
             (linMag >= 0.05f || gyroMag >= 0.02f || matInShadowDip)
         val nearByShadow = deepShadowDip || moderateCorroboratedShadow
         matInShadowDip = nearByShadow
@@ -1390,6 +1621,7 @@ class SensorFusionPostureClassifier(
         status = SensorEngineStatus(
             mode = mode,
             isCalibrated = true,
+            calibrationEpoch = calibrationEpoch,
             calibrationProgress = 1f,
             motionEnergy = smoothedLinMag,
             isMatFlatAndStill = true,
@@ -1397,7 +1629,7 @@ class SensorFusionPostureClassifier(
             activeSensorCount = activeSensors,
             sensorHealth = health,
             healthWarning = warning,
-            statusHint = if (isNear) "Prostration detected over mat ✓" else "Mat ready — prostrate over top of phone",
+            statusHint = if (isNear) HINT_MAT_SAJDA else HINT_MAT_READY,
             signalQuality = matQuality,
         )
 
@@ -1441,7 +1673,7 @@ class SensorFusionPostureClassifier(
                         Posture.JALSA
                     } else {
                         val clearElapsed = (nowMs - matClearAfterSajda2SinceMs).coerceAtLeast(0L)
-                        val seatedPartialShadow = hasLuxCurve && lux!! < baseLux!! * 0.82f
+                        val seatedPartialShadow = lux != null && baseLux != null && baseLux >= 15f && lux < baseLux * 0.82f
                         if (seatedPartialShadow) {
                             matSeatedShadowSeen = true
                         }
@@ -1453,7 +1685,7 @@ class SensorFusionPostureClassifier(
                         val matStandUpTremor = (linMag >= MAT_STANDUP_TREMOR_LIN || gyroMag >= MAT_STANDUP_TREMOR_GYRO) &&
                             !seatedPartialShadow
                         val shadowRecoveredToStanding = matSeatedShadowSeen &&
-                            hasLuxCurve && lux!! >= baseLux!! * 0.92f
+                            lux != null && baseLux != null && baseLux >= 15f && lux >= baseLux * 0.92f
                         if (clearElapsed >= MAT_MIN_CLEAR_BEFORE_STANDUP_MS &&
                             (matStandUpTremor || shadowRecoveredToStanding)
                         ) {
@@ -1472,6 +1704,14 @@ class SensorFusionPostureClassifier(
     }
 
     companion object {
+        /** Brief settle delay after pocket entry so gravity EMA converges before averaging re-anchor baseline. */
+        private const val POCKET_REANCHOR_SETTLE_MS = 200L
+        /** Steady hold inside pocket before re-anchoring an outside-pocket initial baseline. */
+        private const val POCKET_REANCHOR_HOLD_MS = 600L
+        /** Relative thigh angle drop from seated Jalsa peak required to enter deep horizontal Sajda 2. */
+        private const val DEEP_SAJDA_REL_DROP_DEG = 10f
+        /** Hold margin above Sajda 1 anchor tilt before exiting a deep horizontal Sajda into seated Jalsa. */
+        private const val DEEP_SAJDA_HOLD_MARGIN_DEG = 7f
         /** Minimum clear/upright recovery between Sajda 1 exit and Sajda 2 confirmation. */
         private const val MIN_SAJDA_TO_SAJDA_GAP_MS = 650L
         /** Sustained vertical lift duration confirming full standing up from a single bend (shoe tie / Tilawah). */
@@ -1489,5 +1729,19 @@ class SensorFusionPostureClassifier(
         /** Subtle mat floor/fabric push-off tremor indicating standing up from Prayer Mat. */
         private const val MAT_STANDUP_TREMOR_LIN = 0.14f
         private const val MAT_STANDUP_TREMOR_GYRO = 0.06f
+
+        private const val HINT_MOTION_UNAVAILABLE = "Required motion sensor unavailable"
+        private const val HINT_PLACE_IN_POCKET = "Place phone in pocket & stand still (Qiyam)"
+        private const val HINT_CALIBRATED_READY = "Calibrated ✓ Safe to lock screen & pray"
+        private const val HINT_CALIBRATING_QIYAM = "Calibrating upright Qiyam…"
+        private const val HINT_REANCHORED_READY = "Pocket baseline re-anchored ✓"
+        private const val HINT_WALKING_WAIT = "Movement detected — waiting to settle"
+        private const val HINT_IN_POCKET_ACTIVE = "In Pocket • Tracking active"
+        private const val HINT_TRACKING_ACTIVE = "Sensors live • Tracking active"
+        private const val HINT_MAT_UNAVAILABLE = "Required Prayer Mat sensors unavailable"
+        private const val HINT_MAT_PLACE_FLAT = "Place phone flat face-up at top of prayer mat"
+        private const val HINT_MAT_KEEP_STILL = "Keep phone still on prayer mat"
+        private const val HINT_MAT_SAJDA = "Prostration detected over mat ✓"
+        private const val HINT_MAT_READY = "Mat ready — prostrate over top of phone"
     }
 }

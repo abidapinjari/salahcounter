@@ -375,4 +375,8 @@ object HindiStrings : AppStrings {
     override val settingsSensorReadinessSummary = "%1/7 सेंसर तैयार • ऑटो फ़ॉलबैक सक्रिय"
     override val settingsOfflineBadge = "100% ऑफ़लाइन"
     override val settingsCalibrationCoachSubtitle = "निर्देशित मुद्रा अभ्यास और Wear OS कैलिब्रेशन"
+    override val sensorNotifChannelName = "नमाज़ सेंसर ट्रैकिंग"
+    override val sensorNotifChannelDesc = "स्क्रीन लॉक होने पर भी जेब और जायनमाज़ मुद्रा ट्रैकिंग सक्रिय रखता है"
+    override val sensorNotifDefaultTitle = "नमाज़ काउंटर • सेंसर ट्रैकिंग"
+    override val sensorNotifDefaultDetail = "स्क्रीन लॉक होने पर नमाज़ की हरकतें ट्रैक हो रही हैं"
 }

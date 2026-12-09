@@ -20,8 +20,12 @@ expect fun SensorStreamEffect(
     onSample: (SensorSnapshot) -> Unit,
 )
 
-/** Updates the live lock-screen / foreground service notification during active Pocket or Mat sessions. */
-expect fun updateLockScreenSensorStatus(title: String, detail: String)
+/**
+ * Updates the live lock-screen / foreground service notification during active Pocket or Mat sessions.
+ * Pass [immediate] = true for critical milestones (rakat completion, calibration/re-anchor) to bypass
+ * notification debounce coalescing.
+ */
+expect fun updateLockScreenSensorStatus(title: String, detail: String, immediate: Boolean = false)
 
 /** Immediately probes device hardware sensor availability so missing sensors can be flagged up front. */
 expect fun probeDeviceSensorHealth(): SensorHealthReport

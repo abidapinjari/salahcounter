@@ -449,6 +449,12 @@ interface AppStrings {
     val cameraSwitchPersonAction: String
     val cameraTargetLostHint: String
     val cameraPersonLabel: String
+
+    // Foreground Sensor Tracking Notification (Android)
+    val sensorNotifChannelName: String
+    val sensorNotifChannelDesc: String
+    val sensorNotifDefaultTitle: String
+    val sensorNotifDefaultDetail: String
 }
 
 /**

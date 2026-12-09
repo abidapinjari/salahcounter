@@ -857,7 +857,7 @@ fun PocketTouchLockShield(
         modifier = modifier
             .fillMaxSize()
             .testTag("pocket_touch_lock_shield")
-            .background(Color(0xFF020609))
+            .background(Color.Black)
             // Consume all stray pocket touches so underlying controls can never be tapped
             .pointerInput(Unit) {
                 awaitEachGesture {

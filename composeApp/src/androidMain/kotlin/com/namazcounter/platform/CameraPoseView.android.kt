@@ -394,7 +394,9 @@ actual fun CameraPoseView(
                     Text(strings.allowCamera)
                 }
             }
-        } else if (initError != null) {
+        } else {
+            val errorMessage = initError
+            if (errorMessage != null) {
             Column(
                 Modifier
                     .align(Alignment.Center)
@@ -415,7 +417,7 @@ actual fun CameraPoseView(
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = initError!!,
+                    text = errorMessage,
                     color = Color.White.copy(alpha = 0.9f),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
@@ -427,6 +429,7 @@ actual fun CameraPoseView(
                 ) {
                     Text(strings.cameraErrorRetry)
                 }
+            }
             }
         }
     }

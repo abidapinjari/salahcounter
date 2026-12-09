@@ -55,6 +55,8 @@ actual fun SessionLifecycleObserver(
     }
 }
 
+actual fun shouldKeepScreenAwakeInPocket(): Boolean = false
+
 @Composable
 actual fun KeepScreenAwakeEffect(enabled: Boolean) {
     val view = LocalView.current

@@ -375,4 +375,8 @@ object EnglishStrings : AppStrings {
     override val settingsSensorReadinessSummary = "%1/7 sensors ready • Auto fallback active"
     override val settingsOfflineBadge = "100% Offline"
     override val settingsCalibrationCoachSubtitle = "Guided posture practice & Wear OS calibration"
+    override val sensorNotifChannelName = "Prayer Sensor Tracking"
+    override val sensorNotifChannelDesc = "Keeps pocket and prayer mat posture tracking active while screen is locked"
+    override val sensorNotifDefaultTitle = "Namaz Counter • Sensor Tracking"
+    override val sensorNotifDefaultDetail = "Tracking prayer movements while screen is locked"
 }

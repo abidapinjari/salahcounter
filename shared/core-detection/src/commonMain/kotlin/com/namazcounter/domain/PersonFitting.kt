@@ -105,21 +105,21 @@ object PersonFittingDetector {
 
         // 4. Face-free upper body truncation: estimate head crown above shoulders via torso proportion.
         // Never checks NOSE visibility, so back-facing / hijab / bowed worshippers don't falsely zoom out.
-        val ls = frame[PoseIndex.LEFT_SHOULDER]
-        val rs = frame[PoseIndex.RIGHT_SHOULDER]
-        val lsOk = isVisible(ls)
-        val rsOk = isVisible(rs)
-        if (lsOk || rsOk) {
+        val ls = frame[PoseIndex.LEFT_SHOULDER]?.takeIf { isVisible(it) }
+        val rs = frame[PoseIndex.RIGHT_SHOULDER]?.takeIf { isVisible(it) }
+        if (ls != null || rs != null) {
             val topShoulderY = when {
-                lsOk && rsOk -> minOf(ls!!.y, rs!!.y)
-                lsOk -> ls!!.y
-                else -> rs!!.y
+                ls != null && rs != null -> minOf(ls.y, rs.y)
+                ls != null -> ls.y
+                else -> rs?.y ?: 1f
             }
             if (topShoulderY < 0.22f) {
+                val visibleLh = lh?.takeIf { isVisible(it) }
+                val visibleRh = rh?.takeIf { isVisible(it) }
                 val hipY = when {
-                    isVisible(lh) && isVisible(rh) -> (lh!!.y + rh!!.y) * 0.5f
-                    isVisible(lh) -> lh!!.y
-                    isVisible(rh) -> rh!!.y
+                    visibleLh != null && visibleRh != null -> (visibleLh.y + visibleRh.y) * 0.5f
+                    visibleLh != null -> visibleLh.y
+                    visibleRh != null -> visibleRh.y
                     else -> Float.NaN
                 }
                 val estimatedTorso = if (!hipY.isNaN()) {

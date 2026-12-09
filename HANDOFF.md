@@ -869,6 +869,22 @@
     - **170 / 170 unit & replay tests PASSED** (`0` failures/errors/skipped across all 6 test suites).
     - Android Lint (`:app:lintDebug` 0 errors, `:wearApp:lintDebug` 0 errors / 0 warnings, `:app:lintVitalRelease` 0 errors), R8 release builds (`app-release.aab` **27.27 MB**, `arm64-v8a` APK **16.77 MB**, `armeabi-v7a` APK **13.42 MB**, `wearApp-release.aab` **3.26 MB**, `wearApp-release-unsigned.apk` **1.26 MB** `< 1.5 MB`), and all 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) PASSED cleanly.
     - Strict invariants verified: `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY**; ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in merged `:app` & `:wearApp` release manifests; `xcodebuild` unavailable in this Linux container (macOS-only).
+- **2026-12-09 (Principal KMP & Mobile Systems Hardening Pass — P0/P1/P2 Fixes & Onboarding Watch UX)**:
+  - **P0.1 & P0.2 — iOS Pocket Awake & `CMAltimeter` Barometer (`SessionLifecycle.*`, `App.kt`, `SensorModeComponents.kt`, `PlatformSensors.ios.kt`, `iosApp/iosApp/Info.plist`)**:
+    - Kept iOS `idleTimerDisabled = true` during Pocket mode under pure OLED black `Color.Black` `PocketTouchLockShield` (via `shouldKeepScreenAwakeInPocket()` / `shouldKeepScreenAwakeForSession(...)`) while Android releases screen awake for FGS + `PARTIAL_WAKE_LOCK`.
+    - Added optional iOS `CMAltimeter` relative altitude -> hPa stream (`NSMotionUsageDescription` in `Info.plist`, graceful error/denial fallback, `stopRelativeAltitudeUpdates()` on dispose, reflected in `probeDeviceSensorHealth()`).
+  - **P1.3, P1.4, P1.5, P2.6 — `SensorFusion.kt` & `App.kt` Reliability & Zero-Allocation Hot Paths**:
+    - Fixed Trouser Pocket deep horizontal-thigh Sajda 1 (`74°..95°` with `floorCue`) and Sajda 2 (`>= 10°` drop from seated Jalsa peak with `floorCue`), eliminating multi-rakat stall.
+    - Added outside-pocket -> inside-pocket automatic baseline re-anchoring (`200ms` EMA settle + `600ms` steady hold, incrementing `SensorEngineStatus.calibrationEpoch`), haptic feedback + immediate notification refresh on re-anchor, and increased manual pocket-unlock grace to `8_000L` ms.
+    - Eliminated per-sample allocations in `activeSensorCount` / `usableCount`, bitmask-cached steady-state `PocketEnclosureDetector.evaluate(...)`, added `buildDebugHint: Boolean = false` with static hints, and gated 22 Hz `latestSnapshot` / `pickerSnapshot` / `sensorStatus` Compose emissions via `shouldEmitSensorStatus(...)`.
+  - **P2.7, P2.8 & Onboarding Watch UX (`ic_stat_namaz.xml`, `PrayerSensorForegroundService.kt`, `Localization.kt` + 4 locales, `OnboardingScreen.kt`, 6 `!!`-cleaned files)**:
+    - Replaced generic alarm FGS icon with custom monochrome `ic_stat_namaz.xml` (`androidResources { enable = true }` in `composeApp/build.gradle.kts`), localized FGS notification channel/defaults across EN/AR/HI/UR, and added `NotificationUpdateCoalescer` (`>= 250ms` debounce with `immediate = true` milestone bypass and `onDestroy()` cleanup).
+    - Removed ALL `!!` across `SensorFusion.kt`, `PersonFitting.kt`, `Posture.kt`, `App.kt`, `CompanionFeaturesUi.kt`, and `CameraPoseView.android.kt`.
+    - Upgraded Onboarding Slide 8 `WatchLiveConnectionStatusChip` (live pulsing status dot, tap-to-refresh on Android, calm pill on iOS) and added spring scale/alpha + `AnimatedContent` transitions on `OnboardingFocusChip` and device hint copy.
+  - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
+    - All 6 unit/host test suites PASSED (`:shared:core-detection`, `:shared:core-prayer`, `:shared:core-data`, `:composeApp`, `:tools:replay`, `:wearApp`, including 6 new tests in `BiomechanicsRegressionTest`, `CameraStabilizerAndSettingsTest`, and `NotificationCoalescerTest`).
+    - `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` PASSED (0 errors); `:wearApp:assembleRelease` **1.3 MB** (`< 5 MB`); all 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) PASSED (0 errors).
+    - Invariants verified: `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY**; ZERO `INTERNET` / `ACCESS_NETWORK_STATE` in merged `:app` & `:wearApp` release manifests; `ZERO_DOUBLE_BANG` across all 6 target files; `gradle/libs.versions.toml` untouched; no ADB/physical Pixel or macOS `xcodebuild` available in this Linux container.
 
 
 

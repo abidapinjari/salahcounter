@@ -84,6 +84,8 @@ actual fun SessionLifecycleObserver(
     }
 }
 
+actual fun shouldKeepScreenAwakeInPocket(): Boolean = true
+
 @Composable
 actual fun KeepScreenAwakeEffect(enabled: Boolean) {
     DisposableEffect(enabled) {
