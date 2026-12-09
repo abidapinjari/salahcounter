@@ -101,7 +101,9 @@ class PostureMovementGraph(
 
         if (raw == Posture.SAJDA) {
             if (sajdaGlitchStartMs >= 0L) {
-                glitchesHealedCount++
+                if ((nowMs - sajdaGlitchStartMs).coerceAtLeast(0L) < adaptiveGlitchHealMs) {
+                    glitchesHealedCount++
+                }
                 sajdaGlitchStartMs = -1L
             }
             return Posture.SAJDA
@@ -129,7 +131,8 @@ class PostureMovementGraph(
         return if (glitchDuration < adaptiveGlitchHealMs) {
             Posture.SAJDA
         } else {
-            sajdaGlitchStartMs = -1L
+            // Do NOT clear sajdaGlitchStartMs here: keep passing raw through continuously so
+            // PostureStabilizer can hold & commit genuine sustained exits (e.g. SAJDA -> RUKU/UNKNOWN).
             raw
         }
     }
@@ -260,9 +263,27 @@ class PostureMovementGraph(
         }
     }
 
-    /** Returns true if a stabilized posture transition is anatomically valid on the prayer graph. */
+    /** Returns true if a direct 1-hop stabilized posture transition is anatomically canonical. */
     fun shouldAcceptStabilizedTransition(from: Posture, to: Posture): Boolean =
         isCanonicalTransition(from, to)
+
+    /**
+     * Returns the anatomically required intermediate posture when [PostureStabilizer] has genuinely
+     * held a non-adjacent posture (e.g. standing quickly from `JALSA`/`Tashahhud` or `SAJDA` straight
+     * into `RUKU`, or sitting directly from `RUKU` to `JALSA`), or [Posture.UNKNOWN] when a direct
+     * transition is already canonical.
+     *
+     * Stepping through [Posture.QIYAM] prevents permanent `prevPosture` deadlocks while transient
+     * mid-Sajda flickers remain healed pre-stabilizer by [filterRawPosture]. Zero heap allocations.
+     */
+    fun inferredBridgePosture(from: Posture, to: Posture): Posture {
+        if (isCanonicalTransition(from, to)) return Posture.UNKNOWN
+        return when {
+            to == Posture.RUKU && (from == Posture.JALSA || from == Posture.SAJDA) -> Posture.QIYAM
+            to == Posture.JALSA && from == Posture.RUKU -> Posture.QIYAM
+            else -> Posture.UNKNOWN
+        }
+    }
 
     /** Returns an immutable snapshot of learned adaptive tempo metrics for diagnostics/tests. */
     fun tempoSnapshot(): AdaptivePrayerTempo = AdaptivePrayerTempo(

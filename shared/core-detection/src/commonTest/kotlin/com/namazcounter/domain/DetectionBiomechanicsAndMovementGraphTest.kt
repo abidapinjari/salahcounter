@@ -241,4 +241,29 @@ class DetectionBiomechanicsAndMovementGraphTest {
         }
         assertFalse(enteredSajdaOrRuku, "Rapid wrist flick must not falsely enter RUKU or SAJDA")
     }
+
+    @Test
+    fun postureMovementGraphInfersQiyamBridgeForNonCanonicalStandingTransitions() {
+        val graph = PostureMovementGraph()
+
+        // Non-canonical transitions where worshipper stood quickly past Qiyam before 600ms stabilizer hold
+        assertEquals(Posture.QIYAM, graph.inferredBridgePosture(Posture.JALSA, Posture.RUKU))
+        assertEquals(Posture.QIYAM, graph.inferredBridgePosture(Posture.SAJDA, Posture.RUKU))
+        assertEquals(Posture.QIYAM, graph.inferredBridgePosture(Posture.RUKU, Posture.JALSA))
+
+        // Canonical transitions and self-transitions need no inferred bridge
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.QIYAM, Posture.RUKU))
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.RUKU, Posture.QIYAM))
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.SAJDA, Posture.JALSA))
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.JALSA, Posture.SAJDA))
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.JALSA, Posture.QIYAM))
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.SAJDA, Posture.QIYAM))
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.RUKU, Posture.RUKU))
+        assertEquals(Posture.UNKNOWN, graph.inferredBridgePosture(Posture.UNKNOWN, Posture.RUKU))
+
+        // Canonical edge predicates remain strict for diagnostics & confidence down-weighting
+        assertFalse(graph.isCanonicalTransition(Posture.JALSA, Posture.RUKU))
+        assertFalse(graph.isCanonicalTransition(Posture.SAJDA, Posture.RUKU))
+        assertFalse(graph.shouldAcceptStabilizedTransition(Posture.SAJDA, Posture.RUKU))
+    }
 }

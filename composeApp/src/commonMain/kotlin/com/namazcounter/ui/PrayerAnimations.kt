@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,7 +47,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.namazcounter.domain.Posture
@@ -2647,4 +2651,444 @@ fun AnimatedPrayerMatExplainer(
         }
     }
 }
+
+// =========================================================================
+// ONBOARDING SLIDE 6 (NEW): WEAR OS WATCH MODE (WRIST IMU + OFFLINE SYNC)
+// =========================================================================
+
+@Composable
+fun AnimatedWatchExplainer(
+    modifier: Modifier = Modifier,
+    focusedStage: Int? = null,
+) {
+    val strings = LocalAppStrings.current
+    val isDark = AppTheme.isDark
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+    val transition = rememberInfiniteTransition(label = "watch_explainer_loop")
+    val rawProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "watch_explainer_progress"
+    )
+
+    // Stage 0 focuses on calibrated wrist-angle transitions (Qiyam -> Ruku -> Sajda);
+    // Stage 1 focuses on rakat completion haptic rings + calm offline phone sync.
+    val progress = when (focusedStage) {
+        0 -> 0.04f + ((rawProgress * 1.65f) % 1f) * 0.56f
+        1 -> 0.58f + ((rawProgress * 1.45f) % 1f) * 0.40f
+        else -> rawProgress
+    }
+
+    // Smooth wrist inclination angle (degrees) across Qiyam -> Ruku -> Sajda -> Jalsa -> Rakat 1/4
+    val wristAngleDeg = when {
+        progress < 0.14f -> 10f
+        progress < 0.24f -> lerpF(10f, 62f, smoothstep((progress - 0.14f) / 0.10f))
+        progress < 0.36f -> 62f
+        progress < 0.46f -> lerpF(62f, 94f, smoothstep((progress - 0.36f) / 0.10f))
+        progress < 0.58f -> 94f
+        progress < 0.68f -> lerpF(94f, 34f, smoothstep((progress - 0.58f) / 0.10f))
+        progress < 0.78f -> 34f
+        progress < 0.88f -> lerpF(34f, 14f, smoothstep((progress - 0.78f) / 0.10f))
+        else -> 14f
+    }
+
+    val isRuku = progress in 0.18f..0.39f
+    val isSajda = progress in 0.40f..0.61f
+    val isJalsa = progress in 0.62f..0.77f
+    val isIncrement = progress >= 0.78f
+    val highlightAngle = focusedStage == 0
+    val highlightSync = focusedStage == 1 || isIncrement
+
+    val watchPostureLabel = when {
+        isRuku -> strings.ruku
+        isSajda -> strings.sajda
+        isJalsa -> strings.jalsa
+        else -> strings.qiyam
+    }
+    val watchCountText = if (isIncrement) "1/4" else "0/4"
+    val watchSweepFraction = when {
+        isIncrement -> 1f
+        isJalsa -> 0.78f
+        isSajda -> 0.56f
+        isRuku -> 0.30f
+        else -> 0.12f
+    }
+    val footerText = when {
+        isIncrement -> strings.onboardingWatchFooterIncrement
+        isJalsa -> strings.onboardingWatchFooterJalsa
+        isSajda -> strings.onboardingWatchFooterSajda
+        isRuku -> strings.onboardingWatchFooterRuku
+        else -> strings.onboardingWatchFooterQiyam
+    }
+
+    val accentColor by animateColorAsState(
+        targetValue = when {
+            isIncrement -> AppTheme.AccentEmerald
+            isSajda -> AppTheme.SanctuaryTeal
+            isRuku -> AppTheme.SanctuaryGold
+            else -> AppTheme.ElectricBlueTop
+        },
+        animationSpec = tween(durationMillis = AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut),
+        label = "watch_explainer_accent"
+    )
+
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 5f)) }
+    val notchAngles = remember { intArrayOf(25, 58, 90) }
+    val bezelOuterColor = if (isDark) Color(0xFF334155) else Color(0xFF475569)
+    val bezelInnerColor = if (isDark) Color(0xFF0B1320) else Color(0xFF0F172A)
+    val strapColor = if (isDark) Color(0xFF1E293B) else Color(0xFF334155)
+    val phoneShellColor = if (isDark) Color(0xFF132232) else Color(0xFF1E293B)
+    val phoneScreenColor = if (isDark) Color(0xFF091521) else Color(0xFFF8FAFC)
+    val goldColor = AppTheme.SanctuaryGold
+    val emeraldColor = AppTheme.AccentEmerald
+    val tealColor = AppTheme.SanctuaryTeal
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (isDark) Color(0xFF091620).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f))
+            .border(
+                1.dp,
+                if (isDark) Color(0xFFE5C07B).copy(alpha = 0.18f) else Color(0xFFCBD5E1).copy(alpha = 0.70f),
+                RoundedCornerShape(22.dp)
+            )
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top Watch Calibration & Offline Sync Status Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isIncrement) {
+                            if (isDark) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFFDCFCE7)
+                        } else {
+                            if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.50f) else Color(0xFFE0F2FE)
+                        }
+                    )
+                    .border(
+                        1.dp,
+                        if (isIncrement) emeraldColor else AppTheme.ElectricBlueTop,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = if (isIncrement) strings.onboardingWatchBadgeSynced else strings.onboardingWatchBadgeCalibrated,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isIncrement) emeraldColor else AppTheme.ElectricBlueTop,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDark) Color(0xFF78350F).copy(alpha = 0.45f) else Color(0xFFFEF3C7))
+                    .border(1.dp, goldColor, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "${wristAngleDeg.toInt()}° • $watchCountText",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDark) goldColor else Color(0xFFB45309),
+                    maxLines = 1
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Animated Smartwatch on Wrist + Calibrated Angle Arc + Haptic Rings + Calm Offline Sync
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(146.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val watchCx = w * 0.50f
+                val watchCy = h * 0.52f
+                val bezelR = (minOf(w, h) * 0.29f).coerceIn(34.dp.toPx(), 44.dp.toPx())
+                val dir = if (isRtl) -1f else 1f
+
+                // 1. Soft Sanctuary radial halo centered behind the watch
+                drawCircle(
+                    color = accentColor.copy(alpha = if (isDark) 0.14f else 0.11f),
+                    radius = bezelR * 1.85f,
+                    center = Offset(watchCx, watchCy)
+                )
+
+                // 2. Calibrated wrist angle gauge on the leading side of the watch
+                val gaugeRadius = bezelR * 1.46f
+                val refAngleStart = if (isRtl) 0f else 180f
+                val gaugeLineEndX = watchCx - dir * (gaugeRadius + 10.dp.toPx())
+                drawLine(
+                    color = goldColor.copy(alpha = if (highlightAngle) 0.90f else 0.45f),
+                    start = Offset(watchCx - dir * (bezelR + 4.dp.toPx()), watchCy),
+                    end = Offset(gaugeLineEndX, watchCy),
+                    strokeWidth = (if (highlightAngle) 1.7.dp else 1.2.dp).toPx(),
+                    pathEffect = dashEffect
+                )
+                val arcSweep = (wristAngleDeg.coerceIn(8f, 100f)) * (if (isRtl) -1f else 1f)
+                drawArc(
+                    color = goldColor.copy(alpha = if (highlightAngle) 0.24f else 0.12f),
+                    startAngle = refAngleStart,
+                    sweepAngle = arcSweep,
+                    useCenter = true,
+                    topLeft = Offset(watchCx - gaugeRadius, watchCy - gaugeRadius),
+                    size = Size(gaugeRadius * 2f, gaugeRadius * 2f)
+                )
+                drawArc(
+                    color = accentColor.copy(alpha = if (highlightAngle) 0.96f else 0.72f),
+                    startAngle = refAngleStart,
+                    sweepAngle = arcSweep,
+                    useCenter = false,
+                    topLeft = Offset(watchCx - gaugeRadius, watchCy - gaugeRadius),
+                    size = Size(gaugeRadius * 2f, gaugeRadius * 2f),
+                    style = Stroke(width = (if (highlightAngle) 2.4.dp else 1.8.dp).toPx(), cap = StrokeCap.Round)
+                )
+                // Calibrated threshold notch marks (25° & 32° defaults cue)
+                for (notchDeg in notchAngles) {
+                    val rad = (refAngleStart + notchDeg * (if (isRtl) -1f else 1f)) * (PI.toFloat() / 180f)
+                    val innerR = gaugeRadius - 3.dp.toPx()
+                    val outerR = gaugeRadius + 3.dp.toPx()
+                    drawLine(
+                        color = goldColor.copy(alpha = if (highlightAngle) 0.85f else 0.45f),
+                        start = Offset(watchCx + cos(rad) * innerR, watchCy + sin(rad) * innerR),
+                        end = Offset(watchCx + cos(rad) * outerR, watchCy + sin(rad) * outerR),
+                        strokeWidth = 1.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // 3. Gentle concentric haptic pulse rings on rakat increment
+                val hapticPhase = (rawProgress * 3.6f) % 1f
+                if (isIncrement || highlightSync) {
+                    val ring1R = bezelR * (1.08f + hapticPhase * 0.56f)
+                    val ring1Alpha = (1f - hapticPhase) * (if (isIncrement) 0.85f else 0.50f)
+                    drawCircle(
+                        color = emeraldColor.copy(alpha = ring1Alpha),
+                        radius = ring1R,
+                        center = Offset(watchCx, watchCy),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                    val phase2 = (hapticPhase + 0.45f) % 1f
+                    val ring2R = bezelR * (1.08f + phase2 * 0.56f)
+                    val ring2Alpha = (1f - phase2) * (if (isIncrement) 0.60f else 0.35f)
+                    drawCircle(
+                        color = tealColor.copy(alpha = ring2Alpha),
+                        radius = ring2R,
+                        center = Offset(watchCx, watchCy),
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                }
+
+                // 4. Wrist strap tilting subtly with current wrist inclination
+                val strapTiltDeg = ((wristAngleDeg - 36f) * 0.20f) * dir
+                val strapW = bezelR * 0.96f
+                val strapH = bezelR * 2.75f
+                rotate(degrees = strapTiltDeg, pivot = Offset(watchCx, watchCy)) {
+                    drawRoundRect(
+                        color = strapColor,
+                        topLeft = Offset(watchCx - strapW / 2f, watchCy - strapH / 2f),
+                        size = Size(strapW, strapH),
+                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                    )
+                    // Subtle lug ribs
+                    val lugOffset = bezelR * 1.10f
+                    drawLine(
+                        color = bezelOuterColor.copy(alpha = 0.65f),
+                        start = Offset(watchCx - strapW * 0.35f, watchCy - lugOffset),
+                        end = Offset(watchCx + strapW * 0.35f, watchCy - lugOffset),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = bezelOuterColor.copy(alpha = 0.65f),
+                        start = Offset(watchCx - strapW * 0.35f, watchCy + lugOffset),
+                        end = Offset(watchCx + strapW * 0.35f, watchCy + lugOffset),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // 5. Wear OS Watch Crown + Circular Titanium Bezel + OLED Dial
+                val crownW = 5.dp.toPx()
+                val crownH = 12.dp.toPx()
+                drawRoundRect(
+                    color = bezelOuterColor,
+                    topLeft = Offset(
+                        watchCx + dir * (bezelR - 1.dp.toPx()) - (if (isRtl) crownW else 0f),
+                        watchCy - crownH / 2f
+                    ),
+                    size = Size(crownW, crownH),
+                    cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                )
+                drawCircle(
+                    color = bezelOuterColor,
+                    radius = bezelR + 3.dp.toPx(),
+                    center = Offset(watchCx, watchCy)
+                )
+                drawCircle(
+                    color = bezelInnerColor,
+                    radius = bezelR,
+                    center = Offset(watchCx, watchCy)
+                )
+                // Inner progress track + animated posture progress arc
+                val ringR = bezelR - 5.dp.toPx()
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.12f),
+                    radius = ringR,
+                    center = Offset(watchCx, watchCy),
+                    style = Stroke(width = 3.2.dp.toPx())
+                )
+                drawArc(
+                    color = accentColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * watchSweepFraction,
+                    useCenter = false,
+                    topLeft = Offset(watchCx - ringR, watchCy - ringR),
+                    size = Size(ringR * 2f, ringR * 2f),
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // 6. Calm offline phone-sync pulse lane on trailing side
+                val phoneCx = watchCx + dir * (w * 0.33f).coerceAtLeast(bezelR + 48.dp.toPx())
+                val phoneCy = watchCy
+                val phoneW = 24.dp.toPx()
+                val phoneH = 42.dp.toPx()
+                if (phoneCx in (phoneW * 0.6f)..(w - phoneW * 0.6f)) {
+                    val laneStart = watchCx + dir * (bezelR + 10.dp.toPx())
+                    val laneEnd = phoneCx - dir * (phoneW * 0.65f)
+                    drawLine(
+                        color = (if (highlightSync) emeraldColor else tealColor).copy(alpha = 0.28f),
+                        start = Offset(laneStart, watchCy),
+                        end = Offset(laneEnd, phoneCy),
+                        strokeWidth = 1.4.dp.toPx(),
+                        pathEffect = dashEffect
+                    )
+                    // 3 gentle traveling offline sync pulses
+                    for (i in 0..2) {
+                        val t = ((rawProgress * 2.4f) + i * 0.33f) % 1f
+                        val dotX = lerpF(laneStart, laneEnd, t)
+                        val dotAlpha = sin(t * PI.toFloat()) * (if (highlightSync) 0.95f else 0.55f)
+                        drawCircle(
+                            color = (if (isIncrement) emeraldColor else tealColor).copy(alpha = dotAlpha),
+                            radius = (if (highlightSync) 3.dp else 2.2.dp).toPx(),
+                            center = Offset(dotX, watchCy)
+                        )
+                    }
+                    // Miniature phone silhouette receiving offline count
+                    drawRoundRect(
+                        color = phoneShellColor,
+                        topLeft = Offset(phoneCx - phoneW / 2f, phoneCy - phoneH / 2f),
+                        size = Size(phoneW, phoneH),
+                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = if (highlightSync) emeraldColor.copy(alpha = 0.75f) else bezelOuterColor.copy(alpha = 0.75f),
+                        topLeft = Offset(phoneCx - phoneW / 2f, phoneCy - phoneH / 2f),
+                        size = Size(phoneW, phoneH),
+                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = phoneScreenColor,
+                        topLeft = Offset(phoneCx - phoneW * 0.38f, phoneCy - phoneH * 0.38f),
+                        size = Size(phoneW * 0.76f, phoneH * 0.76f),
+                        cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                    )
+                    // Synced emerald indicator dot on miniature phone screen
+                    drawCircle(
+                        color = if (isIncrement) emeraldColor else tealColor,
+                        radius = 3.2.dp.toPx(),
+                        center = Offset(phoneCx, phoneCy)
+                    )
+                }
+            }
+
+            // Crisp centered OLED Watch-Face Count + Live Posture Readout
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                AnimatedContent(
+                    targetState = watchCountText,
+                    transitionSpec = {
+                        fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                            .togetherWith(fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)))
+                    },
+                    label = "watch_dial_count"
+                ) { countLabel ->
+                    Text(
+                        text = countLabel,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isIncrement) emeraldColor else Color.White,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = watchPostureLabel,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (isIncrement) {
+                        if (isDark) Color(0xFF064E3B).copy(alpha = 0.50f) else Color(0xFFDCFCE7)
+                    } else {
+                        if (isDark) Color(0xFF0C4A6E).copy(alpha = 0.45f) else Color(0xFFE0F2FE)
+                    }
+                )
+                .border(
+                    1.dp,
+                    if (isIncrement) emeraldColor else AppTheme.ElectricBlueTop,
+                    RoundedCornerShape(14.dp)
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = footerText,
+                color = if (isIncrement) emeraldColor else AppTheme.ElectricBlueTop,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 

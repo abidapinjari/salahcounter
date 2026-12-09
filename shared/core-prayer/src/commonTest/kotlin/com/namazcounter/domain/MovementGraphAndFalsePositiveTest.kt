@@ -144,4 +144,107 @@ class MovementGraphAndFalsePositiveTest {
         assertEquals(1, slowEngine.currentSnapshot.counter.completed)
         assertTrue(slowEngine.currentSnapshot.counter.inTashahhudLock, "4s post-Sajda 2 Jalsa must lock Tashahhud")
     }
+
+    @Test
+    fun standingFromJalsaOrSajdaDirectlyIntoRukuRecoversWithoutDeadlockInEngineV2() {
+        val dhuhr = Prayers.all.first { it.id == "dhuhr_fard" }
+        val engine = DefaultPrayerRecognitionEngine(
+            SessionConfig(
+                prayer = dhuhr,
+                captureSource = CaptureSource.CAMERA,
+                minHoldMs = 600L,
+                graceMs = 1_200L,
+            ),
+        )
+
+        var t = 1_000L
+        fun hold(label: PostureLabel, durationMs: Long, confidence: Float = 0.95f) {
+            val end = t + durationMs
+            while (t <= end) {
+                engine.stepPosture(label, t, confidence = confidence)
+                t += 100L
+            }
+        }
+
+        // Complete Rakat 1 and sit in Jalsa / Tashahhud
+        hold(PostureLabel.QIYAM, 1_000L)
+        hold(PostureLabel.RUKU, 1_000L)
+        hold(PostureLabel.QIYAM, 1_000L)
+        hold(PostureLabel.SAJDA, 1_200L)
+        hold(PostureLabel.JALSA, 1_000L)
+        hold(PostureLabel.SAJDA, 1_200L)
+        hold(PostureLabel.JALSA, 2_000L)
+        assertEquals(1, engine.currentSnapshot.counter.completed)
+        assertEquals(PostureLabel.JALSA, engine.currentSnapshot.stableLabel)
+
+        // Stand from Jalsa straight into Ruku (missed 600ms Qiyam hold) -> MUST recover via inferred Qiyam bridge!
+        hold(PostureLabel.RUKU, 1_200L)
+        assertEquals(PostureLabel.RUKU, engine.currentSnapshot.stableLabel, "JALSA -> RUKU must not deadlock at JALSA")
+        assertTrue(engine.currentSnapshot.counter.rukuSeenInCurrent)
+        hold(PostureLabel.SAJDA, 1_200L)
+        hold(PostureLabel.JALSA, 1_000L)
+        hold(PostureLabel.SAJDA, 1_200L)
+        assertEquals(2, engine.currentSnapshot.counter.sajdasInCurrent, "Sajda 2 of Rakat 2 must be active after JALSA -> RUKU recovery")
+
+        // Now go from SAJDA 2 straight into RUKU (fast rise without 600ms Qiyam hold) -> after the
+        // ~550ms mid-Sajda glitch heal window + 600ms stabilizer hold, inferred Qiyam bridge MUST
+        // end Sajda 2 (completing Rakat 2) AND enter Ruku for Rakat 3 without deadlocking at SAJDA!
+        hold(PostureLabel.RUKU, 1_500L)
+        assertEquals(2, engine.currentSnapshot.counter.completed, "Rakat 2 must complete when SAJDA 2 exits via inferred Qiyam bridge into RUKU")
+        assertEquals(PostureLabel.RUKU, engine.currentSnapshot.stableLabel, "SAJDA -> RUKU must not deadlock at SAJDA")
+        assertTrue(engine.currentSnapshot.counter.rukuSeenInCurrent)
+        hold(PostureLabel.SAJDA, 1_200L)
+        hold(PostureLabel.JALSA, 1_000L)
+        hold(PostureLabel.SAJDA, 1_200L)
+        hold(PostureLabel.QIYAM, 1_000L)
+        assertEquals(3, engine.currentSnapshot.counter.completed, "Rakat 3 must complete after SAJDA -> RUKU recovery")
+        assertEquals(0, engine.currentSnapshot.counter.rakatsWithoutRuku)
+    }
+
+    @Test
+    fun watchEngineRecoversFromJalsaStraightIntoRukuWithoutDeadlock() {
+        val anchors = WatchPostureAnchors.defaultFor(PrayerHandStyle.FOLDED_CHEST)
+        val engine = WatchPrayerRecognitionEngine(
+            config = SessionConfig(
+                prayer = Prayers.all.first { it.id == "dhuhr_fard" },
+                captureSource = CaptureSource.WATCH_WRIST,
+                handStyle = PrayerHandStyle.FOLDED_CHEST,
+                minHoldMs = 600L,
+                graceMs = 1_200L,
+            ),
+            anchors = anchors,
+        )
+
+        var t = 1_000L
+        fun holdVec(vec: Vec3, durationMs: Long) {
+            val end = t + durationMs
+            while (t <= end) {
+                engine.processSample(
+                    gx = vec.x * 9.81f, gy = vec.y * 9.81f, gz = vec.z * 9.81f,
+                    ax = 0f, ay = 0f, az = 0f, wx = 0f, wy = 0f, wz = 0f, nowMs = t,
+                )
+                t += 40L
+            }
+        }
+
+        // Complete Rakat 1 and hold Jalsa
+        holdVec(anchors.qiyam, 1_200L)
+        holdVec(anchors.ruku, 1_200L)
+        holdVec(anchors.qiyam, 1_000L)
+        holdVec(anchors.sajda, 1_400L)
+        holdVec(anchors.jalsa, 1_200L)
+        holdVec(anchors.sajda, 1_400L)
+        holdVec(anchors.jalsa, 1_600L)
+        assertEquals(1, engine.currentSnapshot.counter.completed)
+        assertEquals(PostureLabel.JALSA, engine.currentSnapshot.stableLabel)
+
+        // Transition straight from Jalsa to Ruku without holding Qiyam for 600ms
+        holdVec(anchors.ruku, 1_400L)
+        assertEquals(PostureLabel.RUKU, engine.currentSnapshot.stableLabel, "Watch JALSA -> RUKU must not deadlock")
+        holdVec(anchors.sajda, 1_400L)
+        holdVec(anchors.jalsa, 1_200L)
+        holdVec(anchors.sajda, 1_400L)
+        holdVec(anchors.qiyam, 1_200L)
+        assertEquals(2, engine.currentSnapshot.counter.completed, "Watch must complete Rakat 2 cleanly after JALSA -> RUKU")
+    }
 }

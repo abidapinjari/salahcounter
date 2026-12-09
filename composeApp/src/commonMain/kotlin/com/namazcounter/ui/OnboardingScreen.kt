@@ -55,19 +55,43 @@ import com.namazcounter.platform.PhoneWatchSyncBridge
 import kotlinx.coroutines.launch
 
 /**
- * Onboarding experience version & preference key.
- * Presents all 6 dedicated swipeable slides:
- * 1. Rakat Tracking & Doubt Resolution
- * 2. Posture & Omission Engine
- * 3. Corner Camera & 1.5m Auto-Zoom
- * 4. Pocket / Trouser Mode (Screen Locked)
+ * Onboarding experience version & preference keys.
+ * Presents 8 focused, single-purpose swipeable slides:
+ * 1. Precision Rakat Tracking
+ * 2. Posture & Sequence Verification
+ * 3. Corner Camera Vision (1.5m Auto-Zoom)
+ * 4. Pocket Mode (Screen Locked)
  * 5. Prayer Mat Mode (Flat on Mussalla)
- * 6. 100% On-Device Privacy, Camera Permission & Primary Mode
+ * 6. Wear OS Watch Mode (Wrist IMU & Offline Sync)
+ * 7. 100% On-Device Privacy & Disclaimer
+ * 8. Quick Setup (Primary Device & Optional Camera Access)
  */
 const val ONBOARDING_VERSION: Int = 2
 const val PREF_ONBOARDING_V2_DONE: String = "has_completed_onboarding_v2"
+internal const val PREF_PRIMARY_WATCH_SELECTED: String = "picker_watch_selected"
+internal const val ONBOARDING_FINISH_FORCES_CAMERA_PROMPT: Boolean = false
 
-internal const val ONBOARDING_V2_PAGE_COUNT: Int = 6
+internal const val ONBOARDING_V2_PAGE_COUNT: Int = 8
+
+internal fun persistOnboardingPrimaryDevice(preferWatch: Boolean) {
+    AppPreferences.setBoolean(PREF_PRIMARY_WATCH_SELECTED, preferWatch)
+}
+
+internal fun isOnboardingPrimaryWatchSelected(): Boolean =
+    AppPreferences.getBoolean(PREF_PRIMARY_WATCH_SELECTED, false)
+
+internal fun resolveOnboardingPrimaryAction(
+    currentPage: Int,
+    pageCount: Int = ONBOARDING_V2_PAGE_COUNT,
+    onNextPage: (Int) -> Unit,
+    onFinish: () -> Unit,
+) {
+    if (currentPage >= pageCount - 1) {
+        onFinish()
+    } else {
+        onNextPage(currentPage + 1)
+    }
+}
 
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
@@ -129,7 +153,9 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                         2 -> OnboardingV2CameraSlide()
                         3 -> OnboardingV2PocketSlide()
                         4 -> OnboardingV2MatSlide()
-                        5 -> OnboardingV2PrivacySlide(cameraPermission = cameraPermission)
+                        5 -> OnboardingV2WatchSlide()
+                        6 -> OnboardingV2PrivacySlide()
+                        7 -> OnboardingV2SetupSlide(cameraPermission = cameraPermission)
                     }
                 }
 
@@ -149,14 +175,12 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                     onBack = { navigateToPage(pagerState.currentPage - 1) },
                     onSkip = onFinish,
                     onPrimaryClick = {
-                        if (pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1) {
-                            if (!cameraPermission.isGranted) {
-                                cameraPermission.launchPermissionRequest()
-                            }
-                            onFinish()
-                        } else {
-                            navigateToPage(pagerState.currentPage + 1)
-                        }
+                        resolveOnboardingPrimaryAction(
+                            currentPage = pagerState.currentPage,
+                            pageCount = ONBOARDING_V2_PAGE_COUNT,
+                            onNextPage = navigateToPage,
+                            onFinish = onFinish
+                        )
                     }
                 )
             }
@@ -375,17 +399,59 @@ private fun OnboardingV2MatSlide() {
 }
 
 // -----------------------------------------------------------------------------
-// Slide 6: 100% On-Device Privacy & Optional Camera Access
+// Slide 6 (NEW): Wear OS Watch Mode (Wrist IMU Calibration & Offline Sync)
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
+private fun OnboardingV2WatchSlide() {
+    val strings = LocalAppStrings.current
+    var focusedStage by remember { mutableStateOf<Int?>(null) }
+
+    OnboardingV2SlideScaffold(
+        eyebrow = strings.onboardingModeWatch,
+        title = strings.onboardingWatchTitle,
+        description = strings.onboardingWatchDesc,
+        viewport = {
+            AnimatedWatchExplainer(
+                modifier = Modifier.fillMaxWidth(),
+                focusedStage = focusedStage,
+            )
+        },
+        controls = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+            ) {
+                OnboardingFocusChip(
+                    text = strings.onboardingWatchTag1,
+                    isSelected = focusedStage == 0,
+                    testTag = "slide6_watch_preview_chip_0",
+                    onClick = { focusedStage = if (focusedStage == 0) null else 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                OnboardingFocusChip(
+                    text = strings.onboardingWatchTag2,
+                    isSelected = focusedStage == 1,
+                    testTag = "slide6_watch_preview_chip_1",
+                    onClick = { focusedStage = if (focusedStage == 1) null else 1 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    )
+}
+
+// -----------------------------------------------------------------------------
+// Slide 7: 100% On-Device Privacy & Calm Counting Disclaimer
+// -----------------------------------------------------------------------------
+@Composable
+private fun OnboardingV2PrivacySlide() {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
         eyebrow = strings.onboardingEyebrowPrivacy,
-        title = strings.slide4Title,
-        description = strings.slide4Desc,
+        title = strings.onboardingPrivacyTitle,
+        description = strings.onboardingPrivacyDesc,
         viewport = {
             AnimatedPrivacyExplainer(
                 modifier = Modifier.fillMaxWidth(),
@@ -405,18 +471,222 @@ private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
                     OnboardingFocusChip(
                         text = strings.slide4Tag1,
                         isSelected = focusedStage == 0,
-                        testTag = "slide6_privacy_preview_chip_0",
+                        testTag = "slide7_privacy_preview_chip_0",
                         onClick = { focusedStage = if (focusedStage == 0) null else 0 },
                         modifier = Modifier.weight(1f)
                     )
                     OnboardingFocusChip(
                         text = strings.slide4Tag2,
                         isSelected = focusedStage == 1,
-                        testTag = "slide6_privacy_preview_chip_1",
+                        testTag = "slide7_privacy_preview_chip_1",
                         onClick = { focusedStage = if (focusedStage == 1) null else 1 },
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                Text(
+                    text = strings.countingDisclaimer,
+                    fontSize = 12.sp,
+                    color = AppTheme.TextMuted,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 17.sp,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .testTag("slide7_counting_disclaimer")
+                )
+            }
+        }
+    )
+}
+
+// -----------------------------------------------------------------------------
+// Slide 8 (NEW): Dedicated Quick Setup (Primary Device & Optional Camera Access)
+// -----------------------------------------------------------------------------
+@Composable
+private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
+    val strings = LocalAppStrings.current
+    val scrollState = rememberScrollState()
+    val watchState by PhoneWatchSyncBridge.state.collectAsState()
+    var preferWatch by remember { mutableStateOf(isOnboardingPrimaryWatchSelected()) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("onboarding_v2_setup_slide"),
+        contentAlignment = Alignment.Center
+    ) {
+        val isCompact = maxHeight < 440.dp
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(vertical = if (isCompact) 4.dp else 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = strings.onboardingEyebrowSetup.uppercase(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.6.sp,
+                    color = AppTheme.SanctuaryGold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
+                Text(
+                    text = strings.onboardingSetupTitle,
+                    fontSize = if (isCompact) 20.sp else 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AppTheme.TextPrimary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = if (isCompact) 25.sp else 30.sp,
+                    letterSpacing = (-0.4).sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
+                Text(
+                    text = strings.onboardingSetupDesc,
+                    fontSize = if (isCompact) 13.sp else 14.sp,
+                    color = AppTheme.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = if (isCompact) 18.sp else 21.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                )
+            }
+
+            // Card 1: Primary Tracking Device (Phone vs Wear OS Watch)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(AppTheme.NeoGlassBackgroundBrush)
+                    .border(1.dp, AppTheme.GlassStroke, RoundedCornerShape(22.dp))
+                    .padding(if (isCompact) 14.dp else 18.dp)
+                    .testTag("onboarding_v2_primary_device_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.onboardingPrimaryModeLabel,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    val statusText = when {
+                        !watchState.isSupported -> strings.watchIosPhase8
+                        watchState.isConnected -> strings.watchConnectedPrefix.replace(
+                            "%1",
+                            watchState.connectedNodeName ?: strings.onboardingModeWatch
+                        )
+                        else -> strings.onboardingWatchStatusStandby
+                    }
+                    val statusTint = when {
+                        watchState.isConnected -> AppTheme.AccentEmerald
+                        watchState.isSupported -> AppTheme.SanctuaryGold
+                        else -> AppTheme.TextSecondary
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(statusTint.copy(alpha = if (AppTheme.isDark) 0.16f else 0.12f))
+                            .border(1.dp, statusTint.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("onboarding_v2_watch_status_badge")
+                    ) {
+                        Text(
+                            text = statusText,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OnboardingFocusChip(
+                        text = strings.onboardingPrimaryPhone,
+                        isSelected = !preferWatch,
+                        testTag = "onboarding_v2_primary_phone",
+                        onClick = {
+                            preferWatch = false
+                            persistOnboardingPrimaryDevice(false)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OnboardingFocusChip(
+                        text = strings.onboardingPrimaryWatch,
+                        isSelected = preferWatch && watchState.isSupported,
+                        testTag = "onboarding_v2_primary_watch",
+                        onClick = {
+                            if (watchState.isSupported) {
+                                preferWatch = true
+                                persistOnboardingPrimaryDevice(true)
+                            } else {
+                                preferWatch = false
+                                persistOnboardingPrimaryDevice(false)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = when {
+                        !watchState.isSupported -> strings.watchSyncIosPlanned
+                        preferWatch -> strings.onboardingPrimaryWatchHint
+                        else -> strings.onboardingPrimaryPhoneHint
+                    },
+                    fontSize = 12.sp,
+                    color = AppTheme.TextSecondary,
+                    lineHeight = 17.sp
+                )
+            }
+
+            // Card 2: Optional Camera Access
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(AppTheme.NeoGlassBackgroundBrush)
+                    .border(1.dp, AppTheme.GlassStroke, RoundedCornerShape(22.dp))
+                    .padding(if (isCompact) 14.dp else 18.dp)
+                    .testTag("onboarding_v2_camera_setup_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.onboardingCameraOptionalTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTheme.TextPrimary
+                )
+                Text(
+                    text = strings.onboardingCameraOptionalDesc,
+                    fontSize = 12.sp,
+                    color = AppTheme.TextSecondary,
+                    lineHeight = 17.sp
+                )
+
                 AnimatedContent(
                     targetState = cameraPermission.isGranted,
                     transitionSpec = {
@@ -485,7 +755,7 @@ private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
                                     color = AppTheme.AccentAmber,
                                     textAlign = TextAlign.Center,
                                     lineHeight = 16.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                             }
                         }
@@ -522,62 +792,9 @@ private fun OnboardingV2PrivacySlide(cameraPermission: CameraPermissionState) {
                         }
                     }
                 }
-
-                val watchState by PhoneWatchSyncBridge.state.collectAsState()
-                if (watchState.isSupported) {
-                    var preferWatch by remember {
-                        mutableStateOf(AppPreferences.getBoolean("picker_watch_selected", false))
-                    }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = strings.onboardingPrimaryModeLabel,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppTheme.TextSecondary,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OnboardingFocusChip(
-                                text = strings.onboardingPrimaryWatch,
-                                isSelected = preferWatch,
-                                testTag = "onboarding_v2_primary_watch",
-                                onClick = {
-                                    preferWatch = true
-                                    AppPreferences.setBoolean("picker_watch_selected", true)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            OnboardingFocusChip(
-                                text = strings.onboardingPrimaryPhone,
-                                isSelected = !preferWatch,
-                                testTag = "onboarding_v2_primary_phone",
-                                onClick = {
-                                    preferWatch = false
-                                    AppPreferences.setBoolean("picker_watch_selected", false)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = strings.countingDisclaimer,
-                    fontSize = 12.sp,
-                    color = AppTheme.TextMuted,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
             }
         }
-    )
+    }
 }
 
 // -----------------------------------------------------------------------------

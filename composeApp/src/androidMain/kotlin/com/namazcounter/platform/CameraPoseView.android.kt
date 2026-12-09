@@ -69,10 +69,14 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "CameraPoseView"
 private const val MODEL_ASSET = "pose_landmarker_lite.task"
+private const val ANALYSIS_INTERVAL_MS = 50L
+private const val IN_FLIGHT_WATCHDOG_MS = 250L
+private const val MAX_DETECTED_POSES = 3
 
 private tailrec fun Context.findLifecycleOwner(): LifecycleOwner? = when (this) {
     is LifecycleOwner -> this
@@ -126,10 +130,13 @@ actual fun CameraPoseView(
         val main = Handler(Looper.getMainLooper())
         val closed = AtomicBoolean(false)
         val modelLoadFailed = AtomicBoolean(false)
+        val inferenceInFlight = AtomicBoolean(false)
+        val lastDetectSubmittedMs = AtomicLong(0L)
         val landmarkerLock = Any()
         val landmarkerRef = AtomicReference<PoseLandmarker?>(null)
         val analysisRef = AtomicReference<ImageAnalysis?>(null)
         val cameraRef = AtomicReference<Camera?>(null)
+        val bitmapPool = arrayOfNulls<Bitmap>(2)
         val analysisExecutor = Executors.newSingleThreadExecutor()
         val modelExecutor = Executors.newSingleThreadExecutor()
         var provider: ProcessCameraProvider? = null
@@ -207,6 +214,7 @@ actual fun CameraPoseView(
                         context = context,
                         model = buffer,
                         mirrorX = useFrontCamera,
+                        inferenceInFlight = inferenceInFlight,
                         onResult = onResult,
                     )
                     synchronized(landmarkerLock) {
@@ -251,6 +259,7 @@ actual fun CameraPoseView(
                 analysisRef.set(analysis)
                 var lastAnalyzedMs = 0L
                 var lastReportedAspect = 0f
+                var poolSlot = 0
                 val rotationMatrix = Matrix()
                 analysis.setAnalyzer(analysisExecutor) { proxy ->
                     if (closed.get()) {
@@ -258,14 +267,30 @@ actual fun CameraPoseView(
                         return@setAnalyzer
                     }
                     val now = SystemClock.uptimeMillis()
-                    // Reactive ~22 fps pacing (45ms) on bounded 640x480 natively-rotated RGBA frames
-                    // keeps Ruku/Sajda transitions responsive while preserving low CPU & GC overhead.
-                    if (now - lastAnalyzedMs < 45L) {
+                    // Balanced ~20 fps pacing (50ms) + in-flight inference gate avoids Bitmap
+                    // allocations and frame pileup whenever MediaPipe is still processing the last frame.
+                    val inFlightTimedOut = (now - lastDetectSubmittedMs.get()) >= IN_FLIGHT_WATCHDOG_MS
+                    if (now - lastAnalyzedMs < ANALYSIS_INTERVAL_MS ||
+                        (inferenceInFlight.get() && !inFlightTimedOut)
+                    ) {
                         proxy.close()
                         return@setAnalyzer
                     }
                     lastAnalyzedMs = now
-                    val aspect = analyse(proxy, landmarkerLock, closed, landmarkerRef, rotationMatrix, now)
+                    val slot = poolSlot
+                    poolSlot = (poolSlot + 1) and 1
+                    val aspect = analyse(
+                        proxy = proxy,
+                        landmarkerLock = landmarkerLock,
+                        closed = closed,
+                        inferenceInFlight = inferenceInFlight,
+                        lastDetectSubmittedMs = lastDetectSubmittedMs,
+                        landmarkerRef = landmarkerRef,
+                        bitmapPool = bitmapPool,
+                        poolSlot = slot,
+                        rotationMatrix = rotationMatrix,
+                        timestampMs = now,
+                    )
                     if (aspect > 0f && kotlin.math.abs(aspect - lastReportedAspect) > 0.01f) {
                         lastReportedAspect = aspect
                         main.post {
@@ -330,6 +355,13 @@ actual fun CameraPoseView(
             modelExecutor.shutdown()
             synchronized(landmarkerLock) {
                 try { landmarkerRef.getAndSet(null)?.close() } catch (_: Throwable) { }
+            }
+            for (i in bitmapPool.indices) {
+                val bmp = bitmapPool[i]
+                bitmapPool[i] = null
+                if (bmp != null && !bmp.isRecycled) {
+                    bmp.recycle()
+                }
             }
         }
     }
@@ -419,16 +451,18 @@ private fun createLandmarker(
     context: Context,
     model: ByteBuffer,
     mirrorX: Boolean,
+    inferenceInFlight: AtomicBoolean,
     onResult: (List<PoseFrame>) -> Unit,
 ): PoseLandmarker {
     val options = PoseLandmarker.PoseLandmarkerOptions.builder()
         .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(model).build())
         .setRunningMode(RunningMode.LIVE_STREAM)
-        .setNumPoses(4)
+        .setNumPoses(MAX_DETECTED_POSES)
         .setMinPoseDetectionConfidence(0.42f)
         .setMinPosePresenceConfidence(0.42f)
         .setMinTrackingConfidence(0.42f)
         .setResultListener { result, _ ->
+            inferenceInFlight.set(false)
             val landmarksList = result.landmarks()
             if (landmarksList.isEmpty()) {
                 onResult(emptyList())
@@ -451,29 +485,61 @@ private fun createLandmarker(
                 onResult(frames)
             }
         }
-        .setErrorListener { e -> android.util.Log.e(TAG, "MediaPipe error: ${e.message}") }
+        .setErrorListener { e ->
+            inferenceInFlight.set(false)
+            android.util.Log.e(TAG, "MediaPipe error: ${e.message}")
+        }
         .build()
     return PoseLandmarker.createFromOptions(context, options)
+}
+
+private fun acquireFrameBitmap(
+    proxy: ImageProxy,
+    bitmapPool: Array<Bitmap?>,
+    poolSlot: Int,
+): Bitmap {
+    val plane = proxy.planes.firstOrNull()
+    val w = proxy.width
+    val h = proxy.height
+    // Fast zero-allocation path for tightly-packed CameraX RGBA_8888 buffers (common 640x480 case).
+    if (plane != null && plane.pixelStride == 4 && plane.rowStride == w * 4 && w > 0 && h > 0) {
+        val existing = bitmapPool[poolSlot]
+        val reusable = if (existing != null && !existing.isRecycled && existing.width == w && existing.height == h) {
+            existing
+        } else {
+            existing?.takeIf { !it.isRecycled }?.recycle()
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmapPool[poolSlot] = it }
+        }
+        val buf = plane.buffer
+        buf.rewind()
+        reusable.copyPixelsFromBuffer(buf)
+        return reusable
+    }
+    return proxy.toBitmap()
 }
 
 private fun analyse(
     proxy: ImageProxy,
     landmarkerLock: Any,
     closed: AtomicBoolean,
+    inferenceInFlight: AtomicBoolean,
+    lastDetectSubmittedMs: AtomicLong,
     landmarkerRef: AtomicReference<PoseLandmarker?>,
+    bitmapPool: Array<Bitmap?>,
+    poolSlot: Int,
     rotationMatrix: Matrix,
     timestampMs: Long,
 ): Float {
     try {
         if (closed.get() || landmarkerRef.get() == null) return 0f
-        val raw = proxy.toBitmap()
+        val raw = acquireFrameBitmap(proxy, bitmapPool, poolSlot)
         val rotation = proxy.imageInfo.rotationDegrees % 360
         val bmp = if (rotation == 0) {
             raw
         } else {
             rotationMatrix.setRotate(rotation.toFloat())
             val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotationMatrix, true)
-            if (rotated !== raw) {
+            if (rotated !== raw && raw !== bitmapPool[poolSlot]) {
                 raw.recycle()
             }
             rotated
@@ -483,10 +549,13 @@ private fun analyse(
         synchronized(landmarkerLock) {
             if (closed.get()) return aspect
             val landmarker = landmarkerRef.get() ?: return aspect
+            inferenceInFlight.set(true)
+            lastDetectSubmittedMs.set(timestampMs)
             landmarker.detectAsync(mpImage, timestampMs)
         }
         return aspect
     } catch (t: Throwable) {
+        inferenceInFlight.set(false)
         android.util.Log.w(TAG, "frame skipped: ${t.message}")
         return 0f
     } finally {

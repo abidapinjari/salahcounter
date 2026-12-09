@@ -210,6 +210,28 @@ interface AppStrings {
     val onboardingMatDesc: String
     val onboardingMatTag1: String
     val onboardingMatTag2: String
+    val onboardingModeWatch: String
+    val onboardingWatchTitle: String
+    val onboardingWatchDesc: String
+    val onboardingWatchTag1: String
+    val onboardingWatchTag2: String
+    val onboardingWatchBadgeCalibrated: String
+    val onboardingWatchBadgeSynced: String
+    val onboardingWatchFooterQiyam: String
+    val onboardingWatchFooterRuku: String
+    val onboardingWatchFooterSajda: String
+    val onboardingWatchFooterJalsa: String
+    val onboardingWatchFooterIncrement: String
+    val onboardingPrivacyTitle: String
+    val onboardingPrivacyDesc: String
+    val onboardingEyebrowSetup: String
+    val onboardingSetupTitle: String
+    val onboardingSetupDesc: String
+    val onboardingPrimaryWatchHint: String
+    val onboardingPrimaryPhoneHint: String
+    val onboardingWatchStatusStandby: String
+    val onboardingCameraOptionalTitle: String
+    val onboardingCameraOptionalDesc: String
 
     // Settings & Privacy Screen
     val settingsTitle: String

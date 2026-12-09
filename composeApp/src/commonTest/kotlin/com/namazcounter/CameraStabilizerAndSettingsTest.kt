@@ -219,4 +219,80 @@ class CameraStabilizerAndSettingsTest {
         assertTrue(qiyamAccent != sajdaAccent, "Qiyam and Sajda must have distinct accents")
         assertEquals(com.namazcounter.ui.AppTheme.AccentAmber, outOfFrameAccent)
     }
+
+    @Test
+    fun prayerSessionRecoversFromJalsaToRukuAndSajdaToRukuWithoutDeadlock() {
+        val dhuhr = Prayers.all.first { it.id == "dhuhr_fard" }
+        val session = PrayerSession(dhuhr)
+        var t = 1_000L
+
+        fun feedSensor(posture: Posture, durationMs: Long = 1_000L) {
+            val end = t + durationMs
+            while (t <= end) {
+                session.onSensorPosture(posture, t, isSensorReady = true)
+                t += 100L
+            }
+        }
+
+        // Complete Rakat 1 -> sit in Jalsa / Tashahhud
+        feedSensor(Posture.QIYAM, 1_000L)
+        feedSensor(Posture.RUKU, 1_000L)
+        feedSensor(Posture.QIYAM, 1_000L)
+        feedSensor(Posture.SAJDA, 1_200L)
+        feedSensor(Posture.JALSA, 1_000L)
+        feedSensor(Posture.SAJDA, 1_200L)
+        feedSensor(Posture.JALSA, 1_500L)
+        assertEquals(1, session.state.value.counter.completed)
+        assertEquals(Posture.JALSA, session.state.value.posture)
+
+        // Stand from Jalsa straight into Ruku (bypassing 600ms upright Qiyam hold)
+        feedSensor(Posture.RUKU, 1_200L)
+        assertEquals(Posture.RUKU, session.state.value.posture, "PrayerSession must recover from JALSA -> RUKU")
+        assertTrue(session.state.value.counter.rukuSeenInCurrent)
+        feedSensor(Posture.SAJDA, 1_200L)
+        feedSensor(Posture.JALSA, 1_000L)
+        feedSensor(Posture.SAJDA, 1_200L)
+        assertEquals(2, session.state.value.counter.sajdasInCurrent)
+
+        // Go from Sajda 2 straight into Ruku without 600ms upright Qiyam hold -> ends Sajda 2 & enters Ruku
+        feedSensor(Posture.RUKU, 1_500L)
+        assertEquals(2, session.state.value.counter.completed)
+        assertEquals(Posture.RUKU, session.state.value.posture, "PrayerSession must recover from SAJDA -> RUKU")
+        feedSensor(Posture.SAJDA, 1_200L)
+        feedSensor(Posture.JALSA, 1_000L)
+        feedSensor(Posture.SAJDA, 1_200L)
+        feedSensor(Posture.QIYAM, 1_000L)
+        assertEquals(3, session.state.value.counter.completed)
+        assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
+    }
+
+    @Test
+    fun prayerSessionSimulatePostureHonorsExplicitTimestampsAndZeroDefault() {
+        val fajr = Prayers.all.first { it.id == "fajr_fard" }
+
+        // 1. Default nowMs = 0L uses timeless RakatCounter.onPosture(p) overload cleanly
+        val timeless = PrayerSession(fajr)
+        timeless.simulatePosture(Posture.QIYAM)
+        timeless.simulatePosture(Posture.RUKU)
+        timeless.simulatePosture(Posture.QIYAM)
+        timeless.simulatePosture(Posture.SAJDA)
+        timeless.simulatePosture(Posture.JALSA)
+        timeless.simulatePosture(Posture.SAJDA)
+        timeless.simulatePosture(Posture.JALSA)
+        assertEquals(1, timeless.state.value.counter.completed)
+        assertFalse(timeless.state.value.counter.inTashahhudLock)
+
+        // 2. Explicit positive nowMs uses timed RakatCounter.onPosture(p, nowMs) overload (triggers Tashahhud lock)
+        val timed = PrayerSession(fajr)
+        timed.simulatePosture(Posture.QIYAM, 1_000L)
+        timed.simulatePosture(Posture.RUKU, 2_000L)
+        timed.simulatePosture(Posture.QIYAM, 3_000L)
+        timed.simulatePosture(Posture.SAJDA, 4_000L)
+        timed.simulatePosture(Posture.JALSA, 5_000L)
+        timed.simulatePosture(Posture.SAJDA, 6_000L)
+        timed.simulatePosture(Posture.JALSA, 7_000L)
+        timed.simulatePosture(Posture.JALSA, 11_500L) // > 3500ms post-Sajda 2 Jalsa hold -> Tashahhud lock
+        assertEquals(1, timed.state.value.counter.completed)
+        assertTrue(timed.state.value.counter.inTashahhudLock, "Explicit nowMs in simulatePosture must advance timed Tashahhud lock")
+    }
 }

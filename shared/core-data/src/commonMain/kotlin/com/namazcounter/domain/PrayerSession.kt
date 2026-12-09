@@ -61,24 +61,19 @@ class PrayerSession(
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
         val stable = stabilizer.update(filteredRaw, nowMs)
-        val effectiveStable = if (movementGraph.shouldAcceptStabilizedTransition(prevPosture, stable)) {
-            stable
-        } else {
-            prevPosture
-        }
         val validatedQuality = movementGraph.validateTransitionConfidence(
             from = prevPosture,
-            to = effectiveStable,
+            to = stable,
             signalQuality = rigQuality,
         )
-        val c = counter.onPosture(effectiveStable, nowMs)
-        movementGraph.recordStablePosture(
-            stable = effectiveStable,
+        val c = advanceWithGraphBridge(
+            prevPosture = prevPosture,
+            stable = stable,
+            prevCompleted = prevCompleted,
+            validatedQuality = validatedQuality,
             nowMs = nowMs,
-            quality = validatedQuality,
-            rakatCompletedNow = c.completed > prevCompleted,
         )
-        val nextPosture = if (visible) effectiveStable else Posture.UNKNOWN
+        val nextPosture = if (visible) stable else Posture.UNKNOWN
         _state.value = cur.copy(
             counter = c,
             posture = nextPosture,
@@ -148,29 +143,55 @@ class PrayerSession(
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
         val stable = stabilizer.update(filteredRaw, nowMs)
-        val effectiveStable = if (movementGraph.shouldAcceptStabilizedTransition(prevPosture, stable)) {
-            stable
-        } else {
-            prevPosture
-        }
         val validatedQuality = movementGraph.validateTransitionConfidence(
             from = prevPosture,
-            to = effectiveStable,
+            to = stable,
             signalQuality = signalQuality,
         )
-        val c = counter.onPosture(effectiveStable, nowMs)
-        movementGraph.recordStablePosture(
-            stable = effectiveStable,
+        val c = advanceWithGraphBridge(
+            prevPosture = prevPosture,
+            stable = stable,
+            prevCompleted = prevCompleted,
+            validatedQuality = validatedQuality,
             nowMs = nowMs,
-            quality = validatedQuality,
-            rakatCompletedNow = c.completed > prevCompleted,
         )
         _state.value = cur.copy(
             counter = c,
-            posture = effectiveStable,
+            posture = stable,
             personVisible = true,
         )
-        emitTransitions(prevPosture, effectiveStable, prevCompleted, c, nowMs)
+        emitTransitions(prevPosture, stable, prevCompleted, c, nowMs)
+    }
+
+    private fun advanceWithGraphBridge(
+        prevPosture: Posture,
+        stable: Posture,
+        prevCompleted: Int,
+        validatedQuality: Float,
+        nowMs: Long,
+    ): CounterState {
+        var completedBeforeTarget = prevCompleted
+        if (!movementGraph.shouldAcceptStabilizedTransition(prevPosture, stable)) {
+            val bridge = movementGraph.inferredBridgePosture(prevPosture, stable)
+            if (bridge != Posture.UNKNOWN) {
+                val bridgeCounter = counter.onPosture(bridge, nowMs)
+                movementGraph.recordStablePosture(
+                    stable = bridge,
+                    nowMs = nowMs,
+                    quality = validatedQuality,
+                    rakatCompletedNow = bridgeCounter.completed > prevCompleted,
+                )
+                completedBeforeTarget = bridgeCounter.completed
+            }
+        }
+        val c = counter.onPosture(stable, nowMs)
+        movementGraph.recordStablePosture(
+            stable = stable,
+            nowMs = nowMs,
+            quality = validatedQuality,
+            rakatCompletedNow = c.completed > completedBeforeTarget,
+        )
+        return c
     }
 
     /**
@@ -231,7 +252,7 @@ class PrayerSession(
         if (cur.paused) return
         val prevPosture = cur.posture
         val prevCompleted = cur.counter.completed
-        val c = counter.onPosture(p)
+        val c = if (nowMs > 0L) counter.onPosture(p, nowMs) else counter.onPosture(p)
         _state.value = cur.copy(counter = c, posture = p, personVisible = true)
         emitTransitions(prevPosture, p, prevCompleted, c, nowMs)
     }

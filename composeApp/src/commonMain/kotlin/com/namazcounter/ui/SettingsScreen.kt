@@ -100,8 +100,9 @@ fun SettingsScreen(
         }
     }
 
-    if (!showLanguageDialog && !showCalibrationCoach) {
-        BackHandler { onBack() }
+    // Modals (LanguageSelectorDialog & CalibrationCoachModal via ModalOverlayContainer) own Back while open.
+    BackHandler(enabled = !showLanguageDialog && !showCalibrationCoach) {
+        onBack()
     }
 
     Box(

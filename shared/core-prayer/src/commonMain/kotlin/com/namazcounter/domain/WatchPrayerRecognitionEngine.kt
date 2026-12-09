@@ -313,37 +313,46 @@ class WatchPrayerRecognitionEngine(
             isUpwardRise = isUpwardRise || rawLabel == PostureLabel.TRANSITION,
         )
         val stableUiPosture = stabilizer.update(filteredRaw, nowMs)
-        val effectiveStable = if (movementGraph.shouldAcceptStabilizedTransition(prevUiPosture, stableUiPosture)) {
-            stableUiPosture
-        } else {
-            prevUiPosture
-        }
         val validatedConfidence = movementGraph.validateTransitionConfidence(
             from = prevUiPosture,
-            to = effectiveStable,
+            to = stableUiPosture,
             signalQuality = clampedConfidence,
         )
-        val nextCounter = counter.onPosture(effectiveStable, nowMs)
+        var completedBeforeTarget = prevCompleted
+        if (!movementGraph.shouldAcceptStabilizedTransition(prevUiPosture, stableUiPosture)) {
+            val bridge = movementGraph.inferredBridgePosture(prevUiPosture, stableUiPosture)
+            if (bridge != Posture.UNKNOWN) {
+                val bridgeCounter = counter.onPosture(bridge, nowMs)
+                movementGraph.recordStablePosture(
+                    stable = bridge,
+                    nowMs = nowMs,
+                    quality = validatedConfidence,
+                    rakatCompletedNow = bridgeCounter.completed > prevCompleted,
+                )
+                completedBeforeTarget = bridgeCounter.completed
+            }
+        }
+        val nextCounter = counter.onPosture(stableUiPosture, nowMs)
         movementGraph.recordStablePosture(
-            stable = effectiveStable,
+            stable = stableUiPosture,
             nowMs = nowMs,
             quality = validatedConfidence,
-            rakatCompletedNow = nextCounter.completed > prevCompleted,
+            rakatCompletedNow = nextCounter.completed > completedBeforeTarget,
         )
 
         val stableLabel = when {
-            effectiveStable == Posture.UNKNOWN -> PostureLabel.UNKNOWN
-            nextCounter.inTashahhudLock && effectiveStable == Posture.JALSA -> PostureLabel.TASHAHHUD
-            effectiveStable == rawUiPosture -> rawLabel
-            effectiveStable == prevUiPosture -> lastSnapshot.stableLabel
-            else -> PostureLabel.fromUiPosture(effectiveStable)
+            stableUiPosture == Posture.UNKNOWN -> PostureLabel.UNKNOWN
+            nextCounter.inTashahhudLock && stableUiPosture == Posture.JALSA -> PostureLabel.TASHAHHUD
+            stableUiPosture == rawUiPosture -> rawLabel
+            stableUiPosture == prevUiPosture -> lastSnapshot.stableLabel
+            else -> PostureLabel.fromUiPosture(stableUiPosture)
         }
 
         val snapshot = RecognitionSnapshot(
             timestampMs = nowMs,
             rawLabel = rawLabel,
             stableLabel = stableLabel,
-            uiPosture = effectiveStable,
+            uiPosture = stableUiPosture,
             counter = nextCounter,
             confidence = validatedConfidence,
             gapDetected = gapDetected,
@@ -352,7 +361,7 @@ class WatchPrayerRecognitionEngine(
         lastSnapshot = snapshot
 
         val rakatCompleted = nextCounter.completed > prevCompleted
-        val postureChanged = effectiveStable != Posture.UNKNOWN && effectiveStable != prevUiPosture
+        val postureChanged = stableUiPosture != Posture.UNKNOWN && stableUiPosture != prevUiPosture
         return EngineStepResult(
             snapshot = snapshot,
             postureChanged = postureChanged,

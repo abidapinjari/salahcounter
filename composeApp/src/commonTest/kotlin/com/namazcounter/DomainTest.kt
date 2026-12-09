@@ -1126,10 +1126,12 @@ class SessionEventAndDebugLogTest {
 
         // Drive Rakat 2 via simulatePosture -> emits RakatCompleted(reachedTarget = true)
         session.simulatePosture(Posture.QIYAM, t)
-        session.simulatePosture(Posture.SAJDA, t + 100L)
-        session.simulatePosture(Posture.JALSA, t + 200L)
-        session.simulatePosture(Posture.SAJDA, t + 300L)
-        session.simulatePosture(Posture.JALSA, t + 400L)
+        session.simulatePosture(Posture.RUKU, t + 1_000L)
+        session.simulatePosture(Posture.QIYAM, t + 2_000L)
+        session.simulatePosture(Posture.SAJDA, t + 3_000L)
+        session.simulatePosture(Posture.JALSA, t + 4_500L)
+        session.simulatePosture(Posture.SAJDA, t + 6_000L)
+        session.simulatePosture(Posture.JALSA, t + 7_500L)
 
         val allRakats = events.filterIsInstance<SessionEvent.RakatCompleted>()
         assertEquals(2, allRakats.size)
@@ -1572,11 +1574,15 @@ class NotificationPermissionFallbackTest {
 }
 
 class OnboardingSlidesParityTest {
-    @Test fun allSixOnboardingSlidesAndModeTagsLocalizedAcrossFourLocales() {
+    @Test fun allEightOnboardingSlidesAndModeTagsLocalizedAcrossFourLocales() {
         assertEquals(
-            6,
+            8,
             com.namazcounter.ui.ONBOARDING_V2_PAGE_COUNT,
-            "Onboarding must expose all 6 dedicated slides (Precision, Posture, Camera, Pocket, Mat, Privacy)",
+            "Onboarding must expose all 8 dedicated single-purpose slides (Precision, Posture, Camera, Pocket, Mat, Watch, Privacy, Quick Setup)",
+        )
+        assertFalse(
+            com.namazcounter.ui.ONBOARDING_FINISH_FORCES_CAMERA_PROMPT,
+            "Finishing onboarding on Slide 8 must NOT force a camera permission popup",
         )
         val locales = listOf(
             "en" to com.namazcounter.ui.EnglishStrings,
@@ -1599,9 +1605,31 @@ class OnboardingSlidesParityTest {
                 "onboardingMatDesc" to strings.onboardingMatDesc,
                 "onboardingMatTag1" to strings.onboardingMatTag1,
                 "onboardingMatTag2" to strings.onboardingMatTag2,
+                "onboardingModeWatch" to strings.onboardingModeWatch,
+                "onboardingWatchTitle" to strings.onboardingWatchTitle,
+                "onboardingWatchDesc" to strings.onboardingWatchDesc,
+                "onboardingWatchTag1" to strings.onboardingWatchTag1,
+                "onboardingWatchTag2" to strings.onboardingWatchTag2,
+                "onboardingWatchBadgeCalibrated" to strings.onboardingWatchBadgeCalibrated,
+                "onboardingWatchBadgeSynced" to strings.onboardingWatchBadgeSynced,
+                "onboardingWatchFooterQiyam" to strings.onboardingWatchFooterQiyam,
+                "onboardingWatchFooterRuku" to strings.onboardingWatchFooterRuku,
+                "onboardingWatchFooterSajda" to strings.onboardingWatchFooterSajda,
+                "onboardingWatchFooterJalsa" to strings.onboardingWatchFooterJalsa,
+                "onboardingWatchFooterIncrement" to strings.onboardingWatchFooterIncrement,
+                "onboardingPrivacyTitle" to strings.onboardingPrivacyTitle,
+                "onboardingPrivacyDesc" to strings.onboardingPrivacyDesc,
                 "slide4Title" to strings.slide4Title,
                 "slide4Tag1" to strings.slide4Tag1,
                 "slide4Tag2" to strings.slide4Tag2,
+                "onboardingEyebrowSetup" to strings.onboardingEyebrowSetup,
+                "onboardingSetupTitle" to strings.onboardingSetupTitle,
+                "onboardingSetupDesc" to strings.onboardingSetupDesc,
+                "onboardingPrimaryWatchHint" to strings.onboardingPrimaryWatchHint,
+                "onboardingPrimaryPhoneHint" to strings.onboardingPrimaryPhoneHint,
+                "onboardingWatchStatusStandby" to strings.onboardingWatchStatusStandby,
+                "onboardingCameraOptionalTitle" to strings.onboardingCameraOptionalTitle,
+                "onboardingCameraOptionalDesc" to strings.onboardingCameraOptionalDesc,
             )
             keys.forEach { (name, value) ->
                 assertTrue(value.isNotBlank(), "Locale '$code' has blank onboarding field '$name'")
@@ -1615,7 +1643,56 @@ class OnboardingSlidesParityTest {
                     strings.onboardingMatTag1 != com.namazcounter.ui.EnglishStrings.onboardingMatTag1,
                     "Locale '$code' onboardingMatTag1 not translated",
                 )
+                assertTrue(
+                    strings.onboardingWatchTitle != com.namazcounter.ui.EnglishStrings.onboardingWatchTitle,
+                    "Locale '$code' onboardingWatchTitle not translated",
+                )
+                assertTrue(
+                    strings.onboardingPrivacyTitle != com.namazcounter.ui.EnglishStrings.onboardingPrivacyTitle,
+                    "Locale '$code' onboardingPrivacyTitle not translated",
+                )
+                assertTrue(
+                    strings.onboardingSetupTitle != com.namazcounter.ui.EnglishStrings.onboardingSetupTitle,
+                    "Locale '$code' onboardingSetupTitle not translated",
+                )
+                assertTrue(
+                    strings.onboardingCameraOptionalDesc != com.namazcounter.ui.EnglishStrings.onboardingCameraOptionalDesc,
+                    "Locale '$code' onboardingCameraOptionalDesc not translated",
+                )
             }
+        }
+    }
+
+    @Test fun setupSlidePersistsPrimaryDeviceAndFinishesCleanlyWithoutForcingCameraPrompt() {
+        val original = com.namazcounter.ui.isOnboardingPrimaryWatchSelected()
+        try {
+            com.namazcounter.ui.persistOnboardingPrimaryDevice(true)
+            assertTrue(com.namazcounter.ui.isOnboardingPrimaryWatchSelected())
+            assertTrue(com.namazcounter.platform.AppPreferences.getBoolean("picker_watch_selected", false))
+
+            com.namazcounter.ui.persistOnboardingPrimaryDevice(false)
+            assertFalse(com.namazcounter.ui.isOnboardingPrimaryWatchSelected())
+            assertFalse(com.namazcounter.platform.AppPreferences.getBoolean("picker_watch_selected", true))
+
+            // Primary CTA advances on slides 0..6 and finishes directly on slide 7
+            var nextTarget = -1
+            var finishCount = 0
+            com.namazcounter.ui.resolveOnboardingPrimaryAction(
+                currentPage = 5,
+                onNextPage = { nextTarget = it },
+                onFinish = { finishCount++ },
+            )
+            assertEquals(6, nextTarget)
+            assertEquals(0, finishCount)
+
+            com.namazcounter.ui.resolveOnboardingPrimaryAction(
+                currentPage = com.namazcounter.ui.ONBOARDING_V2_PAGE_COUNT - 1,
+                onNextPage = { nextTarget = it },
+                onFinish = { finishCount++ },
+            )
+            assertEquals(1, finishCount)
+        } finally {
+            com.namazcounter.ui.persistOnboardingPrimaryDevice(original)
         }
     }
 }

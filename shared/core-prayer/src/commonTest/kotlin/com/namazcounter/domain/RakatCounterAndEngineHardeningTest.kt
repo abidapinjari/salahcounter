@@ -28,7 +28,7 @@ class RakatCounterAndEngineHardeningTest {
     }
 
     @Test
-    fun defaultEngineBlocksImpossibleStabilizedSajdaToRukuTransition() {
+    fun defaultEngineHealsTransientMidSajdaRukuAndRecoversFromSustainedTransitionWithoutDeadlock() {
         val fajr = Prayers.all.first { it.id == "fajr_fard" }
         val engine = DefaultPrayerRecognitionEngine(
             SessionConfig(
@@ -52,16 +52,23 @@ class RakatCounterAndEngineHardeningTest {
         hold(PostureLabel.SAJDA)
         assertEquals(Posture.SAJDA, engine.currentSnapshot.uiPosture)
 
-        // Direct SAJDA -> RUKU (impossible without rising through JALSA/QIYAM) must be held at SAJDA
-        hold(PostureLabel.RUKU, steps = 16)
+        // 1. Brief transient mid-Sajda RUKU flicker (< adaptiveGlitchHealMs ~550ms) MUST heal to SAJDA
+        hold(PostureLabel.RUKU, steps = 4)
         assertEquals(Posture.SAJDA, engine.currentSnapshot.uiPosture)
         assertEquals(0, engine.currentSnapshot.counter.completed)
 
-        // Canonical SAJDA -> JALSA -> SAJDA -> rise to QIYAM completes rakat 1 cleanly
+        // Return to Sajda -> canonical SAJDA -> JALSA -> SAJDA -> QIYAM completes Rakat 1 cleanly
+        hold(PostureLabel.SAJDA, steps = 6)
         hold(PostureLabel.JALSA)
         hold(PostureLabel.SAJDA)
-        hold(PostureLabel.QIYAM)
+        assertEquals(2, engine.currentSnapshot.counter.sajdasInCurrent)
+
+        // 2. Sustained SAJDA 2 -> RUKU (> adaptiveGlitchHealMs + minHoldMs) recovers via inferred QIYAM
+        //    bridge (completing Rakat 1 & entering Ruku for Rakat 2) instead of deadlocking at SAJDA
+        hold(PostureLabel.RUKU, steps = 16)
+        assertEquals(Posture.RUKU, engine.currentSnapshot.uiPosture)
         assertEquals(1, engine.currentSnapshot.counter.completed)
+        assertTrue(engine.currentSnapshot.counter.rukuSeenInCurrent)
         assertTrue(engine.currentSnapshot.confidence > 0.7f)
     }
 }
