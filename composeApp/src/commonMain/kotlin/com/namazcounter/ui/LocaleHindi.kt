@@ -379,4 +379,13 @@ object HindiStrings : AppStrings {
     override val sensorNotifChannelDesc = "स्क्रीन लॉक होने पर भी जेब और जायनमाज़ मुद्रा ट्रैकिंग सक्रिय रखता है"
     override val sensorNotifDefaultTitle = "नमाज़ काउंटर • सेंसर ट्रैकिंग"
     override val sensorNotifDefaultDetail = "स्क्रीन लॉक होने पर नमाज़ की हरकतें ट्रैक हो रही हैं"
+    override val settingsNotificationsTitle = "लॉक-स्क्रीन सूचनाएँ"
+    override val sessionNotificationDeclinedHint = "सूचनाएँ बंद • गिनती जारी रहेगी; सेटिंग्स से कभी भी चालू करें"
+    override val sensorSignalStrength = "सिग्नल %d%"
+    override val sensorReadinessCalibratingPocket = "कैलिब्रेट करने के लिए क़ियाम में स्थिर खड़े रहें (%d%)"
+    override val sensorReadinessCalibratingMat = "फ़ोन को जायनमाज़ पर सीधा ऊपर की ओर रखें"
+    override val sensorReadinessSlipIntoPocket = "कैलिब्रेट हो गया • जेब में रखें (स्क्रीन अपने आप लॉक होगी)"
+    override val sensorReadinessInPocketArmed = "जेब में • ऑटो-लॉक शील्ड तैयार है"
+    override val sensorReadinessMatArmed = "जायनमाज़ तैयार • गिनती के लिए फ़ोन के ऊपर सजदा करें"
+    override val sensorReadinessWalkingPaused = "हलचल मिली • जारी रखने के लिए क्षण भर स्थिर खड़े रहें"
 }

@@ -441,9 +441,80 @@ fun CameraGuardBanner(
     }
 }
 
+internal enum class SensorReadinessStage {
+    BLOCKED,
+    CALIBRATING,
+    WALKING_PAUSED,
+    READY_PRE_LOCK,
+    ENCLOSED_READY,
+    MAT_READY,
+}
+
+internal data class SensorReadinessSummary(
+    val stage: SensorReadinessStage,
+    val calibrationProgress: Float,
+    val signalStrengthPercent: Int,
+    val activeSensorCount: Int,
+    val isPhoneEnclosed: Boolean,
+    val isMatFlatAndStill: Boolean,
+    val cueText: String,
+)
+
+/**
+ * Pure state-mapping helper turning live [SensorEngineStatus] into a localized calibration,
+ * signal strength, and pre-lock enclosure readiness summary for both Portrait and Landscape.
+ */
+internal fun computeSensorReadinessSummary(
+    mode: TrackingMode,
+    status: SensorEngineStatus,
+    strings: AppStrings,
+): SensorReadinessSummary {
+    val progress = if (status.isCalibrated) 1f else status.calibrationProgress.coerceIn(0f, 1f)
+    val calibPct = (progress * 100f).roundToInt().coerceIn(0, 100)
+    val signalPct = if (status.isModeBlocked) {
+        0
+    } else if (!status.isCalibrated) {
+        calibPct
+    } else {
+        (status.signalQuality * 100f).roundToInt().coerceIn(0, 100)
+    }
+    val stage = when {
+        status.isModeBlocked -> SensorReadinessStage.BLOCKED
+        !status.isCalibrated -> SensorReadinessStage.CALIBRATING
+        status.isWalkingRejected -> SensorReadinessStage.WALKING_PAUSED
+        mode == TrackingMode.PRAYER_MAT -> SensorReadinessStage.MAT_READY
+        status.isPhoneEnclosed -> SensorReadinessStage.ENCLOSED_READY
+        else -> SensorReadinessStage.READY_PRE_LOCK
+    }
+    val cueText = when (stage) {
+        SensorReadinessStage.BLOCKED -> status.healthWarning
+            ?: status.statusHint.ifEmpty {
+                if (mode == TrackingMode.PRAYER_MAT) strings.sensorMatDefaultHint else strings.sensorPocketDefaultHint
+            }
+        SensorReadinessStage.CALIBRATING -> if (mode == TrackingMode.PRAYER_MAT) {
+            strings.sensorReadinessCalibratingMat
+        } else {
+            strings.sensorReadinessCalibratingPocket.replace("%d", calibPct.toString())
+        }
+        SensorReadinessStage.WALKING_PAUSED -> strings.sensorReadinessWalkingPaused
+        SensorReadinessStage.READY_PRE_LOCK -> strings.sensorReadinessSlipIntoPocket
+        SensorReadinessStage.ENCLOSED_READY -> strings.sensorReadinessInPocketArmed
+        SensorReadinessStage.MAT_READY -> strings.sensorReadinessMatArmed
+    }
+    return SensorReadinessSummary(
+        stage = stage,
+        calibrationProgress = progress,
+        signalStrengthPercent = signalPct,
+        activeSensorCount = status.activeSensorCount,
+        isPhoneEnclosed = status.isPhoneEnclosed,
+        isMatFlatAndStill = status.isMatFlatAndStill,
+        cueText = cueText,
+    )
+}
+
 /**
  * Serene multi-sensor backdrop rendered in Pocket Mode and Prayer Mat Mode (no camera stream required).
- * Displays calibration progress, fused sensor telemetry pills, and quick Recalibrate / Pocket Lock controls.
+ * Displays calibration progress ring, live signal strength, enclosure readiness cue, and quick controls.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -457,11 +528,24 @@ fun SensorSessionBackdrop(
     modifier: Modifier = Modifier,
     compactSideBySide: Boolean = false,
     includeBackground: Boolean = true,
+    showNotificationHint: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
+    val readiness = computeSensorReadinessSummary(mode = mode, status = status, strings = strings)
     val ringProgress by animateFloatAsState(
-        targetValue = if (status.isCalibrated) 1f else status.calibrationProgress.coerceIn(0.08f, 1f),
+        targetValue = if (status.isCalibrated) 1f else readiness.calibrationProgress.coerceIn(0.08f, 1f),
         animationSpec = tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)
+    )
+    val readinessAccent by animateColorAsState(
+        targetValue = when (readiness.stage) {
+            SensorReadinessStage.BLOCKED -> AppTheme.AccentRose
+            SensorReadinessStage.CALIBRATING -> AppTheme.ElectricBlueTop
+            SensorReadinessStage.WALKING_PAUSED -> AppTheme.AccentAmber
+            SensorReadinessStage.READY_PRE_LOCK -> AppTheme.SanctuaryGold
+            SensorReadinessStage.ENCLOSED_READY,
+            SensorReadinessStage.MAT_READY -> AppTheme.AccentEmerald
+        },
+        animationSpec = tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut),
     )
 
     @Composable
@@ -479,13 +563,6 @@ fun SensorSessionBackdrop(
                 TrackingMode.POCKET_CHEST -> strings.modeChestShort
                 TrackingMode.POCKET_TROUSER -> strings.modeTrouserShort
                 TrackingMode.PRAYER_MAT -> strings.modeMatShort
-            }
-            val statusHintText = status.statusHint.ifEmpty {
-                if (mode == TrackingMode.PRAYER_MAT) {
-                    strings.sensorMatDefaultHint
-                } else {
-                    strings.sensorPocketDefaultHint
-                }
             }
 
             @Composable
@@ -591,7 +668,7 @@ fun SensorSessionBackdrop(
                             )
                         } else {
                             Text(
-                                text = "${(status.calibrationProgress * 100).toInt()}%",
+                                text = "${(readiness.calibrationProgress * 100f).roundToInt()}%",
                                 fontSize = if (isCompactHeight) 14.sp else 24.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = AppTheme.ElectricBlueTop
@@ -607,6 +684,43 @@ fun SensorSessionBackdrop(
                             }
                         }
                     }
+                }
+            }
+
+            @Composable
+            fun PreLockReadinessBadge(compact: Boolean) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sensor_readiness_indicator")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(readinessAccent.copy(alpha = if (AppTheme.isDark) 0.14f else 0.10f))
+                        .border(1.dp, readinessAccent.copy(alpha = 0.48f), RoundedCornerShape(14.dp))
+                        .padding(
+                            horizontal = if (compact) 10.dp else 14.dp,
+                            vertical = if (compact) 6.dp else 9.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(readinessAccent),
+                    )
+                    Text(
+                        text = readiness.cueText,
+                        fontSize = if (compact) 11.sp else 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary,
+                        lineHeight = if (compact) 14.sp else 17.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sensor_readiness_cue"),
+                    )
                 }
             }
 
@@ -627,13 +741,13 @@ fun SensorSessionBackdrop(
                 if (isCompactHeight) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SensorHalo()
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 text = modeTitle,
@@ -641,34 +755,21 @@ fun SensorSessionBackdrop(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = AppTheme.TextPrimary
                             )
-                            Text(
-                                text = statusHintText,
-                                fontSize = 11.sp,
-                                color = AppTheme.TextSecondary,
-                                lineHeight = 14.sp,
-                                maxLines = 2
-                            )
+                            PreLockReadinessBadge(compact = true)
                         }
                     }
                 } else {
                     // Live concentric sensor calibration / posture halo
                     SensorHalo()
 
-                    // Mode Title + Live Sensor Status Hint
+                    // Mode Title + Localized Pre-Lock Calibration & Enclosure Readiness Cue
                     Text(
                         text = modeTitle,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = AppTheme.TextPrimary
                     )
-                    Text(
-                        text = statusHintText,
-                        fontSize = 12.5.sp,
-                        color = AppTheme.TextSecondary,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
+                    PreLockReadinessBadge(compact = false)
                 }
 
                 // Live Multi-Sensor Telemetry Pills (wrap cleanly on compact landscape halves)
@@ -678,8 +779,17 @@ fun SensorSessionBackdrop(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     TelemetryPill(
-                        label = strings.sensorActiveCount.replace("%d", status.activeSensorCount.toString()),
+                        label = strings.sensorActiveCount.replace("%d", readiness.activeSensorCount.toString()),
                         accent = if (status.isModeBlocked) AppTheme.AccentRose else AppTheme.ElectricBlueTop
+                    )
+                    TelemetryPill(
+                        label = strings.sensorSignalStrength.replace("%d", readiness.signalStrengthPercent.toString()),
+                        accent = when {
+                            readiness.signalStrengthPercent >= 75 -> AppTheme.AccentEmerald
+                            readiness.signalStrengthPercent >= 45 -> AppTheme.SanctuaryGold
+                            else -> AppTheme.AccentAmber
+                        },
+                        modifier = Modifier.testTag("sensor_signal_strength_pill"),
                     )
                     if (mode.isPocket) {
                         val pocketPct = (status.pocketDetection.confidence * 100f).toInt()
@@ -691,20 +801,30 @@ fun SensorSessionBackdrop(
                             },
                             accent = if (status.isPhoneEnclosed) AppTheme.AccentEmerald else AppTheme.SanctuaryGold
                         )
-                        TelemetryPill(
-                            label = strings.sensorLockReady,
-                            accent = AppTheme.AccentEmerald
-                        )
                     } else {
                         TelemetryPill(
                             label = if (status.isMatFlatAndStill) strings.sensorFlatOk else strings.sensorTiltFlat,
                             accent = if (status.isMatFlatAndStill) AppTheme.AccentEmerald else AppTheme.AccentAmber
                         )
-                        TelemetryPill(
-                            label = strings.sensorLockReady,
-                            accent = AppTheme.AccentEmerald
-                        )
                     }
+                }
+
+                // Calm non-blocking notification hint when Android 13+ notifications were declined
+                if (showNotificationHint) {
+                    Text(
+                        text = strings.sessionNotificationDeclinedHint,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = AppTheme.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("session_notification_declined_hint")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AppTheme.PillBackground)
+                            .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
                 }
 
                 // Prominent warning banner if any required or supporting sensor is missing or stalled
@@ -797,9 +917,9 @@ fun SensorSessionBackdrop(
 }
 
 @Composable
-private fun TelemetryPill(label: String, accent: Color) {
+private fun TelemetryPill(label: String, accent: Color, modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(AppTheme.PillBackground)
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))

@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "Namaz Counter";
 "NSCameraUsageDescription" = "Namaz Counter needs camera access to detect prayer postures locally on your device. Video is processed in volatile memory only and is never recorded or sent anywhere.";
+"NSMotionUsageDescription" = "Namaz Counter optionally uses the on-device barometer and motion sensors to detect elevation changes during prayer postures locally on your device. Sensor data never leaves your phone.";

@@ -455,6 +455,17 @@ interface AppStrings {
     val sensorNotifChannelDesc: String
     val sensorNotifDefaultTitle: String
     val sensorNotifDefaultDetail: String
+    val settingsNotificationsTitle: String
+    val sessionNotificationDeclinedHint: String
+
+    // Pocket & Prayer Mat Pre-Lock Readiness Feedback
+    val sensorSignalStrength: String
+    val sensorReadinessCalibratingPocket: String
+    val sensorReadinessCalibratingMat: String
+    val sensorReadinessSlipIntoPocket: String
+    val sensorReadinessInPocketArmed: String
+    val sensorReadinessMatArmed: String
+    val sensorReadinessWalkingPaused: String
 }
 
 /**

@@ -379,4 +379,13 @@ object ArabicStrings : AppStrings {
     override val sensorNotifChannelDesc = "يبقي تتبع الجيب وسجادة الصلاة نشطاً أثناء قفل الشاشة"
     override val sensorNotifDefaultTitle = "عداد الصلاة • تتبع الحساسات"
     override val sensorNotifDefaultDetail = "تتبع حركات الصلاة أثناء قفل الشاشة"
+    override val settingsNotificationsTitle = "إشعارات شاشة القفل"
+    override val sessionNotificationDeclinedHint = "الإشعارات متوقفة • يستمر العدّ؛ يمكنك تفعيلها من الإعدادات بأي وقت"
+    override val sensorSignalStrength = "الإشارة %d%"
+    override val sensorReadinessCalibratingPocket = "قف ثابتاً في القيام للمعايرة (%d%)"
+    override val sensorReadinessCalibratingMat = "ضع الهاتف مسطحاً ووجهه للأعلى على السجادة"
+    override val sensorReadinessSlipIntoPocket = "تمت المعايرة • ضعه في الجيب (ستقفل الشاشة تلقائياً)"
+    override val sensorReadinessInPocketArmed = "داخل الجيب • درع القفل التلقائي جاهز"
+    override val sensorReadinessMatArmed = "السجادة جاهزة • اسجد فوق الهاتف للعدّ"
+    override val sensorReadinessWalkingPaused = "تم رصد حركة • قف ثابتاً للحظة للاستئناف"
 }

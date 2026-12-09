@@ -833,6 +833,73 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                     }
                 }
             }
+
+            // Card 3 (Android 13+ only, when not yet granted): Optional Lock-Screen Notification Access
+            val notificationPermission = rememberNotificationPermissionState()
+            if (notificationPermission.isRequiredOnPlatform && !notificationPermission.isGranted) {
+                val openNotifSettings = shouldOpenNotificationSettingsInsteadOfPrompt(
+                    hasRequestedOnce = notificationPermission.hasRequestedOnce,
+                    shouldShowRationale = notificationPermission.shouldShowRationale,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(AppTheme.NeoGlassBackgroundBrush)
+                        .border(1.dp, AppTheme.GlassStroke, RoundedCornerShape(22.dp))
+                        .padding(if (isCompact) 14.dp else 18.dp)
+                        .testTag("onboarding_v2_notification_setup_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = strings.settingsNotificationsTitle,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.TextPrimary
+                    )
+                    Text(
+                        text = strings.notificationPermissionHint,
+                        fontSize = 12.sp,
+                        color = AppTheme.TextSecondary,
+                        lineHeight = 17.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("onboarding_v2_allow_notifications_button")
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(AppTheme.ElectricBlueTop.copy(alpha = if (AppTheme.isDark) 0.14f else 0.10f))
+                            .border(
+                                width = 1.dp,
+                                color = AppTheme.ElectricBlueTop.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    if (openNotifSettings) {
+                                        notificationPermission.openAppSettings()
+                                    } else {
+                                        notificationPermission.launchPermissionRequest()
+                                    }
+                                }
+                            )
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (openNotifSettings) strings.openSettings else strings.notificationPermissionAllow,
+                            color = AppTheme.ElectricBlueTop,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

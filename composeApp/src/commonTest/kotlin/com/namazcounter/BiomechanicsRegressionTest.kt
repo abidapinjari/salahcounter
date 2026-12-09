@@ -590,4 +590,221 @@ class BiomechanicsRegressionTest {
         assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
         assertEquals(MatchStatus.MATCHED, session.state.value.counter.match)
     }
+
+    @Test
+    fun trouserPocketCalmNonBarometerDeepThighSajda2CountsWithoutImpulseAndIgnoresJalsaShift() {
+        val noBaroCaps = allCaps.copy(hasBarometer = false)
+        val classifier = SensorFusionPostureClassifier(TrackingMode.POCKET_TROUSER)
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+        var t = 1_000L
+
+        // 1. Calibrate upright inside pocket (0 deg, no barometer)
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(classifier.status.isCalibrated)
+
+        // 2. Standing Qiyam hold -> Ruku (30 deg) -> Upright recovery
+        t = feedWindow(classifier, session, t, 1_000L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.QIYAM, session.state.value.posture)
+        t = feedWindow(classifier, session, t, 1_100L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(30f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.RUKU, session.state.value.posture)
+        t = feedWindow(classifier, session, t, 800L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+
+        // 3. Sajda 1 (deep horizontal thigh 78 deg) with initial kneel downward impulse (2.4 m/s^2)
+        val sajda1Start = t
+        t = feedWindow(classifier, session, t, 1_700L) { ts ->
+            val accel = if (ts - sajda1Start < 250L) Vec3(0f, 2.4f, 0f) else Vec3()
+            SensorSnapshot(
+                gravity = gravityAtTilt(78f),
+                linearAccel = accel,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.SAJDA, session.state.value.posture, "Sajda 1 must confirm at 78 deg with kneel impulse")
+
+        // 4. Seated Jalsa (~96 deg) with stationary +/- 5 deg shifting (91..101 deg) for 4.2s
+        //    so any earlier downward impulse expires (> 3.5s) AND verify shifting never misfires Sajda 2
+        val jalsaAngles = floatArrayOf(96f, 92f, 99f, 91f, 97f, 93f, 100f, 96f)
+        var stepIdx = 0
+        t = feedWindow(classifier, session, t, 4_200L) { ts ->
+            val deg = jalsaAngles[(stepIdx++ / 8) % jalsaAngles.size]
+            SensorSnapshot(
+                gravity = gravityAtTilt(deg),
+                linearAccel = Vec3(),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.JALSA, session.state.value.posture, "Stationary +/- 5 deg Jalsa shifting must remain JALSA")
+        assertEquals(1, session.state.value.counter.sajdasInCurrent, "Stationary Jalsa shifting must NEVER trigger Sajda 2")
+
+        // 5. Calm, unhurried Sajda 2 at 82 deg (slightly flatter than Sajda 1's 78 deg, still >= 15 deg below ~100 deg Jalsa peak)
+        //    with ZERO barometer and ZERO accel impulse -> confirms via sustained 700ms hold and stays latched
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(82f),
+                linearAccel = Vec3(),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.SAJDA, session.state.value.posture, "Calm non-barometer deep-thigh Sajda 2 must confirm via sustained drop and stay latched")
+
+        // 6. Seated Jalsa -> Stand up to Qiyam -> Rakat 1 completes cleanly with Ruku recorded
+        t = feedWindow(classifier, session, t, 1_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(96f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        t = feedWindow(classifier, session, t, 1_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(1, session.state.value.counter.completed, "Calm non-barometer deep-thigh rakat must complete")
+        assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
+    }
+
+    @Test
+    fun standingPocketFabricDriftBlendsBaselineOnlyDuringCalmQiyamAndNeverDuringRuku() {
+        val classifier = SensorFusionPostureClassifier(TrackingMode.POCKET_CHEST)
+        val session = PrayerSession(Prayers.all.first { it.name == "Dhuhr" })
+        var t = 1_000L
+
+        // 1. Calibrate upright inside pocket at 0 deg
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(classifier.status.isCalibrated)
+        assertEquals(1, classifier.status.calibrationEpoch)
+
+        // 2. Fabric settles to 18 deg off baseline while standing calmly in Qiyam for 12s
+        t = feedWindow(classifier, session, t, 12_000L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(18f),
+                linearAccel = Vec3(0.03f, 0.02f, 0.01f),
+                gyroscope = Vec3(0.01f, 0.01f, 0.01f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(1, classifier.status.calibrationEpoch, "Silent standing drift must NOT fire haptic re-anchor epoch")
+        assertTrue(
+            classifier.status.tiltFromBaselineDeg < 14.5f,
+            "Expected gentle standing baseline blend to reduce 18 deg drift below 14.5 deg, was ${classifier.status.tiltFromBaselineDeg}"
+        )
+
+        // 3. Guard check: holding RUKU (58 deg) calmly for 10s must NEVER pull baselineGravity
+        classifier.reset()
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        t = feedWindow(classifier, session, t, 10_000L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(58f),
+                linearAccel = Vec3(0.02f, 0.01f, 0.01f),
+                gyroscope = Vec3(0.01f, 0.01f, 0.01f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        t = feedWindow(classifier, session, t, 800L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(
+            classifier.status.tiltFromBaselineDeg < 2f,
+            "Baseline must remain unshifted after sustained calm RUKU, was ${classifier.status.tiltFromBaselineDeg}"
+        )
+
+        // 4. Guard check: high motion (linMag >= 0.22) at 18 deg for 10s must NOT blend baselineGravity
+        t = feedWindow(classifier, session, t, 10_000L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(18f),
+                linearAccel = Vec3(0.45f, 0.20f, 0.10f),
+                gyroscope = Vec3(0.02f, 0.02f, 0.02f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(
+            classifier.status.tiltFromBaselineDeg >= 16.5f,
+            "Baseline must not blend while linMag >= 0.22, was ${classifier.status.tiltFromBaselineDeg}"
+        )
+    }
 }

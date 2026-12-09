@@ -169,6 +169,22 @@ class CameraStabilizerAndSettingsTest {
             assertTrue(s.sensorNotifChannelDesc.isNotBlank(), "${lang.code}: sensorNotifChannelDesc blank")
             assertTrue(s.sensorNotifDefaultTitle.isNotBlank(), "${lang.code}: sensorNotifDefaultTitle blank")
             assertTrue(s.sensorNotifDefaultDetail.isNotBlank(), "${lang.code}: sensorNotifDefaultDetail blank")
+            assertTrue(s.settingsNotificationsTitle.isNotBlank(), "${lang.code}: settingsNotificationsTitle blank")
+            assertTrue(s.sessionNotificationDeclinedHint.isNotBlank(), "${lang.code}: sessionNotificationDeclinedHint blank")
+            assertTrue(s.sensorSignalStrength.contains("%d"), "${lang.code}: sensorSignalStrength placeholder missing")
+            assertTrue(s.sensorReadinessCalibratingPocket.contains("%d"), "${lang.code}: sensorReadinessCalibratingPocket placeholder missing")
+            assertTrue(s.sensorReadinessCalibratingMat.isNotBlank(), "${lang.code}: sensorReadinessCalibratingMat blank")
+            assertTrue(s.sensorReadinessSlipIntoPocket.isNotBlank(), "${lang.code}: sensorReadinessSlipIntoPocket blank")
+            assertTrue(s.sensorReadinessInPocketArmed.isNotBlank(), "${lang.code}: sensorReadinessInPocketArmed blank")
+            assertTrue(s.sensorReadinessMatArmed.isNotBlank(), "${lang.code}: sensorReadinessMatArmed blank")
+            assertTrue(s.sensorReadinessWalkingPaused.isNotBlank(), "${lang.code}: sensorReadinessWalkingPaused blank")
+            if (lang != AppLanguage.ENGLISH) {
+                assertTrue(s.settingsNotificationsTitle != EnglishStrings.settingsNotificationsTitle, "${lang.code}: settingsNotificationsTitle not translated")
+                assertTrue(s.sessionNotificationDeclinedHint != EnglishStrings.sessionNotificationDeclinedHint, "${lang.code}: sessionNotificationDeclinedHint not translated")
+                assertTrue(s.sensorReadinessSlipIntoPocket != EnglishStrings.sensorReadinessSlipIntoPocket, "${lang.code}: sensorReadinessSlipIntoPocket not translated")
+                assertTrue(s.sensorReadinessInPocketArmed != EnglishStrings.sensorReadinessInPocketArmed, "${lang.code}: sensorReadinessInPocketArmed not translated")
+                assertTrue(s.sensorReadinessMatArmed != EnglishStrings.sensorReadinessMatArmed, "${lang.code}: sensorReadinessMatArmed not translated")
+            }
         }
         assertTrue(AppLanguage.ARABIC.isRtl)
         assertTrue(AppLanguage.URDU.isRtl)
@@ -548,6 +564,15 @@ class CameraStabilizerAndSettingsTest {
                 isShielded = false,
             )
         )
+        // Signal quality shift >= 5% while unshielded -> emitted
+        assertTrue(
+            com.namazcounter.ui.shouldEmitSensorStatus(
+                current = base.copy(signalQuality = 0.80f),
+                updated = base.copy(signalQuality = 0.90f),
+                showDebug = false,
+                isShielded = false,
+            )
+        )
         // Debug overlay open -> always emitted
         assertTrue(
             com.namazcounter.ui.shouldEmitSensorStatus(
@@ -557,5 +582,121 @@ class CameraStabilizerAndSettingsTest {
                 isShielded = true,
             )
         )
+    }
+
+    @Test
+    fun preLockReadinessSummaryReflectsCalibrationEnclosureSignalAndNonBlockingNotificationHint() {
+        // Session start must never interrupt prayer with a system notification popup
+        assertFalse(com.namazcounter.ui.SESSION_START_AUTO_PROMPTS_NOTIFICATIONS)
+        assertTrue(
+            com.namazcounter.ui.shouldShowSessionNotificationHint(
+                usesCamera = false,
+                isRequiredOnPlatform = true,
+                isGranted = false,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldShowSessionNotificationHint(
+                usesCamera = true,
+                isRequiredOnPlatform = true,
+                isGranted = false,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldShowSessionNotificationHint(
+                usesCamera = false,
+                isRequiredOnPlatform = true,
+                isGranted = true,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldShowSessionNotificationHint(
+                usesCamera = false,
+                isRequiredOnPlatform = false,
+                isGranted = false,
+            )
+        )
+
+        // 1. Pocket calibrating at 50%
+        val calib = com.namazcounter.ui.computeSensorReadinessSummary(
+            mode = com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+            status = com.namazcounter.domain.SensorEngineStatus(
+                mode = com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+                isCalibrated = false,
+                calibrationProgress = 0.5f,
+                activeSensorCount = 5,
+            ),
+            strings = EnglishStrings,
+        )
+        assertEquals(com.namazcounter.ui.SensorReadinessStage.CALIBRATING, calib.stage)
+        assertEquals(50, calib.signalStrengthPercent)
+        assertEquals(5, calib.activeSensorCount)
+        assertTrue(calib.cueText.contains("50%"))
+
+        // 2. Pocket calibrated outside pocket -> clear pre-lock slip-into-pocket cue + live signal strength
+        val preLock = com.namazcounter.ui.computeSensorReadinessSummary(
+            mode = com.namazcounter.domain.TrackingMode.POCKET_TROUSER,
+            status = com.namazcounter.domain.SensorEngineStatus(
+                mode = com.namazcounter.domain.TrackingMode.POCKET_TROUSER,
+                isCalibrated = true,
+                calibrationProgress = 1f,
+                isPhoneEnclosed = false,
+                activeSensorCount = 6,
+                signalQuality = 0.88f,
+            ),
+            strings = EnglishStrings,
+        )
+        assertEquals(com.namazcounter.ui.SensorReadinessStage.READY_PRE_LOCK, preLock.stage)
+        assertEquals(88, preLock.signalStrengthPercent)
+        assertEquals(EnglishStrings.sensorReadinessSlipIntoPocket, preLock.cueText)
+
+        // 3. Pocket enclosed -> armed cue
+        val enclosed = com.namazcounter.ui.computeSensorReadinessSummary(
+            mode = com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+            status = com.namazcounter.domain.SensorEngineStatus(
+                mode = com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+                isCalibrated = true,
+                calibrationProgress = 1f,
+                isPhoneEnclosed = true,
+                activeSensorCount = 7,
+                signalQuality = 0.96f,
+            ),
+            strings = EnglishStrings,
+        )
+        assertEquals(com.namazcounter.ui.SensorReadinessStage.ENCLOSED_READY, enclosed.stage)
+        assertEquals(96, enclosed.signalStrengthPercent)
+        assertEquals(EnglishStrings.sensorReadinessInPocketArmed, enclosed.cueText)
+
+        // 4. Prayer Mat calibrated -> mat ready cue
+        val matReady = com.namazcounter.ui.computeSensorReadinessSummary(
+            mode = com.namazcounter.domain.TrackingMode.PRAYER_MAT,
+            status = com.namazcounter.domain.SensorEngineStatus(
+                mode = com.namazcounter.domain.TrackingMode.PRAYER_MAT,
+                isCalibrated = true,
+                calibrationProgress = 1f,
+                isMatFlatAndStill = true,
+                activeSensorCount = 6,
+                signalQuality = 0.92f,
+            ),
+            strings = EnglishStrings,
+        )
+        assertEquals(com.namazcounter.ui.SensorReadinessStage.MAT_READY, matReady.stage)
+        assertEquals(92, matReady.signalStrengthPercent)
+        assertEquals(EnglishStrings.sensorReadinessMatArmed, matReady.cueText)
+
+        // 5. Blocked sensor mode -> 0% signal
+        val blocked = com.namazcounter.ui.computeSensorReadinessSummary(
+            mode = com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+            status = com.namazcounter.domain.SensorEngineStatus(
+                mode = com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+                isModeBlocked = true,
+                healthWarning = "Accelerometer missing",
+                signalQuality = 0.5f,
+            ),
+            strings = EnglishStrings,
+        )
+        assertEquals(com.namazcounter.ui.SensorReadinessStage.BLOCKED, blocked.stage)
+        assertEquals(0, blocked.signalStrengthPercent)
+        assertEquals("Accelerometer missing", blocked.cueText)
     }
 }

@@ -561,6 +561,47 @@ private fun TrackingAndSensorsCard(
             }
         }
 
+        // Android 13+ Lock-Screen Notifications (pre-prayer opt-in, never interrupts prayer start)
+        val notificationPermission = rememberNotificationPermissionState()
+        if (notificationPermission.isRequiredOnPlatform && !notificationPermission.isGranted) {
+            val openSystemSettings = shouldOpenNotificationSettingsInsteadOfPrompt(
+                hasRequestedOnce = notificationPermission.hasRequestedOnce,
+                shouldShowRationale = notificationPermission.shouldShowRationale,
+            )
+            SettingsRowTile(
+                title = strings.settingsNotificationsTitle,
+                subtitle = strings.notificationPermissionHint,
+                testTag = "settings_notification_permission_row",
+                onClick = {
+                    if (openSystemSettings) {
+                        notificationPermission.openAppSettings()
+                    } else {
+                        notificationPermission.launchPermissionRequest()
+                    }
+                },
+                trailing = {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("settings_allow_notifications_button")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
+                            .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (openSystemSettings) strings.openSettings else strings.notificationPermissionAllow,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppTheme.ElectricBlueTop,
+                            maxLines = 1,
+                        )
+                    }
+                },
+            )
+        }
+
         // Calibration Coach
         SettingsRowTile(
             title = strings.watchCalibrationCoachButton,

@@ -379,4 +379,13 @@ object EnglishStrings : AppStrings {
     override val sensorNotifChannelDesc = "Keeps pocket and prayer mat posture tracking active while screen is locked"
     override val sensorNotifDefaultTitle = "Namaz Counter • Sensor Tracking"
     override val sensorNotifDefaultDetail = "Tracking prayer movements while screen is locked"
+    override val settingsNotificationsTitle = "Lock-Screen Notifications"
+    override val sessionNotificationDeclinedHint = "Notifications off • Counting continues; enable in Settings anytime"
+    override val sensorSignalStrength = "Signal %d%"
+    override val sensorReadinessCalibratingPocket = "Stand still in Qiyam to calibrate (%d%)"
+    override val sensorReadinessCalibratingMat = "Place phone flat face-up on prayer mat"
+    override val sensorReadinessSlipIntoPocket = "Calibrated • Slip into pocket (screen will auto-lock)"
+    override val sensorReadinessInPocketArmed = "In pocket • Auto-lock shield armed"
+    override val sensorReadinessMatArmed = "Mat calibrated • Prostrate over phone to count"
+    override val sensorReadinessWalkingPaused = "Movement detected • Stand still briefly to resume"
 }

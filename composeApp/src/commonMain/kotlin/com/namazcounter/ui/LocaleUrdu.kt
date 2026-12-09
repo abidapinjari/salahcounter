@@ -379,4 +379,13 @@ object UrduStrings : AppStrings {
     override val sensorNotifChannelDesc = "اسکرین لاک ہونے پر بھی جیب اور جائے نماز کی حالت ٹریکنگ فعال رکھتا ہے"
     override val sensorNotifDefaultTitle = "نماز کاؤنٹر • سینسر ٹریکنگ"
     override val sensorNotifDefaultDetail = "اسکرین لاک ہونے پر نماز کی حرکات ٹریک ہو رہی ہیں"
+    override val settingsNotificationsTitle = "لاک اسکرین اطلاعات"
+    override val sessionNotificationDeclinedHint = "اطلاعات بند ہیں • گنتی جاری رہے گی؛ سیٹنگز سے کسی بھی وقت فعال کریں"
+    override val sensorSignalStrength = "سگنل %d%"
+    override val sensorReadinessCalibratingPocket = "کیلیبریشن کے لیے قیام میں ساکن کھڑے رہیں (%d%)"
+    override val sensorReadinessCalibratingMat = "فون کو جائے نماز پر سیدھا اوپر کی جانب رکھیں"
+    override val sensorReadinessSlipIntoPocket = "کیلیبریٹ ہو گیا • جیب میں رکھیں (اسکرین خودکار لاک ہو جائے گی)"
+    override val sensorReadinessInPocketArmed = "جیب میں • آٹو لاک شیلڈ تیار ہے"
+    override val sensorReadinessMatArmed = "جائے نماز تیار • گنتی کے لیے فون کے اوپر سجدہ کریں"
+    override val sensorReadinessWalkingPaused = "حرکت محسوس ہوئی • جاری رکھنے کے لیے لمحہ بھر ساکن کھڑے رہیں"
 }

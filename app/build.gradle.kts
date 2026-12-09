@@ -101,7 +101,6 @@ android {
 
     sourceSets {
         getByName("main") {
-            manifest.srcFile("${rootDir}/composeApp/src/androidMain/AndroidManifest.xml")
             if (bundleModelInApk) {
                 assets.directories.add("${rootDir}/pose_model/src/main/assets")
             }

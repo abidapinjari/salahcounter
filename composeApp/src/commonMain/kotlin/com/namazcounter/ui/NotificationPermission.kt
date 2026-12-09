@@ -15,6 +15,8 @@ interface NotificationPermissionState {
     fun openAppSettings() {}
 }
 
+internal const val SESSION_START_AUTO_PROMPTS_NOTIFICATIONS: Boolean = false
+
 /**
  * Android 13+ grants users a second system prompt after a single denial (when
  * [shouldShowRationale] is `true`), and only requires routing to OS Notification Settings once
@@ -24,6 +26,16 @@ internal fun shouldOpenNotificationSettingsInsteadOfPrompt(
     hasRequestedOnce: Boolean,
     shouldShowRationale: Boolean,
 ): Boolean = hasRequestedOnce && !shouldShowRationale
+
+/**
+ * Returns `true` when Pocket or Prayer Mat starts without Android 13+ notification permission so
+ * the session renders a calm non-blocking hint instead of interrupting prayer with a system popup.
+ */
+internal fun shouldShowSessionNotificationHint(
+    usesCamera: Boolean,
+    isRequiredOnPlatform: Boolean,
+    isGranted: Boolean,
+): Boolean = !usesCamera && isRequiredOnPlatform && !isGranted
 
 @Composable
 expect fun rememberNotificationPermissionState(): NotificationPermissionState

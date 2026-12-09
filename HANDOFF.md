@@ -4,38 +4,36 @@
 - **Repository / Git**: Branch `main`, remote `origin` (`git@github.com:abidapinjari/salahcounter.git`) configured with `~/.ssh/salahcounter`.
 - **Working Tree State**: Clean after initial commit and push to `origin/main`.
 - **Architecture Summary**:
-  - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`).
-  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`).
-  - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`).
-  - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)`.
-  - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1.45 MB** release APK) with W1–W8 OLED Compose UI, `specialUse` FGS, `OngoingActivity`, `WearHapticEngine`, Quick-Launch Tile, gated Stage 1 Debug CSV recorder, and Wear Data Layer sync.
-  - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer`.
-  - `:app`: Android application entry module (**45.01 MB** release APK, zero `INTERNET`, Play Services Wearable companion sync).
+  - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **33/33** tests).
+  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`, **22/22** tests).
+  - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
+  - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**80/80** host tests).
+  - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,734 B / 3.26 MB** release AAB, **21/21** tests) with W1–W8 OLED Compose UI, `specialUse` FGS, `OngoingActivity`, `WearHapticEngine`, Quick-Launch Tile, gated Stage 1 Debug CSV recorder, and Wear Data Layer sync.
+  - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer` (**5/5** tests).
+  - `:app`: Android application entry module (**17,596,728 B / 16.78 MB** `arm64-v8a` APK, **14,089,124 B / 13.44 MB** `armeabi-v7a` APK with `-PbundleModel=true -PprodAbiOnly=true`, **28,617,396 B / 27.29 MB** release AAB, **0** manifest merger warnings, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`, Play Services Wearable companion sync).
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
-- `./gradlew test`: Passed (**30 unit tests, 0 failures, 0 skipped** across all test suites).
-- `./gradlew :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosX64 :composeApp:compileKotlinIosSimulatorArm64`: Passed (**All 3 iOS targets compile with 0 errors**).
-- `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -destination "id=7B5138A4-AF77-4960-A85B-183057CE3189" -configuration Debug build`: **BUILD SUCCEEDED**.
-- `xcrun simctl install 7B5138A4-AF77-4960-A85B-183057CE3189 <build-app-path>`: Installed on iOS Simulator `iPhone 18 Pro`.
-- `xcrun simctl launch 7B5138A4-AF77-4960-A85B-183057CE3189 com.namazcounter.ios`: Successfully launched, process active (`PID 70414`), verified running with Skiko Metal pipeline rendering without crashing.
-- `./gradlew :composeApp:bundleRelease`: Passed (generated signed `composeApp-release.aab` with R8 minification, resource shrinking, and `:pose_model` asset pack).
-- `./gradlew :composeApp:installDebug -PbundleModel=true`: Passed and verified live on Pixel 9 Pro XL (`47031FDAS00C0D`).
-- `./gradlew :composeApp:lintDebug`: Passed with 0 errors (application icon and adaptive icons verified).
-- **On-Device & Simulator State Verification**:
-  - iOS Simulator: Running live on `iPhone 18 Pro` (iOS 27.2 / iOS 18+ runtime) with Compose Multiplatform UI, dark mode neo-tactile glass UI, and Skiko rendering.
-  - Line-by-line iOS alignment: Verified AVFoundation camera permission state (`CameraPermission.ios.kt`), high-contrast dark theme notice in session screen (`CameraPoseView.ios.kt`), `NSUserDefaults` persistence (`AppPreferences.ios.kt`), `UIImpactFeedbackGenerator` & `UINotificationFeedbackGenerator` haptics and `AudioToolbox` chimes (`PlatformFeedback.ios.kt`), `NSDateFormatter` localized formatting (`PlatformDateTime.ios.kt`), safe area layout insets (`statusBarsPadding()` & `navigationBarsPadding()`), and SwiftUI `@main` hosting structure (`iosApp.swift`).
-  - `has_completed_onboarding` persistence: Skipping/completing onboarding persists; re-launching directly opens PrayerPickerScreen.
-  - Theme & Language persistence: Switching language/theme persists across app force stops.
-  - BackHandler: Pressing system Back key from live camera session returns cleanly to PrayerPickerScreen without killing the app.
-  - History Empty State & Persistence: Displays clean empty state card ("No prayers recorded yet"); mock data completely removed.
-  - PlatformFeedback: Haptic vibration (`VibrationEffect` / `UIImpactFeedbackGenerator`) and acoustic chime (`ToneGenerator` / `AudioServicesPlaySystemSound`) configured to confirm rakat tracking.
-  - Frame throttling: Throttled to ~13-14 fps (every 75ms), saving 50%+ CPU/battery and eliminating GC thrashing.
+- **Unit & Replay Tests (`--rerun-tasks`)**: **181 / 181 PASSED** (`0` fail, `0` err, `0` skip):
+  - `:shared:core-detection:testAndroidHostTest`: **33 / 33** (`:shared:core-detection:jvmTest`: **33 / 33**)
+  - `:shared:core-prayer:testAndroidHostTest`: **22 / 22** (`:shared:core-prayer:jvmTest`: **22 / 22**)
+  - `:shared:core-data:testAndroidHostTest`: **20 / 20**
+  - `:composeApp:testAndroidHostTest`: **80 / 80**
+  - `:tools:replay:test`: **5 / 5**
+  - `:wearApp:testDebugUnitTest`: **21 / 21**
+- **Android Lint & Manifests**: `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; `:app:processDebugMainManifest` & `:app:processReleaseMainManifest` **0 warnings**; **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, or MediaPipe `datatransport` in merged `:app` and `:wearApp` manifests (`MANIFESTS_CLEAN_OK`); `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
+- **R8 Release Artifacts (Exact Verified Sizes)**:
+  - `app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk`: **17,596,728 B (16.78 MB)**
+  - `app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned.apk`: **14,089,124 B (13.44 MB)**
+  - `app/build/outputs/bundle/release/app-release.aab`: **28,617,396 B (27.29 MB)**
+  - `wearApp/build/outputs/apk/release/wearApp-release-unsigned.apk`: **1,322,565 B (1.26 MB)** (`< 5 MB` budget)
+  - `wearApp/build/outputs/bundle/release/wearApp-release.aab`: **3,414,734 B (3.26 MB)**
+- **iOS Targets**: `./gradlew :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosX64 :composeApp:compileKotlinIosSimulatorArm64` **PASSED (0 errors)** (`xcodebuild` / iOS Simulator requires macOS Xcode).
 
 ## Active / Open Work Items & Next Steps
-- Production signing keystore setup (`signingConfigs` in `composeApp/build.gradle.kts`) when user is ready to create release keys for Google Play Console upload.
-- Google Play Store listing preparation (Privacy policy link & Data safety declaration specifying local on-device camera processing only).
-- iOS Camera & CoreML / Vision pose estimation integration (if camera-based prayer counting is desired on iOS target).
+- Production signing keystore configuration (`keystore.properties` or `NC_STORE_*` env vars consumed by `app/build.gradle.kts`) for Google Play Console upload.
+- Google Play Store & App Store Connect metadata/listing preparation (offline-only privacy & data safety declarations).
+- macOS Xcode `xcodebuild` archive + physical iPhone Vision/CoreMotion QA and physical Apple Watch Phase 8 feasibility spike.
 
 ## Chronological Session Changelog
 - **2026-11-05 (Session 1)**:
@@ -897,6 +895,16 @@
     - **Lint, R8 & iOS**: `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **PASSED**; `app-arm64-v8a-release-unsigned.apk` (`17,596,732 B`), `app-armeabi-v7a-release-unsigned.apk` (`14,089,128 B`), `wearApp-release-unsigned.apk` (`1,322,565 B`, `< 5 MB`), `NO_INTERNET_PERMS` on both merged release manifests, `PURE_STDLIB_OK`, and `compileKotlinIosArm64` / `IosSimulatorArm64` / `IosX64` all **PASSED (`0` errors)**.
     - **Pixel (`Pixel_9_Pro_XL`)**: `./gradlew :app:installDebug -PbundleModel=true` installed cleanly and cold-launched `com.namazcounter/.MainActivity` (`TotalTime: 836ms`, `Status: ok`).
   - **Remaining Improvements Flagged for Next Pass**: See follow-up prompt delivered in Session (deep horizontal-thigh Sajda 2 relaxation when femur stays `> 70°`, prayer-pace/motion-energy & adaptive calibration telemetry, Android notification permission rationale polish, iOS `xcodebuild` Simulator UI verify after Pocket fixes).
+- **2026-12-10 (Conflict Reconciliation: Calm Deep-Thigh Sajda 2, Pocket Drift Resilience, Pre-Prayer Notifications, Readiness HUD & Manifest Cleanup)**:
+  - **Reconciled 4 Overwritten Files After Cross-Session Merge (`SensorFusion.kt`, `BiomechanicsRegressionTest.kt`, `MEMORY.md`, `HANDOFF.md`)**:
+    - Preserved **100%** of the Pixel hardware fixes in `Posture.kt` (`350 ms` `SAJDA -> JALSA`), `App.kt` (`isSensorReady = isCalibrated && !isModeBlocked`, non-blocking notification hint, 5% `signalQuality` emission gating), `SensorFusion.kt` (`walkingActiveSinceMs`, outside-pocket settle `QIYAM` guard, `seatedFloorRise`, `<= 25.5°` Qiyam / `26°..37°` Ruku, Chest `90°`/`78°`/`72°`/`<= 36°` & Tashahhud `-> RUKU` escape, `MIN_SAJDA_TO_SAJDA_GAP_MS = 500L`), and `BiomechanicsRegressionTest.kt` (`trouserPocketHandCalibratedLoosePocketAndBriskJalsaCountsTwoRakats`, `chestPocketFlatBackSajdaWithoutBarometerAndSlowStandupCountsTwoFullRakats`).
+    - Restored calm / non-barometer deep-thigh Sajda 2 fallback (`DEEP_SAJDA_CALM_DROP_DEG = 15f`, `DEEP_SAJDA_CALM_HOLD_MS = 700L`, `GENTLE_DOWNWARD_CUE_ACCEL = 0.45f`, plus Sajda 2 anchor tilt latching) and guarded standing pocket fabric-drift compensation (`4_000 ms` calm `QIYAM` in `8°..24°`, unit-normalized `0.98f/0.02f` blend every `500 ms`, never bumping `calibrationEpoch` or blending during `RUKU`/`JALSA`/`SAJDA` or motion) in `SensorFusion.kt` along with both regression tests in `BiomechanicsRegressionTest.kt`.
+    - Verified all companion changes remain intact: `NotificationPermission.kt`, `SettingsScreen.kt`, `OnboardingScreen.kt`, `SensorModeComponents.kt`, 4-locale strings (`en`/`ar`/`hi`/`ur`), `app/src/main/AndroidManifest.xml`, `composeApp/src/androidMain/AndroidManifest.xml`, `app/build.gradle.kts`, and 4 localized `iosApp/iosApp/*.lproj/InfoPlist.strings`.
+  - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **181 / 181 unit & replay tests PASSED** (`0` fail, `0` err, `0` skip across all 6 Android/JVM suites with `--rerun-tasks`: `:shared:core-detection:testAndroidHostTest` 33/33, `:shared:core-prayer:testAndroidHostTest` 22/22, `:shared:core-data:testAndroidHostTest` 20/20, `:composeApp:testAndroidHostTest` 80/80, `:tools:replay:test` 5/5, `:wearApp:testDebugUnitTest` 21/21; plus mirrored `:shared:core-detection:jvmTest` 33/33 & `:shared:core-prayer:jvmTest` 22/22).
+    - Manifest merger: **0 warnings** (`:composeApp:processAndroidMainManifest`, `:app:processDebugMainManifest`, `:app:processReleaseMainManifest`); **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, or `datatransport` in all merged `:app` and `:wearApp` manifests (`MANIFESTS_CLEAN_OK`).
+    - `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**; all 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) **0 errors**; `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
+    - **Exact R8 Release Artifact Sizes**: `app-arm64-v8a-release-unsigned.apk` (`-PbundleModel=true -PprodAbiOnly=true`) **17,596,728 B (16.78 MB)**, `app-armeabi-v7a-release-unsigned.apk` **14,089,124 B (13.44 MB)**, `app-release.aab` **28,617,396 B (27.29 MB)**, `wearApp-release-unsigned.apk` **1,322,565 B (1.26 MB, `< 5 MB`)**, `wearApp-release.aab` **3,414,734 B (3.26 MB)**. `xcodebuild` / iOS Simulator requires macOS Xcode.
 
 
 

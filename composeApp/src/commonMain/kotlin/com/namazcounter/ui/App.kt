@@ -1636,15 +1636,6 @@ private fun SessionScreen(
             worshipperTracker.reset()
             trackState = MultiPersonTrackState()
             syncPauseState()
-            // Request Android 13+ POST_NOTIFICATIONS once for the ongoing lock-screen status card;
-            // foreground sensor tracking degrades gracefully and keeps counting even if declined.
-            if (
-                notificationPermission.isRequiredOnPlatform &&
-                !notificationPermission.isGranted &&
-                !notificationPermission.hasRequestedOnce
-            ) {
-                notificationPermission.launchPermissionRequest()
-            }
         } else {
             pocketShieldActive = false
             cameraGuard.reset()
@@ -1925,6 +1916,11 @@ private fun SessionScreen(
                 onOpenDebug = {
                     showSensorDebug = true
                 },
+                showNotificationHint = shouldShowSessionNotificationHint(
+                    usesCamera = trackingMode.usesCamera,
+                    isRequiredOnPlatform = notificationPermission.isRequiredOnPlatform,
+                    isGranted = notificationPermission.isGranted,
+                ),
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -2679,6 +2675,11 @@ private fun SessionScreen(
                             },
                             compactSideBySide = true,
                             includeBackground = false,
+                            showNotificationHint = shouldShowSessionNotificationHint(
+                                usesCamera = trackingMode.usesCamera,
+                                isRequiredOnPlatform = notificationPermission.isRequiredOnPlatform,
+                                isGranted = notificationPermission.isGranted,
+                            ),
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -3039,6 +3040,7 @@ internal fun shouldEmitSensorStatus(
     }
     val tiltDeltaDeg = abs(updated.tiltFromBaselineDeg.toInt() - current.tiltFromBaselineDeg.toInt())
     if (tiltDeltaDeg >= 2) return true
+    if ((updated.signalQuality * 20f).toInt() != (current.signalQuality * 20f).toInt()) return true
     return (updated.pocketDetection.confidence * 20f).toInt() != (current.pocketDetection.confidence * 20f).toInt()
 }
 
