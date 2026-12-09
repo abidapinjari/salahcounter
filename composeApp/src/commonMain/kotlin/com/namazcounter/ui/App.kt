@@ -1771,7 +1771,10 @@ private fun SessionScreen(
                 session.onSensorPosture(
                     raw = rawPosture,
                     nowMs = snapshot.timestampMs,
-                    isSensorReady = updatedStatus.isCalibrated && !updatedStatus.isWalkingRejected && !updatedStatus.isModeBlocked,
+                    // SensorFusion already returns Posture.UNKNOWN during walking rejection, letting
+                    // PostureStabilizer grace window bridge brief sit-up/drop motion spikes instead of
+                    // wiping active posture holds via stabilizer.reset().
+                    isSensorReady = updatedStatus.isCalibrated && !updatedStatus.isModeBlocked,
                     signalQuality = updatedStatus.signalQuality,
                 )
                 // Auto-engage pure-black OLED touch-lock once phone is safely calibrated inside the pocket

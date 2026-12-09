@@ -344,8 +344,14 @@ class PostureStabilizer(
             candidate = raw
             candidateSince = nowMs
         }
-        // Sajda and Ruku require at least 700ms to prevent transient glitch triggers
-        val requiredHold = if (raw == Posture.SAJDA || raw == Posture.RUKU) 700L else minHoldMs
+        // Sajda and Ruku require at least 700ms to prevent transient glitch triggers;
+        // rising from a confirmed Sajda into Jalsa commits slightly faster (350ms) so brisk
+        // inter-sajda sittings aren't swallowed by sensor/smoothing transition lag.
+        val requiredHold = when {
+            raw == Posture.SAJDA || raw == Posture.RUKU -> 700L
+            stable == Posture.SAJDA && raw == Posture.JALSA -> 350L
+            else -> minHoldMs
+        }
         if (nowMs - candidateSince >= requiredHold) stable = raw
         return stable
     }

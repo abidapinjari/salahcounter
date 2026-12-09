@@ -850,6 +850,7 @@ class SensorFusionPostureClassifier(
     private var lastTrouserSeated = false
     private var trouserSajdaAnchorTiltDeg = -1f
     private var trouserJalsaPeakTiltDeg = -1f
+    private var walkingActiveSinceMs = -1L
 
     // Prayer Mat multi-sensor state
     private var matNearSinceMs = -1L
@@ -905,6 +906,7 @@ class SensorFusionPostureClassifier(
         lastTrouserSeated = false
         trouserSajdaAnchorTiltDeg = -1f
         trouserJalsaPeakTiltDeg = -1f
+        walkingActiveSinceMs = -1L
         matNearSinceMs = -1L
         matInSajda = false
         matInShadowDip = false
@@ -1115,6 +1117,8 @@ class SensorFusionPostureClassifier(
                     )
                     return Posture.QIYAM
                 }
+                // Guard against pre-reanchor 40 deg hand tilt prematurely tripping Sajda 1 during the 600ms settle window
+                return Posture.QIYAM
             } else {
                 reanchorStartMs = -1L
                 reanchorGravSumX = 0f; reanchorGravSumY = 0f; reanchorGravSumZ = 0f; reanchorGravSamples = 0
@@ -1145,8 +1149,17 @@ class SensorFusionPostureClassifier(
             0f
         }
 
-        // 3. Walking / heavy fidgeting rejection gate
-        val walkingRejected = smoothedLinMag > 2.2f || smoothedGyroMag > 2.4f
+        // 3. Walking / heavy fidgeting rejection gate (requires >= 500ms sustained high motion or severe
+        // impact so crisp normal Ruku/Sajda transitions never trigger motion cutouts)
+        val highMotion = smoothedLinMag > 2.35f || smoothedGyroMag > 2.55f
+        val walkingRejected = if (highMotion) {
+            if (walkingActiveSinceMs < 0L) walkingActiveSinceMs = nowMs
+            smoothedLinMag > 4.8f || smoothedGyroMag > 4.5f ||
+                (nowMs - walkingActiveSinceMs).coerceAtLeast(0L) >= 500L
+        } else {
+            walkingActiveSinceMs = -1L
+            false
+        }
         if (walkingRejected) {
             status = SensorEngineStatus(
                 mode = mode,
@@ -1282,9 +1295,10 @@ class SensorFusionPostureClassifier(
         nowMs: Long,
         deltaMs: Long,
     ): Posture {
-        val isSajda = tiltDeg >= 98f ||
-            (tiltDeg >= 85f && baroDropMeters >= 0.45f) ||
-            (tiltDeg >= 93f && recentDownwardDrop)
+        val isSajda = tiltDeg >= 90f ||
+            (tiltDeg >= 78f && (baroDropMeters >= 0.32f || recentDownwardDrop)) ||
+            (sajdasObservedInCycle >= 1 && tiltDeg >= 72f) ||
+            (inSajdaNow && tiltDeg >= 82f)
 
         if (isSajda) {
             if (baroDropMeters >= 0.40f) hadBaroDropInCycle = true
@@ -1303,7 +1317,7 @@ class SensorFusionPostureClassifier(
         }
         sajdaSinceMs = -1L
 
-        val isUpright = tiltDeg <= 32f
+        val isUpright = tiltDeg <= 36f
         if (isUpright) {
             if (inSajdaNow) {
                 inSajdaNow = false
@@ -1373,9 +1387,22 @@ class SensorFusionPostureClassifier(
             }
         }
 
-        // Bowing range (~48°..90°) when standing (not mid-sajda cycle)
-        if (tiltDeg in 48f..90f && sajdasObservedInCycle == 0) {
-            return Posture.RUKU
+        // Bowing range (~40°..89°) when standing (not mid-sajda cycle), or after gentle Tashahhud stand-up
+        if (tiltDeg in 40f..89f) {
+            if (sajdasObservedInCycle == 0) {
+                return Posture.RUKU
+            }
+            if (sajdasObservedInCycle >= 2 && uprightAfterSajda2SinceMs >= 0L &&
+                (nowMs - uprightAfterSajda2SinceMs).coerceAtLeast(0L) >= 1500L
+            ) {
+                sajdasObservedInCycle = 0
+                sajda1ExitedAtMs = -1L
+                singleBendRiseMs = 0L
+                uprightAfterSajda2SinceMs = -1L
+                hadBaroDropInCycle = false
+                postSajda2RiseSeen = false
+                return Posture.RUKU
+            }
         }
 
         return Posture.UNKNOWN
@@ -1390,16 +1417,27 @@ class SensorFusionPostureClassifier(
         nowMs: Long,
     ): Posture {
         // In a trouser pocket:
-        // - Standing Qiyam: thigh vertical (<= 22°)
-        // - Ruku: slight thigh angle (~23°..38°) before prostration
-        // - Sajda (kneeling, hips lifted): typically ~42°..72° (or >= 112°), or deep horizontal thigh
+        // - Standing Qiyam: thigh near vertical (<= 27°, tolerating natural pocket fold/creasing)
+        // - Ruku: slight thigh angle (~28°..37°) before prostration
+        // - Sajda (kneeling, hips lifted): typically ~38°..74° (or >= 110°), or deep horizontal thigh
         //   (~74°..95°) when corroborated by floor elevation/drop cue; Sajda 2 after deep horizontal
         //   Sajda 1 re-enters when thigh dips >= 10° below seated Jalsa peak tilt with floor cue.
-        // - Jalsa / Tashahhud (sitting on heels): thigh horizontal (~76°..110°, or >= anchor + 10°).
-        val floorCue = baroDropMeters >= 0.45f || recentDownwardDrop
-        val normalSajdaAngle = (tiltDeg in 42f..72f) ||
-            tiltDeg >= 112f ||
-            (floorCue && tiltDeg in 38f..74f)
+        // - Jalsa / Tashahhud (sitting on heels): thigh horizontal (~76°..115°) or kneeling-seated
+        //   rise >= (Sajda 1 anchor + 14°) in ~62°..115° (hysteresis down to 60° once seated).
+        val floorCue = baroDropMeters >= 0.40f || recentDownwardDrop
+        val seatedFloorRise = sajdasObservedInCycle >= 1 && trouserSajdaAnchorTiltDeg in 0f..71.9f && (
+            (lastTrouserSeated && tiltDeg in 60f..115f &&
+                tiltDeg > (trouserJalsaPeakTiltDeg - 12f).coerceAtMost(70f)) ||
+                (!lastTrouserSeated &&
+                    tiltDeg >= (trouserSajdaAnchorTiltDeg + 14f).coerceIn(62f, 74f) &&
+                    tiltDeg <= 115f)
+            )
+        val normalSajdaAngle = !seatedFloorRise && (
+            (tiltDeg in 38f..74f) ||
+                tiltDeg >= 110f ||
+                (lastTrouserSeated && sajdasObservedInCycle == 1 && trouserSajdaAnchorTiltDeg in 0f..71.9f &&
+                    tiltDeg in 36f..(trouserJalsaPeakTiltDeg - 12f).coerceAtMost(70f))
+            )
         val deepHorizontalSajda1 = floorCue &&
             !lastTrouserSeated &&
             sajdasObservedInCycle == 0 &&
@@ -1430,6 +1468,9 @@ class SensorFusionPostureClassifier(
                 }
                 uprightAfterSajda2SinceMs = -1L
                 hadSeatedJalsaAfterSajda2 = false
+                postSajda2RiseSeen = false
+            } else if (inSajdaNow && sajdasObservedInCycle == 1 && trouserSajdaAnchorTiltDeg in 0f..71.9f) {
+                trouserSajdaAnchorTiltDeg = trouserSajdaAnchorTiltDeg * 0.85f + tiltDeg * 0.15f
             }
             return Posture.SAJDA
         }
@@ -1437,10 +1478,11 @@ class SensorFusionPostureClassifier(
 
         val seatMinDeg = when {
             trouserSajdaAnchorTiltDeg >= 72f -> (trouserSajdaAnchorTiltDeg + DEEP_SAJDA_REL_DROP_DEG).coerceAtLeast(86f)
-            lastTrouserSeated -> 73f
+            seatedFloorRise -> 60f
+            lastTrouserSeated -> 72f
             else -> 76f
         }
-        val isSeatedHorizontal = tiltDeg in seatMinDeg..115f
+        val isSeatedHorizontal = seatedFloorRise || tiltDeg in seatMinDeg..115f
         if (isSeatedHorizontal) {
             lastTrouserSeated = true
             if (inSajdaNow) {
@@ -1465,21 +1507,26 @@ class SensorFusionPostureClassifier(
         }
         lastTrouserSeated = false
 
-        if (tiltDeg <= 22f) {
+        val isStandingRecover = tiltDeg <= 25.5f ||
+            (sajdasObservedInCycle >= 1 && tiltDeg <= 35f && (!hasBaroNow || baroDropMeters < 0.30f) && abs(accelAlongGravity) >= STAND_UP_VERTICAL_ACCEL_THRESHOLD)
+        if (isStandingRecover) {
             if (inSajdaNow) {
                 inSajdaNow = false
                 if (sajdasObservedInCycle == 1) {
                     sajda1ExitedAtMs = nowMs
                 }
             }
-            // If barometer still indicates floor drop and no vertical rise occurred, wait briefly before QIYAM
-            val baroRecoveredOrAbsent = !hasBaroNow || baroDropMeters < 0.35f || abs(accelAlongGravity) >= 0.9f
+            if (abs(accelAlongGravity) >= STAND_UP_VERTICAL_ACCEL_THRESHOLD || smoothedGyroMag >= STAND_UP_GYRO_THRESHOLD) {
+                postSajda2RiseSeen = true
+            }
+            val baroRecoveredOrAbsent = !hasBaroNow || baroDropMeters < 0.35f || postSajda2RiseSeen
             if (sajdasObservedInCycle >= 2) {
                 if (hadSeatedJalsaAfterSajda2 && baroRecoveredOrAbsent) {
                     sajdasObservedInCycle = 0
                     sajda1ExitedAtMs = -1L
                     uprightAfterSajda2SinceMs = -1L
                     hadSeatedJalsaAfterSajda2 = false
+                    postSajda2RiseSeen = false
                     trouserSajdaAnchorTiltDeg = -1f
                     trouserJalsaPeakTiltDeg = -1f
                     return Posture.QIYAM
@@ -1493,6 +1540,7 @@ class SensorFusionPostureClassifier(
                     sajdasObservedInCycle = 0
                     sajda1ExitedAtMs = -1L
                     uprightAfterSajda2SinceMs = -1L
+                    postSajda2RiseSeen = false
                     trouserSajdaAnchorTiltDeg = -1f
                     trouserJalsaPeakTiltDeg = -1f
                     return Posture.QIYAM
@@ -1500,12 +1548,13 @@ class SensorFusionPostureClassifier(
             }
             sajdasObservedInCycle = 0
             sajda1ExitedAtMs = -1L
+            postSajda2RiseSeen = false
             trouserSajdaAnchorTiltDeg = -1f
             trouserJalsaPeakTiltDeg = -1f
             return Posture.QIYAM
         }
 
-        if (tiltDeg in 23f..38f && sajdasObservedInCycle == 0) {
+        if (tiltDeg in 26f..37f && sajdasObservedInCycle == 0) {
             return Posture.RUKU
         }
 
@@ -1713,15 +1762,15 @@ class SensorFusionPostureClassifier(
         /** Hold margin above Sajda 1 anchor tilt before exiting a deep horizontal Sajda into seated Jalsa. */
         private const val DEEP_SAJDA_HOLD_MARGIN_DEG = 7f
         /** Minimum clear/upright recovery between Sajda 1 exit and Sajda 2 confirmation. */
-        private const val MIN_SAJDA_TO_SAJDA_GAP_MS = 650L
+        private const val MIN_SAJDA_TO_SAJDA_GAP_MS = 500L
         /** Sustained vertical lift duration confirming full standing up from a single bend (shoe tie / Tilawah). */
         private const val SINGLE_BEND_SUSTAINED_RISE_MS = 300L
         /** Brief JALSA completion handoff after Sajda 2 when physical stand-up is confirmed. */
         private const val POST_SAJDA2_HANDOFF_MS = 850L
         /** Vertical linear acceleration magnitude indicating genuine standing up from Tashahhud/Sajda. */
-        private const val STAND_UP_VERTICAL_ACCEL_THRESHOLD = 1.15f
+        private const val STAND_UP_VERTICAL_ACCEL_THRESHOLD = 0.85f
         /** Deliberate torso pitch/rise gyro rate indicating standing up from Tashahhud. */
-        private const val STAND_UP_GYRO_THRESHOLD = 0.65f
+        private const val STAND_UP_GYRO_THRESHOLD = 0.50f
         /** Minimum near dwell on Prayer Mat before emitting SAJDA (filters quick hand waves). */
         private const val MAT_NEAR_DEGLITCH_MS = 180L
         /** Minimum clear duration after Sajda 2 before stand-up recovery cues can arm QIYAM on Prayer Mat. */

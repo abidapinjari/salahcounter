@@ -49,7 +49,7 @@ class BiomechanicsRegressionTest {
         while (t < end) {
             val raw = classifier.process(snapshotAt(t))
             val st = classifier.status
-            session.onSensorPosture(raw, t, isSensorReady = st.isCalibrated && !st.isWalkingRejected)
+            session.onSensorPosture(raw, t, isSensorReady = st.isCalibrated && !st.isModeBlocked)
             t += stepMs
         }
         return t
@@ -429,5 +429,165 @@ class BiomechanicsRegressionTest {
         assertTrue(r1.matchedSignals.size >= 3)
         assertTrue(r1.summary.isNotBlank())
         assertTrue(r1 === r2, "Steady-state 22 Hz ticks must reuse cached PocketDetectionResult without allocations")
+    }
+
+    @Test
+    fun trouserPocketHandCalibratedLoosePocketAndBriskJalsaCountsTwoRakats() {
+        val classifier = SensorFusionPostureClassifier(TrackingMode.POCKET_TROUSER)
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+        var t = 1_000L
+
+        // 1. User holds phone angled at 38° in hand outside pocket during first 2.2s
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(38f),
+                proximityNear = false,
+                lightLux = 250f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertTrue(classifier.status.isCalibrated)
+
+        // 2. Slides phone into pocket & stands still vertically (0°) -> auto-reanchors baseline cleanly
+        t = feedWindow(classifier, session, t, 1_500L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                proximityNear = true,
+                lightLux = 2f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+
+        // Loose pocket cloth settles at 24° when standing -> must remain QIYAM
+        t = feedWindow(classifier, session, t, 1_000L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(24f),
+                proximityNear = true,
+                lightLux = 2f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.QIYAM, session.state.value.posture)
+
+        repeat(2) { rakatIdx ->
+            // Brisk descent burst (300ms at 2.6 m/s^2) must NOT wipe posture tracking
+            t = feedWindow(classifier, session, t, 300L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(48f),
+                    linearAccel = Vec3(0f, 2.6f, 0f),
+                    proximityNear = true,
+                    lightLux = 2f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Sajda 1 at 48°
+            t = feedWindow(classifier, session, t, 1_400L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(48f),
+                    proximityNear = true,
+                    lightLux = 2f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Brisk Jalsa sitting back on heels at 68°
+            t = feedWindow(classifier, session, t, 1_000L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(68f),
+                    proximityNear = true,
+                    lightLux = 2f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Sajda 2 at 48°
+            t = feedWindow(classifier, session, t, 1_500L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(48f),
+                    proximityNear = true,
+                    lightLux = 2f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            // Stand up into loose pocket at 25°
+            t = feedWindow(classifier, session, t, 2_400L) { ts ->
+                SensorSnapshot(
+                    gravity = gravityAtTilt(25f),
+                    proximityNear = true,
+                    lightLux = 2f,
+                    capabilities = allCaps,
+                    timestampMs = ts,
+                )
+            }
+            assertEquals(rakatIdx + 1, session.state.value.counter.completed)
+        }
+        assertEquals(2, session.state.value.counter.completed)
+        assertEquals(MatchStatus.MATCHED, session.state.value.counter.match)
+    }
+
+    @Test
+    fun chestPocketFlatBackSajdaWithoutBarometerAndSlowStandupCountsTwoFullRakats() {
+        val noBaroCaps = allCaps.copy(hasBarometer = false)
+        val classifier = SensorFusionPostureClassifier(TrackingMode.POCKET_CHEST)
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+        var t = 1_000L
+
+        t = feedWindow(classifier, session, t, 2_200L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 900L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+
+        // Rakat 1: Ruku (60°) -> Qiyam (0°) -> Flat-back Sajda 1 (91°) -> Quick Jalsa (0°) -> Sajda 2 (82°)
+        t = feedWindow(classifier, session, t, 1_200L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(60f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_000L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_500L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(91f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_000L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_500L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(82f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        // Slow unhurried stand-up -> bow into Rakat 2 Ruku (60°) completes Rakat 1
+        t = feedWindow(classifier, session, t, 1_800L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_300L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(60f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        assertEquals(1, session.state.value.counter.completed)
+
+        // Finish Rakat 2 -> Tashahhud sitting (2.6s)
+        t = feedWindow(classifier, session, t, 1_000L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_500L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(91f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_000L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 1_500L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(82f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, session, t, 2_800L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), proximityNear = true, lightLux = 2f, capabilities = noBaroCaps, timestampMs = ts)
+        }
+
+        assertEquals(2, session.state.value.counter.completed)
+        assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
+        assertEquals(MatchStatus.MATCHED, session.state.value.counter.match)
     }
 }
