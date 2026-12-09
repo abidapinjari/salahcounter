@@ -46,15 +46,53 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.namazcounter.domain.CalibrationProfile
+import com.namazcounter.domain.InAppReviewTracker
 import com.namazcounter.domain.SensorAvailabilityState
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SessionAuditRepository
+import com.namazcounter.domain.TrackingMode
+import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.FeedbackMode
 import com.namazcounter.platform.PhoneFeedbackPreferences
 import com.namazcounter.platform.PhoneWatchSyncBridge
 import com.namazcounter.platform.PlatformStoreActions
 import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.probeDeviceSensorHealth
+
+internal const val PREF_TRACKING_MODE: String = "tracking_mode"
+internal const val PREF_PICKER_CUSTOM_RAKATS: String = "picker_custom_rakats"
+internal const val PREF_PICKER_WITR_RAKATS: String = "picker_witr_rakats"
+internal const val PREF_PICKER_TARAWEEH_SET_SIZE: String = "picker_taraweeh_set_size"
+
+/**
+ * Pure 2-step confirmation gate for destructive "Delete All Local Data":
+ * - Tap 1 (`currentlyArmed == false`): arms confirmation without deleting anything.
+ * - Tap 2 (`currentlyArmed == true`): executes [onExecuteDelete] and disarms.
+ */
+internal fun stepDeleteAllLocalDataConfirmation(
+    currentlyArmed: Boolean,
+    onExecuteDelete: () -> Unit,
+): Boolean {
+    if (!currentlyArmed) return true
+    onExecuteDelete()
+    return false
+}
+
+/**
+ * Wipes all locally stored prayer history, audit metadata, synced watch traces/calibration,
+ * review-prompt counters, and persisted session/picker defaults while preserving onboarding
+ * completion, theme, and language preferences.
+ */
+internal fun performDeleteAllLocalData() {
+    SessionAuditRepository.clearAllLocalData()
+    PhoneWatchSyncBridge.clearSyncedStateAndFiles()
+    InAppReviewTracker.reset()
+    AppPreferences.setString(PREF_TRACKING_MODE, TrackingMode.CAMERA.storageKey)
+    AppPreferences.setBoolean(PREF_PRIMARY_WATCH_SELECTED, false)
+    AppPreferences.setString(PREF_PICKER_CUSTOM_RAKATS, "2")
+    AppPreferences.setString(PREF_PICKER_WITR_RAKATS, "3")
+    AppPreferences.setString(PREF_PICKER_TARAWEEH_SET_SIZE, "2")
+}
 
 /**
  * Dedicated full-screen Settings & Privacy page replacing the former cramped dialog.
@@ -88,16 +126,15 @@ fun SettingsScreen(
         SessionAuditRepository.setOptInDiagnosticsEnabled(enabled)
     }
     val handleDeleteClick: () -> Unit = {
-        if (confirmDeleteAll) {
-            SessionAuditRepository.clearAllLocalData()
-            PhoneWatchSyncBridge.clearSyncedStateAndFiles()
-            diagnosticsEnabled = false
-            confirmDeleteAll = false
-            exportStatus = strings.settingsDeleteAllDone
-            onDataDeleted()
-        } else {
-            confirmDeleteAll = true
-        }
+        confirmDeleteAll = stepDeleteAllLocalDataConfirmation(
+            currentlyArmed = confirmDeleteAll,
+            onExecuteDelete = {
+                performDeleteAllLocalData()
+                diagnosticsEnabled = false
+                exportStatus = strings.settingsDeleteAllDone
+                onDataDeleted()
+            },
+        )
     }
 
     // Modals (LanguageSelectorDialog & CalibrationCoachModal via ModalOverlayContainer) own Back while open.

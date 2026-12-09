@@ -206,26 +206,14 @@ class DefaultPrayerRecognitionEngine(
             to = stableUiPosture,
             signalQuality = clampedConfidence,
         )
-        var completedBeforeTarget = prevCompleted
-        if (!movementGraph.shouldAcceptStabilizedTransition(prevUiPosture, stableUiPosture)) {
-            val bridge = movementGraph.inferredBridgePosture(prevUiPosture, stableUiPosture)
-            if (bridge != Posture.UNKNOWN) {
-                val bridgeCounter = counter.onPosture(bridge, nowMs)
-                movementGraph.recordStablePosture(
-                    stable = bridge,
-                    nowMs = nowMs,
-                    quality = validatedConfidence,
-                    rakatCompletedNow = bridgeCounter.completed > prevCompleted,
-                )
-                completedBeforeTarget = bridgeCounter.completed
-            }
-        }
-        val nextCounter = counter.onPosture(stableUiPosture, nowMs)
-        movementGraph.recordStablePosture(
-            stable = stableUiPosture,
+        val nextCounter = advanceCounterWithMovementGraph(
+            counter = counter,
+            movementGraph = movementGraph,
+            prevUiPosture = prevUiPosture,
+            stableUiPosture = stableUiPosture,
+            prevCompleted = prevCompleted,
+            validatedConfidence = validatedConfidence,
             nowMs = nowMs,
-            quality = validatedConfidence,
-            rakatCompletedNow = nextCounter.completed > completedBeforeTarget,
         )
 
         val stableLabel = when {
@@ -315,3 +303,42 @@ class DefaultPrayerRecognitionEngine(
         )
     }
 }
+
+/**
+ * Advances [counter] and [movementGraph] for a stabilized [stableUiPosture] step, transparently
+ * inserting any anatomically required intermediate bridge posture (e.g. `QIYAM` on `JALSA -> RUKU`
+ * or `SAJDA -> RUKU`) so fast rises never deadlock while keeping rakat-completion telemetry in
+ * [movementGraph] accurate with zero heap allocations.
+ */
+internal fun advanceCounterWithMovementGraph(
+    counter: RakatCounter,
+    movementGraph: PostureMovementGraph,
+    prevUiPosture: Posture,
+    stableUiPosture: Posture,
+    prevCompleted: Int,
+    validatedConfidence: Float,
+    nowMs: Long,
+): CounterState {
+    val bridgePosture = movementGraph.inferredBridgePosture(prevUiPosture, stableUiPosture)
+    var completedAfterBridge = prevCompleted
+    if (bridgePosture != Posture.UNKNOWN) {
+        val afterBridge = counter.onPosture(bridgePosture, nowMs)
+        val bridgeCompletedRakat = afterBridge.completed > prevCompleted
+        movementGraph.recordStablePosture(
+            stable = bridgePosture,
+            nowMs = nowMs,
+            quality = validatedConfidence,
+            rakatCompletedNow = bridgeCompletedRakat,
+        )
+        completedAfterBridge = afterBridge.completed
+    }
+    val nextCounter = counter.onPosture(stableUiPosture, nowMs)
+    movementGraph.recordStablePosture(
+        stable = stableUiPosture,
+        nowMs = nowMs,
+        quality = validatedConfidence,
+        rakatCompletedNow = nextCounter.completed > completedAfterBridge,
+    )
+    return nextCounter
+}
+

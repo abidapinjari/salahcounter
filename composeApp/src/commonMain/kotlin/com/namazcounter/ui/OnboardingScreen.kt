@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -79,6 +81,11 @@ internal fun persistOnboardingPrimaryDevice(preferWatch: Boolean) {
 
 internal fun isOnboardingPrimaryWatchSelected(): Boolean =
     AppPreferences.getBoolean(PREF_PRIMARY_WATCH_SELECTED, false)
+
+internal fun resolveOnboardingPrimaryDeviceSelection(
+    requestedWatch: Boolean,
+    isWatchSupported: Boolean,
+): Boolean = requestedWatch && isWatchSupported
 
 internal fun resolveOnboardingPrimaryAction(
     currentPage: Int,
@@ -507,7 +514,20 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
     val strings = LocalAppStrings.current
     val scrollState = rememberScrollState()
     val watchState by PhoneWatchSyncBridge.state.collectAsState()
-    var preferWatch by remember { mutableStateOf(isOnboardingPrimaryWatchSelected()) }
+    var preferWatch by remember {
+        mutableStateOf(
+            resolveOnboardingPrimaryDeviceSelection(
+                requestedWatch = isOnboardingPrimaryWatchSelected(),
+                isWatchSupported = watchState.isSupported,
+            )
+        )
+    }
+    LaunchedEffect(watchState.isSupported) {
+        if (!watchState.isSupported && preferWatch) {
+            preferWatch = false
+            persistOnboardingPrimaryDevice(false)
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -626,7 +646,7 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                 ) {
                     OnboardingFocusChip(
                         text = strings.onboardingPrimaryPhone,
-                        isSelected = !preferWatch,
+                        isSelected = !preferWatch || !watchState.isSupported,
                         testTag = "onboarding_v2_primary_phone",
                         onClick = {
                             preferWatch = false
@@ -637,15 +657,15 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                     OnboardingFocusChip(
                         text = strings.onboardingPrimaryWatch,
                         isSelected = preferWatch && watchState.isSupported,
+                        enabled = watchState.isSupported,
                         testTag = "onboarding_v2_primary_watch",
                         onClick = {
-                            if (watchState.isSupported) {
-                                preferWatch = true
-                                persistOnboardingPrimaryDevice(true)
-                            } else {
-                                preferWatch = false
-                                persistOnboardingPrimaryDevice(false)
-                            }
+                            val resolved = resolveOnboardingPrimaryDeviceSelection(
+                                requestedWatch = true,
+                                isWatchSupported = watchState.isSupported,
+                            )
+                            preferWatch = resolved
+                            persistOnboardingPrimaryDevice(resolved)
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -913,9 +933,11 @@ private fun OnboardingFocusChip(
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
+    val activeSelected = enabled && isSelected
     val bgColor by animateColorAsState(
-        targetValue = if (isSelected) {
+        targetValue = if (activeSelected) {
             AppTheme.SanctuaryTeal.copy(alpha = if (AppTheme.isDark) 0.18f else 0.14f)
         } else {
             AppTheme.PillBackground
@@ -924,12 +946,20 @@ private fun OnboardingFocusChip(
         label = "focus_chip_bg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) AppTheme.SanctuaryTeal else AppTheme.PillBorder,
+        targetValue = when {
+            !enabled -> AppTheme.PillBorder.copy(alpha = 0.55f)
+            activeSelected -> AppTheme.SanctuaryTeal
+            else -> AppTheme.PillBorder
+        },
         animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut),
         label = "focus_chip_border"
     )
     val labelColor by animateColorAsState(
-        targetValue = if (isSelected) AppTheme.SanctuaryTeal else AppTheme.TextPrimary,
+        targetValue = when {
+            !enabled -> AppTheme.TextMuted
+            activeSelected -> AppTheme.SanctuaryTeal
+            else -> AppTheme.TextPrimary
+        },
         animationSpec = tween(durationMillis = AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut),
         label = "focus_chip_label"
     )
@@ -938,14 +968,15 @@ private fun OnboardingFocusChip(
         modifier = modifier
             .heightIn(min = 48.dp)
             .testTag(testTag)
+            .alpha(if (enabled) 1f else 0.50f)
             .clip(RoundedCornerShape(14.dp))
             .background(bgColor)
             .border(
-                width = if (isSelected) 1.3.dp else 1.dp,
+                width = if (activeSelected) 1.3.dp else 1.dp,
                 color = borderColor,
                 shape = RoundedCornerShape(14.dp)
             )
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -957,7 +988,13 @@ private fun OnboardingFocusChip(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (isSelected) AppTheme.AccentEmerald else AppTheme.SanctuaryGold.copy(alpha = 0.70f))
+                    .background(
+                        when {
+                            !enabled -> AppTheme.TextMuted.copy(alpha = 0.45f)
+                            activeSelected -> AppTheme.AccentEmerald
+                            else -> AppTheme.SanctuaryGold.copy(alpha = 0.70f)
+                        }
+                    )
             )
             Text(
                 text = text,

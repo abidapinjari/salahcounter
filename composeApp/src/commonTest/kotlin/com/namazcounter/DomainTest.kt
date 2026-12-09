@@ -1695,6 +1695,36 @@ class OnboardingSlidesParityTest {
             com.namazcounter.ui.persistOnboardingPrimaryDevice(original)
         }
     }
+
+    @Test fun setupSlideWatchSelectionRespectsPlatformSupportWithoutSelfRevertingOnIos() {
+        // Android (watch supported): user can freely toggle between Phone and Wear OS Watch
+        assertTrue(
+            com.namazcounter.ui.resolveOnboardingPrimaryDeviceSelection(
+                requestedWatch = true,
+                isWatchSupported = true,
+            ),
+        )
+        assertFalse(
+            com.namazcounter.ui.resolveOnboardingPrimaryDeviceSelection(
+                requestedWatch = false,
+                isWatchSupported = true,
+            ),
+        )
+
+        // iOS / unsupported platform: Watch chip is disabled and selection always resolves cleanly to Phone
+        assertFalse(
+            com.namazcounter.ui.resolveOnboardingPrimaryDeviceSelection(
+                requestedWatch = true,
+                isWatchSupported = false,
+            ),
+        )
+        assertFalse(
+            com.namazcounter.ui.resolveOnboardingPrimaryDeviceSelection(
+                requestedWatch = false,
+                isWatchSupported = false,
+            ),
+        )
+    }
 }
 
 class CameraPersonOverlayGeometryTest {

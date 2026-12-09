@@ -318,26 +318,14 @@ class WatchPrayerRecognitionEngine(
             to = stableUiPosture,
             signalQuality = clampedConfidence,
         )
-        var completedBeforeTarget = prevCompleted
-        if (!movementGraph.shouldAcceptStabilizedTransition(prevUiPosture, stableUiPosture)) {
-            val bridge = movementGraph.inferredBridgePosture(prevUiPosture, stableUiPosture)
-            if (bridge != Posture.UNKNOWN) {
-                val bridgeCounter = counter.onPosture(bridge, nowMs)
-                movementGraph.recordStablePosture(
-                    stable = bridge,
-                    nowMs = nowMs,
-                    quality = validatedConfidence,
-                    rakatCompletedNow = bridgeCounter.completed > prevCompleted,
-                )
-                completedBeforeTarget = bridgeCounter.completed
-            }
-        }
-        val nextCounter = counter.onPosture(stableUiPosture, nowMs)
-        movementGraph.recordStablePosture(
-            stable = stableUiPosture,
+        val nextCounter = advanceCounterWithMovementGraph(
+            counter = counter,
+            movementGraph = movementGraph,
+            prevUiPosture = prevUiPosture,
+            stableUiPosture = stableUiPosture,
+            prevCompleted = prevCompleted,
+            validatedConfidence = validatedConfidence,
             nowMs = nowMs,
-            quality = validatedConfidence,
-            rakatCompletedNow = nextCounter.completed > completedBeforeTarget,
         )
 
         val stableLabel = when {

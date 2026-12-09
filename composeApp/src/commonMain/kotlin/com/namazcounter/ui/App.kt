@@ -197,6 +197,10 @@ fun App() {
                             showSettings = false
                             onboarded = false
                         },
+                        onDataDeleted = {
+                            selectedTrackingMode = TrackingMode.CAMERA
+                            selectedMasbuqOffset = 0
+                        },
                     )
                     is AppRoute.Session -> SessionScreen(
                         prayer = currentRoute.prayer,

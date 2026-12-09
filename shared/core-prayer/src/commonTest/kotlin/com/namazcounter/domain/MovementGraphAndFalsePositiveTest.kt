@@ -247,4 +247,56 @@ class MovementGraphAndFalsePositiveTest {
         holdVec(anchors.qiyam, 1_200L)
         assertEquals(2, engine.currentSnapshot.counter.completed, "Watch must complete Rakat 2 cleanly after JALSA -> RUKU")
     }
+
+    @Test
+    fun sharedGraphBridgeHelperAdvancesJalsaAndSajdaToRukuWithExactObservedRakats() {
+        val counter = RakatCounter(target = 4)
+        val graph = PostureMovementGraph()
+        var prev = Posture.UNKNOWN
+        var t = 1_000L
+
+        fun step(next: Posture): CounterState {
+            val res = advanceCounterWithMovementGraph(
+                counter = counter,
+                movementGraph = graph,
+                prevUiPosture = prev,
+                stableUiPosture = next,
+                prevCompleted = counter.state.completed,
+                validatedConfidence = 0.9f,
+                nowMs = t,
+            )
+            prev = next
+            t += 1_200L
+            return res
+        }
+
+        // Complete Rakat 1 -> sit in JALSA
+        step(Posture.QIYAM)
+        step(Posture.RUKU)
+        step(Posture.QIYAM)
+        step(Posture.SAJDA)
+        step(Posture.JALSA)
+        step(Posture.SAJDA)
+        step(Posture.JALSA)
+        assertEquals(1, counter.state.completed)
+        assertEquals(1, graph.tempoSnapshot().observedRakats)
+
+        // JALSA -> RUKU via inferred QIYAM bridge: enters Ruku without double-counting Rakat 1
+        step(Posture.RUKU)
+        assertEquals(1, counter.state.completed)
+        assertTrue(counter.state.rukuSeenInCurrent)
+        assertEquals(1, graph.tempoSnapshot().observedRakats)
+
+        // Complete Sajda 1 -> Jalsa -> Sajda 2
+        step(Posture.SAJDA)
+        step(Posture.JALSA)
+        step(Posture.SAJDA)
+        assertEquals(2, counter.state.sajdasInCurrent)
+
+        // SAJDA 2 -> RUKU via inferred QIYAM bridge: completes Rakat 2 exactly once AND enters Ruku for Rakat 3
+        step(Posture.RUKU)
+        assertEquals(2, counter.state.completed)
+        assertTrue(counter.state.rukuSeenInCurrent)
+        assertEquals(2, graph.tempoSnapshot().observedRakats, "Bridge completion must increment observedRakats exactly once")
+    }
 }

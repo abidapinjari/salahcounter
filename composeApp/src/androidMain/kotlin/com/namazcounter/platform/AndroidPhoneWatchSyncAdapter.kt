@@ -63,7 +63,7 @@ object AndroidPhoneWatchSyncAdapter {
         Thread(r, "PhoneWatchSyncIo").apply { isDaemon = true }
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     /**
      * In-flight channel guard eliminating duplicate callback races between the foreground

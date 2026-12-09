@@ -295,4 +295,126 @@ class CameraStabilizerAndSettingsTest {
         assertEquals(1, timed.state.value.counter.completed)
         assertTrue(timed.state.value.counter.inTashahhudLock, "Explicit nowMs in simulatePosture must advance timed Tashahhud lock")
     }
+
+    @Test
+    fun deleteAllLocalDataRequiresTwoStepConfirmationAndResetsRecordsAndSessionPrefs() {
+        val prefs = com.namazcounter.platform.AppPreferences
+        val origOnboardingV2 = prefs.getBoolean(com.namazcounter.ui.PREF_ONBOARDING_V2_DONE, false)
+        val origOnboardingLegacy = prefs.getBoolean("has_completed_onboarding", false)
+        val origThemeDark = prefs.getBoolean("app_theme_is_dark", true)
+        val origLanguage = prefs.getString("app_selected_language", "en")
+        val origTrackingMode = prefs.getString(com.namazcounter.ui.PREF_TRACKING_MODE, com.namazcounter.domain.TrackingMode.CAMERA.storageKey)
+        val origWatchSelected = prefs.getBoolean(com.namazcounter.ui.PREF_PRIMARY_WATCH_SELECTED, false)
+        val origCustomRakats = prefs.getString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, "2")
+        val origWitrRakats = prefs.getString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, "3")
+        val origTaraweehSetSize = prefs.getString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, "2")
+
+        try {
+            // Seed history, audit metadata, synced calibration, diagnostics, review counters, and non-default session prefs
+            com.namazcounter.domain.PrayerHistoryRepository.recordSession(
+                prayerName = "Fajr",
+                completedRakats = 2,
+                targetRakats = 2,
+                missedRukuCount = 0,
+                timestampMillis = 1_700_000_000_000L,
+            )
+            com.namazcounter.domain.SessionAuditRepository.upsertAudit(
+                com.namazcounter.domain.SessionAuditMetadata(
+                    sessionId = "test_delete_audit_1",
+                    rawCompletedRakats = 2,
+                ),
+            )
+            com.namazcounter.domain.SessionAuditRepository.saveSyncedCalibrationProfile(
+                com.namazcounter.domain.CalibrationProfile(
+                    profileId = "watch_cal_test",
+                    captureSourceKey = "watch_wrist",
+                    wristSideKey = "left",
+                    handStyleKey = "folded",
+                ),
+            )
+            com.namazcounter.domain.SessionAuditRepository.setOptInDiagnosticsEnabled(true)
+            com.namazcounter.domain.InAppReviewTracker.recordCompletedSession(reachedTarget = true, nowMs = 1_700_000_000_000L)
+
+            prefs.setString(com.namazcounter.ui.PREF_TRACKING_MODE, com.namazcounter.domain.TrackingMode.POCKET_CHEST.storageKey)
+            prefs.setBoolean(com.namazcounter.ui.PREF_PRIMARY_WATCH_SELECTED, true)
+            prefs.setString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, "8")
+            prefs.setString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, "1")
+            prefs.setString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, "4")
+            prefs.setString("watch_last_sync_ms", "1700000000000")
+
+            // User-level onboarding, theme, and language must survive local data deletion
+            prefs.setBoolean(com.namazcounter.ui.PREF_ONBOARDING_V2_DONE, true)
+            prefs.setBoolean("has_completed_onboarding", true)
+            prefs.setBoolean("app_theme_is_dark", false)
+            prefs.setString("app_selected_language", "ar")
+
+            // Step 1 (first tap): arms confirmation ONLY — must NOT delete anything yet
+            var deleteExecutedCount = 0
+            val armedAfterTap1 = com.namazcounter.ui.stepDeleteAllLocalDataConfirmation(
+                currentlyArmed = false,
+                onExecuteDelete = {
+                    deleteExecutedCount++
+                    com.namazcounter.ui.performDeleteAllLocalData()
+                },
+            )
+            assertTrue(armedAfterTap1, "First tap must arm confirmation")
+            assertEquals(0, deleteExecutedCount, "First tap must not execute deletion")
+            assertTrue(com.namazcounter.domain.PrayerHistoryRepository.history.value.isNotEmpty())
+            assertTrue(com.namazcounter.domain.SessionAuditRepository.metadata.value.isNotEmpty())
+            assertTrue(com.namazcounter.domain.SessionAuditRepository.isOptInDiagnosticsEnabled())
+            assertTrue(com.namazcounter.domain.InAppReviewTracker.completedSessionCount() > 0)
+            assertEquals(
+                com.namazcounter.domain.TrackingMode.POCKET_CHEST.storageKey,
+                prefs.getString(com.namazcounter.ui.PREF_TRACKING_MODE, ""),
+            )
+
+            // Step 2 (confirm tap): executes full local data & session preference wipe and disarms
+            val armedAfterTap2 = com.namazcounter.ui.stepDeleteAllLocalDataConfirmation(
+                currentlyArmed = armedAfterTap1,
+                onExecuteDelete = {
+                    deleteExecutedCount++
+                    com.namazcounter.ui.performDeleteAllLocalData()
+                },
+            )
+            assertFalse(armedAfterTap2, "Second tap must disarm confirmation")
+            assertEquals(1, deleteExecutedCount, "Second tap must execute deletion exactly once")
+
+            assertTrue(com.namazcounter.domain.PrayerHistoryRepository.history.value.isEmpty(), "History records must be cleared")
+            assertEquals(0, com.namazcounter.domain.PrayerHistoryRepository.totalRakatsPrayed(), "Total rakats must reset to 0")
+            assertTrue(com.namazcounter.domain.SessionAuditRepository.metadata.value.isEmpty(), "Audit metadata must be cleared")
+            assertEquals(null, com.namazcounter.domain.SessionAuditRepository.syncedCalibrationProfile.value, "Synced calibration must be cleared")
+            assertFalse(com.namazcounter.domain.SessionAuditRepository.isOptInDiagnosticsEnabled(), "Diagnostics must reset to OFF")
+            assertEquals(0, com.namazcounter.domain.InAppReviewTracker.completedSessionCount(), "Review completed session count must reset to 0")
+            assertEquals(0L, com.namazcounter.domain.InAppReviewTracker.lastPromptTimestampMs(), "Review last prompt timestamp must reset to 0")
+            assertEquals("", prefs.getString("watch_last_sync_ms", "stale"), "Watch last sync timestamp must be cleared")
+
+            assertEquals(
+                com.namazcounter.domain.TrackingMode.CAMERA.storageKey,
+                prefs.getString(com.namazcounter.ui.PREF_TRACKING_MODE, ""),
+                "Tracking mode must reset to CAMERA",
+            )
+            assertFalse(prefs.getBoolean(com.namazcounter.ui.PREF_PRIMARY_WATCH_SELECTED, true), "Watch picker selection must reset to false")
+            assertEquals("2", prefs.getString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, ""), "Custom rakats must reset to 2")
+            assertEquals("3", prefs.getString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, ""), "Witr rakats must reset to 3")
+            assertEquals("2", prefs.getString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, ""), "Taraweeh set size must reset to 2")
+
+            // Onboarding, theme, and language must remain intact
+            assertTrue(prefs.getBoolean(com.namazcounter.ui.PREF_ONBOARDING_V2_DONE, false))
+            assertTrue(prefs.getBoolean("has_completed_onboarding", false))
+            assertFalse(prefs.getBoolean("app_theme_is_dark", true))
+            assertEquals("ar", prefs.getString("app_selected_language", "en"))
+        } finally {
+            com.namazcounter.domain.SessionAuditRepository.clearAllLocalData()
+            com.namazcounter.domain.InAppReviewTracker.reset()
+            prefs.setBoolean(com.namazcounter.ui.PREF_ONBOARDING_V2_DONE, origOnboardingV2)
+            prefs.setBoolean("has_completed_onboarding", origOnboardingLegacy)
+            prefs.setBoolean("app_theme_is_dark", origThemeDark)
+            prefs.setString("app_selected_language", origLanguage)
+            prefs.setString(com.namazcounter.ui.PREF_TRACKING_MODE, origTrackingMode)
+            prefs.setBoolean(com.namazcounter.ui.PREF_PRIMARY_WATCH_SELECTED, origWatchSelected)
+            prefs.setString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, origCustomRakats)
+            prefs.setString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, origWitrRakats)
+            prefs.setString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, origTaraweehSetSize)
+        }
+    }
 }
