@@ -709,6 +709,87 @@ class BiomechanicsRegressionTest {
         }
         assertEquals(1, session.state.value.counter.completed, "Calm non-barometer deep-thigh rakat must complete")
         assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
+
+        // 7. Rakat 2: verify gentle downward vertical cue (0.55 m/s^2, well below 1.8 impulse)
+        //    confirms deep-thigh Sajda 2 quickly (< 1.2s) without barometer
+        t = feedWindow(classifier, session, t, 1_100L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(30f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.RUKU, session.state.value.posture)
+        t = feedWindow(classifier, session, t, 800L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        val r2Sajda1Start = t
+        t = feedWindow(classifier, session, t, 1_700L) { ts ->
+            val accel = if (ts - r2Sajda1Start < 250L) Vec3(0f, 2.4f, 0f) else Vec3()
+            SensorSnapshot(
+                gravity = gravityAtTilt(78f),
+                linearAccel = accel,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.SAJDA, session.state.value.posture)
+        // Hold seated Jalsa > 3.5s so prior kneel impulse expires
+        t = feedWindow(classifier, session, t, 4_000L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(97f),
+                linearAccel = Vec3(),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.JALSA, session.state.value.posture)
+        // Gentle downward cue (0.55 m/s^2 < 1.8f) for 1.15s: confirms before the 700ms calm-hold + 700ms sajdaConfirm (1.4s)
+        val r2Sajda2Start = t
+        t = feedWindow(classifier, session, t, 1_150L) { ts ->
+            val accel = if (ts - r2Sajda2Start < 300L) Vec3(0f, 0.55f, 0f) else Vec3()
+            SensorSnapshot(
+                gravity = gravityAtTilt(80f),
+                linearAccel = accel,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(Posture.SAJDA, session.state.value.posture, "Gentle downward cue (0.55 m/s^2) must confirm deep-thigh Sajda 2")
+        t = feedWindow(classifier, session, t, 1_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(97f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        t = feedWindow(classifier, session, t, 1_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = noBaroCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(2, session.state.value.counter.completed, "Both calm-hold and gentle-cue deep-thigh rakats must complete")
+        assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
     }
 
     @Test
@@ -806,5 +887,89 @@ class BiomechanicsRegressionTest {
             classifier.status.tiltFromBaselineDeg >= 16.5f,
             "Baseline must not blend while linMag >= 0.22, was ${classifier.status.tiltFromBaselineDeg}"
         )
+
+        // 5. Guard check: calm SAJDA + calm JALSA (even at 18 deg upright torso) must NEVER blend baselineGravity
+        val multiSession = PrayerSession(Prayers.all.first { it.name == "Dhuhr" })
+        classifier.reset()
+        t = feedWindow(classifier, multiSession, t, 2_200L) { ts ->
+            SensorSnapshot(
+                gravity = gravityAtTilt(0f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        // Standing Qiyam hold -> Ruku -> Sajda 1 (calm 5s) -> Jalsa at 18 deg (calm 10s) -> Sajda 2 -> Stand up to drifted 18 deg Qiyam
+        t = feedWindow(classifier, multiSession, t, 1_000L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), pressureHpa = 1013.25f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 1_100L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(62f), pressureHpa = 1013.25f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 600L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(0f), pressureHpa = 1013.25f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 5_000L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(94f), pressureHpa = 1013.35f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 10_000L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(18f), pressureHpa = 1013.33f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        assertEquals(Posture.JALSA, multiSession.state.value.posture)
+        assertTrue(
+            classifier.status.tiltFromBaselineDeg >= 16.5f,
+            "Baseline must NEVER blend during calm JALSA (sajdasObservedInCycle == 1), was ${classifier.status.tiltFromBaselineDeg}"
+        )
+        t = feedWindow(classifier, multiSession, t, 1_600L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(94f), pressureHpa = 1013.35f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 1_200L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(18f), pressureHpa = 1013.33f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        // Stand up into Rakat 2 with shirt fabric settled at 18 deg off initial baseline
+        val standStart = t
+        t = feedWindow(classifier, multiSession, t, 12_000L) { ts ->
+            val accel = if (ts - standStart < 300L) Vec3(0f, -1.6f, 0f) else Vec3(0.02f, 0.01f, 0.01f)
+            SensorSnapshot(
+                gravity = gravityAtTilt(18f),
+                linearAccel = accel,
+                gyroscope = Vec3(0.01f, 0.01f, 0.01f),
+                pressureHpa = 1013.25f,
+                proximityNear = true,
+                lightLux = 0f,
+                capabilities = allCaps,
+                timestampMs = ts,
+            )
+        }
+        assertEquals(1, multiSession.state.value.counter.completed, "Rakat 1 must complete upon standing into drifted Rakat 2 Qiyam")
+        assertTrue(
+            classifier.status.tiltFromBaselineDeg < 14.5f,
+            "Drifted Rakat 2 calm Qiyam must blend baseline below 14.5 deg, was ${classifier.status.tiltFromBaselineDeg}"
+        )
+        // Complete Rakat 2 from the adapted baseline
+        t = feedWindow(classifier, multiSession, t, 1_100L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(72f), pressureHpa = 1013.25f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 700L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(18f), pressureHpa = 1013.25f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 1_600L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(102f), pressureHpa = 1013.35f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 1_400L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(18f), pressureHpa = 1013.33f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        t = feedWindow(classifier, multiSession, t, 1_600L) { ts ->
+            SensorSnapshot(gravity = gravityAtTilt(102f), pressureHpa = 1013.35f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        val stand2Start = t
+        t = feedWindow(classifier, multiSession, t, 2_000L) { ts ->
+            val accel = if (ts - stand2Start < 300L) Vec3(0f, -1.6f, 0f) else Vec3()
+            SensorSnapshot(gravity = gravityAtTilt(18f), linearAccel = accel, pressureHpa = 1013.25f, proximityNear = true, lightLux = 0f, capabilities = allCaps, timestampMs = ts)
+        }
+        assertEquals(2, multiSession.state.value.counter.completed, "Rakat 2 must complete cleanly after standing fabric drift adaptation")
+        assertEquals(0, multiSession.state.value.counter.rakatsWithoutRuku)
     }
 }

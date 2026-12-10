@@ -844,6 +844,7 @@ class SensorFusionPostureClassifier(
     private var singleBendRiseMs = 0L
     private var uprightAfterSajda2SinceMs = -1L
     private var lastDownwardImpulseAt = -1L
+    private var lastGentleDownwardCueAt = -1L
     private var hadBaroDropInCycle = false
     private var postSajda2RiseSeen = false
     private var hadSeatedJalsaAfterSajda2 = false
@@ -851,7 +852,6 @@ class SensorFusionPostureClassifier(
     private var trouserSajdaAnchorTiltDeg = -1f
     private var trouserJalsaPeakTiltDeg = -1f
     private var trouserSajda2CalmDropSinceMs = -1L
-    private var trouserCalmDropDownwardCued = false
     private var standingDriftSinceMs = -1L
     private var lastStandingDriftBlendMs = -1L
     private var walkingActiveSinceMs = -1L
@@ -904,6 +904,7 @@ class SensorFusionPostureClassifier(
         singleBendRiseMs = 0L
         uprightAfterSajda2SinceMs = -1L
         lastDownwardImpulseAt = -1L
+        lastGentleDownwardCueAt = -1L
         hadBaroDropInCycle = false
         postSajda2RiseSeen = false
         hadSeatedJalsaAfterSajda2 = false
@@ -911,7 +912,6 @@ class SensorFusionPostureClassifier(
         trouserSajdaAnchorTiltDeg = -1f
         trouserJalsaPeakTiltDeg = -1f
         trouserSajda2CalmDropSinceMs = -1L
-        trouserCalmDropDownwardCued = false
         standingDriftSinceMs = -1L
         lastStandingDriftBlendMs = -1L
         walkingActiveSinceMs = -1L
@@ -1142,7 +1142,12 @@ class SensorFusionPostureClassifier(
         if (accelAlongGravity > 1.8f) {
             lastDownwardImpulseAt = nowMs
         }
+        if (accelAlongGravity >= GENTLE_DOWNWARD_CUE_ACCEL) {
+            lastGentleDownwardCueAt = nowMs
+        }
         val recentDownwardDrop = lastDownwardImpulseAt >= 0L && (nowMs - lastDownwardImpulseAt) <= 3500L
+        val recentGentleDownwardCue = lastGentleDownwardCueAt >= 0L &&
+            (nowMs - lastGentleDownwardCueAt) <= GENTLE_DOWNWARD_CUE_WINDOW_MS
 
         // Optional barometric altitude drop (at sea level, +0.12 hPa ≈ 1 meter lower).
         // If the slow environmental barometer emits its first reading after calibration, latch it while upright.
@@ -1209,6 +1214,7 @@ class SensorFusionPostureClassifier(
                 hasBaroNow = hasBaroNow,
                 accelAlongGravity = accelAlongGravity,
                 recentDownwardDrop = recentDownwardDrop,
+                recentGentleDownwardCue = recentGentleDownwardCue,
                 nowMs = nowMs,
             )
         }
@@ -1468,6 +1474,7 @@ class SensorFusionPostureClassifier(
         hasBaroNow: Boolean,
         accelAlongGravity: Float,
         recentDownwardDrop: Boolean,
+        recentGentleDownwardCue: Boolean,
         nowMs: Long,
     ): Posture {
         // In a trouser pocket:
@@ -1513,15 +1520,11 @@ class SensorFusionPostureClassifier(
             if (trouserSajda2CalmDropSinceMs < 0L) {
                 trouserSajda2CalmDropSinceMs = nowMs
             }
-            if (accelAlongGravity >= GENTLE_DOWNWARD_CUE_ACCEL) {
-                trouserCalmDropDownwardCued = true
-            }
         } else {
             trouserSajda2CalmDropSinceMs = -1L
-            trouserCalmDropDownwardCued = false
         }
         val sajda2CalmFallback = inCalmSajda2DropZone && (
-            trouserCalmDropDownwardCued ||
+            recentGentleDownwardCue ||
                 (trouserSajda2CalmDropSinceMs >= 0L &&
                     (nowMs - trouserSajda2CalmDropSinceMs) >= DEEP_SAJDA_CALM_HOLD_MS)
             )
@@ -1609,7 +1612,6 @@ class SensorFusionPostureClassifier(
                     trouserSajdaAnchorTiltDeg = -1f
                     trouserJalsaPeakTiltDeg = -1f
                     trouserSajda2CalmDropSinceMs = -1L
-                    trouserCalmDropDownwardCued = false
                     return Posture.QIYAM
                 }
                 if (uprightAfterSajda2SinceMs < 0L) {
@@ -1625,7 +1627,6 @@ class SensorFusionPostureClassifier(
                     trouserSajdaAnchorTiltDeg = -1f
                     trouserJalsaPeakTiltDeg = -1f
                     trouserSajda2CalmDropSinceMs = -1L
-                    trouserCalmDropDownwardCued = false
                     return Posture.QIYAM
                 }
             }
@@ -1635,7 +1636,6 @@ class SensorFusionPostureClassifier(
             trouserSajdaAnchorTiltDeg = -1f
             trouserJalsaPeakTiltDeg = -1f
             trouserSajda2CalmDropSinceMs = -1L
-            trouserCalmDropDownwardCued = false
             return Posture.QIYAM
         }
 
@@ -1850,6 +1850,8 @@ class SensorFusionPostureClassifier(
         private const val DEEP_SAJDA_CALM_HOLD_MS = 700L
         /** Subtle downward vertical acceleration corroborating a calm deep-thigh Sajda 2 descent. */
         private const val GENTLE_DOWNWARD_CUE_ACCEL = 0.45f
+        /** Rolling window carrying the initial gentle downward descent cue across gravity EMA settling. */
+        private const val GENTLE_DOWNWARD_CUE_WINDOW_MS = 1_800L
         /** Hold margin above Sajda 1 anchor tilt before exiting a deep horizontal Sajda into seated Jalsa. */
         private const val DEEP_SAJDA_HOLD_MARGIN_DEG = 7f
         /** Standing Qiyam fabric-drift adaptation band, calm motion ceilings, and gentle blend cadence. */
