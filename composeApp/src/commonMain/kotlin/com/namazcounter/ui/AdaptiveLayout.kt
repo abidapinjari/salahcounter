@@ -35,6 +35,7 @@ data class DeviceFoldInfo(
     val isHalfOpened: Boolean = false,
     val hingeAngleDeg: Float? = null,
     val hasHardwareHinge: Boolean = false,
+    val hingeOrientationIsHorizontal: Boolean? = null,
 )
 
 /**
@@ -98,6 +99,13 @@ fun computeAdaptiveLayoutSpec(
 
     val foldPosture = when {
         !foldInfo.isHalfOpened -> FoldPosture.FLAT
+        foldInfo.hingeOrientationIsHorizontal != null -> {
+            if (foldInfo.hingeOrientationIsHorizontal) {
+                if (safeH >= 520f) FoldPosture.TABLETOP else FoldPosture.FLAT
+            } else {
+                FoldPosture.BOOK
+            }
+        }
         safeW < 600f -> {
             // Clamshell foldables (e.g. Z Flip / Razr): hinge runs horizontally across a tall screen.
             if (safeH >= 560f) FoldPosture.TABLETOP else FoldPosture.FLAT
@@ -138,11 +146,13 @@ fun computeAdaptiveLayoutSpec(
     // Physical hinges (Tabletop, Book) and near-square unfolded foldables/Duo must split 50/50
     // so neither the camera viewfinder nor dashboard controls ever cross the center crease.
     // Wide flat tablets (aspect > 1.35 without a half-open hinge) give the camera viewport extra room.
+    val isDuoFormFactor = isIPhoneDuoFormFactor(safeW, safeH)
     val useAsymmetricWideSplit = isDualPane &&
         foldPosture == FoldPosture.FLAT &&
         widthTier == WindowWidthTier.EXPANDED &&
         aspectRatio > 1.35f &&
-        !foldInfo.hasHardwareHinge
+        !foldInfo.hasHardwareHinge &&
+        !isDuoFormFactor
     val primaryPaneWeight = if (useAsymmetricWideSplit) 1.25f else 1f
     val secondaryPaneWeight = if (useAsymmetricWideSplit) 0.75f else 1f
 
@@ -188,7 +198,7 @@ fun computeAdaptiveLayoutSpec(
         secondaryPaneWeight = secondaryPaneWeight,
         isWideTabletopDashboard = isWideTabletopDashboard,
         dashboardScale = dashboardScale,
-        isDuoFormFactor = isIPhoneDuoFormFactor(safeW, safeH),
+        isDuoFormFactor = isDuoFormFactor,
     )
 }
 

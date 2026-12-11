@@ -276,7 +276,12 @@ class PostureClassifier(
 
                 var sajdaCues = 0
                 if (dy <= 0.08f * normScale) sajdaCues += 2
-                if (torsoAngle2d > uprightMaxDeg || (!chestRemainsElevated && hasDepthZ && torsoAngle3d > 42f)) sajdaCues += 2
+                if ((!chestRemainsElevated && torsoAngle2d > uprightMaxDeg) ||
+                    torsoAngle2d > 38f ||
+                    (!chestRemainsElevated && hasDepthZ && torsoAngle3d > 42f)
+                ) {
+                    sajdaCues += 2
+                }
                 if (referenceStandingTorso > 0.08f && dy <= referenceStandingTorso * 0.48f) sajdaCues += 1
                 if (hasWrists && abs(wristY - shoulderY) <= 0.36f * normScale && dy <= 0.36f * normScale) sajdaCues += 1
                 if (!chestRemainsElevated && hasDepthZ && zLeanMag >= maxOf(0.08f, normScale * 0.34f)) sajdaCues += 1

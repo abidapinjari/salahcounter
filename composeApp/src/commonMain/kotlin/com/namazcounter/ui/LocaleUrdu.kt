@@ -394,4 +394,13 @@ object UrduStrings : AppStrings {
     override val sensorReadinessInPocketArmed = "جیب میں • آٹو لاک شیلڈ تیار ہے"
     override val sensorReadinessMatArmed = "جائے نماز تیار • گنتی کے لیے فون کے اوپر سجدہ کریں"
     override val sensorReadinessWalkingPaused = "حرکت محسوس ہوئی • جاری رکھنے کے لیے لمحہ بھر ساکن کھڑے رہیں"
+    override val notifPostureDetected = "%1 • %2 کی شناخت ہوئی"
+    override val notifTargetCompleted = "نماز کا ہدف مکمل ہو گیا ✓"
+    override val notifTrackingActive = "%1 • ٹریکنگ فعال"
+    override val notifCalibratedListening = "%1 کیلیبریٹ ہو گیا • حالتوں کی نگرانی جاری"
+    override val notifReanchoredListening = "%1 دوبارہ سیٹ ہو گیا • حالتوں کی نگرانی جاری"
+    override val calibrationWristLeft = "بائیں کلائی"
+    override val calibrationWristRight = "دائیں کلائی"
+    override val calibrationHandFolded = "ہاتھ بندھے"
+    override val calibrationHandSides = "ہاتھ پہلو میں"
 }

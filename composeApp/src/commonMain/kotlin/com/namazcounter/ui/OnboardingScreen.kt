@@ -153,36 +153,14 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
         ) {
             val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
             val isCompactHeight = layoutSpec.isCompactHeight
-            val containerMaxWidth = if (layoutSpec.isDualPane) layoutSpec.contentMaxWidthDp.dp else 520.dp
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = containerMaxWidth)
-                    .padding(horizontal = if (isCompactHeight) 16.dp else layoutSpec.horizontalPaddingDp.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Spacer(Modifier.height(if (isCompactHeight) 4.dp else 16.dp))
+            val containerMaxWidth = if (layoutSpec.isDualPane || layoutSpec.isTabletopSplit) {
+                layoutSpec.contentMaxWidthDp.dp
+            } else {
+                520.dp
+            }
 
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .testTag("onboarding_v2_pager")
-                ) { page ->
-                    when (page) {
-                        0 -> OnboardingV2PrecisionSlide()
-                        1 -> OnboardingV2PostureSlide()
-                        2 -> OnboardingV2CameraSlide()
-                        3 -> OnboardingV2PocketSlide()
-                        4 -> OnboardingV2MatSlide()
-                        5 -> OnboardingV2WatchSlide()
-                        6 -> OnboardingV2PrivacySlide()
-                        7 -> OnboardingV2SetupSlide(cameraPermission = cameraPermission)
-                    }
-                }
-
-                // Refined Bottom Navigation Dock (centered cleanly on foldables/tablets)
+            @Composable
+            fun BottomDockContainer() {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -200,7 +178,7 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                             strings.continueButton
                         },
                         isLastPage = pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1,
-                        isCompactHeight = isCompactHeight,
+                        isCompactHeight = isCompactHeight || layoutSpec.isTabletopSplit,
                         onBack = { navigateToPage(pagerState.currentPage - 1) },
                         onSkip = onFinish,
                         onPrimaryClick = {
@@ -214,6 +192,52 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                     )
                 }
             }
+
+            val tabletopBottomDock: (@Composable () -> Unit)? = if (layoutSpec.isTabletopSplit) {
+                { BottomDockContainer() }
+            } else {
+                null
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = containerMaxWidth)
+                    .padding(horizontal = if (isCompactHeight) 16.dp else layoutSpec.horizontalPaddingDp.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (!layoutSpec.isTabletopSplit) {
+                    Spacer(Modifier.height(if (isCompactHeight) 4.dp else 16.dp))
+                }
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .testTag("onboarding_v2_pager")
+                ) { page ->
+                    when (page) {
+                        0 -> OnboardingV2PrecisionSlide(layoutSpec, tabletopBottomDock)
+                        1 -> OnboardingV2PostureSlide(layoutSpec, tabletopBottomDock)
+                        2 -> OnboardingV2CameraSlide(layoutSpec, tabletopBottomDock)
+                        3 -> OnboardingV2PocketSlide(layoutSpec, tabletopBottomDock)
+                        4 -> OnboardingV2MatSlide(layoutSpec, tabletopBottomDock)
+                        5 -> OnboardingV2WatchSlide(layoutSpec, tabletopBottomDock)
+                        6 -> OnboardingV2PrivacySlide(layoutSpec, tabletopBottomDock)
+                        7 -> OnboardingV2SetupSlide(
+                            cameraPermission = cameraPermission,
+                            layoutSpec = layoutSpec,
+                            tabletopBottomDock = tabletopBottomDock,
+                        )
+                    }
+                }
+
+                // Refined Bottom Navigation Dock (in Tabletop mode it lives inside the lower hinge pane)
+                if (!layoutSpec.isTabletopSplit) {
+                    BottomDockContainer()
+                }
+            }
         }
     }
 }
@@ -222,11 +246,16 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
 // Slide 1: Precision Rakat Tracking (Calm Doubt Resolution)
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2PrecisionSlide() {
+private fun OnboardingV2PrecisionSlide(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
+        layoutSpec = layoutSpec,
+        tabletopBottomDock = tabletopBottomDock,
         eyebrow = strings.onboardingEyebrowTrack,
         title = strings.slide1Title,
         description = strings.slide1Desc,
@@ -264,11 +293,16 @@ private fun OnboardingV2PrecisionSlide() {
 // Slide 2: Posture Verification (Ruku & Sajda Sequence)
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2PostureSlide() {
+private fun OnboardingV2PostureSlide(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
+        layoutSpec = layoutSpec,
+        tabletopBottomDock = tabletopBottomDock,
         eyebrow = strings.onboardingEyebrowPosture,
         title = strings.slide2Title,
         description = strings.slide2Desc,
@@ -306,11 +340,16 @@ private fun OnboardingV2PostureSlide() {
 // Slide 3: Corner Camera & 1.5m Auto-Zoom Framing
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2CameraSlide() {
+private fun OnboardingV2CameraSlide(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
+        layoutSpec = layoutSpec,
+        tabletopBottomDock = tabletopBottomDock,
         eyebrow = strings.onboardingModeCamera,
         title = strings.slide3Title,
         description = strings.slide3Desc,
@@ -348,11 +387,16 @@ private fun OnboardingV2CameraSlide() {
 // Slide 4: Pocket / Trouser Mode (Screen Locked, Multi-Sensor Fusion)
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2PocketSlide() {
+private fun OnboardingV2PocketSlide(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
+        layoutSpec = layoutSpec,
+        tabletopBottomDock = tabletopBottomDock,
         eyebrow = strings.onboardingModePocket,
         title = strings.onboardingPocketTitle,
         description = strings.onboardingPocketDesc,
@@ -390,11 +434,16 @@ private fun OnboardingV2PocketSlide() {
 // Slide 5: Prayer Mat Mode (Flat on Mussalla, Zero Camera)
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2MatSlide() {
+private fun OnboardingV2MatSlide(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
+        layoutSpec = layoutSpec,
+        tabletopBottomDock = tabletopBottomDock,
         eyebrow = strings.onboardingModeMat,
         title = strings.onboardingMatTitle,
         description = strings.onboardingMatDesc,
@@ -432,11 +481,16 @@ private fun OnboardingV2MatSlide() {
 // Slide 6 (NEW): Wear OS Watch Mode (Wrist IMU Calibration & Offline Sync)
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2WatchSlide() {
+private fun OnboardingV2WatchSlide(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
+        layoutSpec = layoutSpec,
+        tabletopBottomDock = tabletopBottomDock,
         eyebrow = strings.onboardingModeWatch,
         title = strings.onboardingWatchTitle,
         description = strings.onboardingWatchDesc,
@@ -474,11 +528,16 @@ private fun OnboardingV2WatchSlide() {
 // Slide 7: 100% On-Device Privacy & Calm Counting Disclaimer
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2PrivacySlide() {
+private fun OnboardingV2PrivacySlide(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     var focusedStage by remember { mutableStateOf<Int?>(null) }
 
     OnboardingV2SlideScaffold(
+        layoutSpec = layoutSpec,
+        tabletopBottomDock = tabletopBottomDock,
         eyebrow = strings.onboardingEyebrowPrivacy,
         title = strings.onboardingPrivacyTitle,
         description = strings.onboardingPrivacyDesc,
@@ -533,7 +592,11 @@ private fun OnboardingV2PrivacySlide() {
 // Slide 8 (NEW): Dedicated Quick Setup (Primary Device & Optional Camera Access)
 // -----------------------------------------------------------------------------
 @Composable
-private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
+private fun OnboardingV2SetupSlide(
+    cameraPermission: CameraPermissionState,
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
+) {
     val strings = LocalAppStrings.current
     val scrollState = rememberScrollState()
     val watchState by PhoneWatchSyncBridge.state.collectAsState()
@@ -554,16 +617,13 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
         }
     }
 
-    val foldInfo = rememberDeviceFoldInfo()
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .testTag("onboarding_v2_setup_slide"),
         contentAlignment = Alignment.Center
     ) {
-        val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
-        val isCompact = maxHeight < 440.dp
+        val isCompact = maxHeight < 440.dp || layoutSpec.isTabletopSplit
         val notificationPermission = rememberNotificationPermissionState()
         val showNotifCard = notificationPermission.isRequiredOnPlatform && !notificationPermission.isGranted
 
@@ -878,14 +938,8 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(vertical = if (isCompact) 4.dp else 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 16.dp)
-        ) {
+        @Composable
+        fun SetupHeader() {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -925,31 +979,93 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                         .padding(horizontal = 4.dp)
                 )
             }
+        }
 
-            if (layoutSpec.isDualPane) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(layoutSpec.hingeGapDp.dp),
-                    verticalAlignment = Alignment.Top
+        if (layoutSpec.isTabletopSplit) {
+            val topScrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 4.dp)
+                    .testTag("onboarding_v2_setup_tabletop"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(topScrollState),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                    SetupHeader()
+                    Box(modifier = Modifier.widthIn(max = 560.dp)) {
                         PrimaryDeviceCard()
                     }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        CameraSetupCard()
-                        NotificationSetupCard()
-                    }
                 }
-            } else {
-                PrimaryDeviceCard()
-                CameraSetupCard()
-                NotificationSetupCard()
+                Spacer(Modifier.height(layoutSpec.hingeGapDp.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(scrollState),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                    ) {
+                        Box(modifier = Modifier.widthIn(max = 560.dp)) {
+                            CameraSetupCard()
+                        }
+                        if (showNotifCard) {
+                            Box(modifier = Modifier.widthIn(max = 560.dp)) {
+                                NotificationSetupCard()
+                            }
+                        }
+                    }
+                    tabletopBottomDock?.invoke()
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(vertical = if (isCompact) 4.dp else 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 16.dp)
+            ) {
+                SetupHeader()
+
+                if (layoutSpec.isDualPane) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(layoutSpec.hingeGapDp.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            PrimaryDeviceCard()
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CameraSetupCard()
+                            NotificationSetupCard()
+                        }
+                    }
+                } else {
+                    PrimaryDeviceCard()
+                    CameraSetupCard()
+                    NotificationSetupCard()
+                }
             }
         }
     }
@@ -960,6 +1076,8 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
 // -----------------------------------------------------------------------------
 @Composable
 private fun OnboardingV2SlideScaffold(
+    layoutSpec: AdaptiveLayoutSpec,
+    tabletopBottomDock: (@Composable () -> Unit)?,
     eyebrow: String,
     title: String,
     description: String,
@@ -967,14 +1085,12 @@ private fun OnboardingV2SlideScaffold(
     controls: @Composable () -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    val foldInfo = rememberDeviceFoldInfo()
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
-        val isCompact = maxHeight < 420.dp
+        val isCompact = maxHeight < 420.dp || layoutSpec.isTabletopSplit
 
         @Composable
         fun ViewportCard(modifier: Modifier = Modifier) {
@@ -1082,18 +1198,26 @@ private fun OnboardingV2SlideScaffold(
                     ViewportCard(modifier = Modifier.widthIn(max = 520.dp))
                 }
                 Spacer(Modifier.height(layoutSpec.hingeGapDp.dp))
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(scrollState),
-                    contentAlignment = Alignment.Center
+                        .weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    CopyAndControlsColumn(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 520.dp)
-                    )
+                            .weight(1f)
+                            .verticalScroll(scrollState),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CopyAndControlsColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp)
+                        )
+                    }
+                    tabletopBottomDock?.invoke()
                 }
             }
         } else if (layoutSpec.isDualPane && maxHeight >= 360.dp) {

@@ -472,6 +472,17 @@ interface AppStrings {
     val sensorReadinessInPocketArmed: String
     val sensorReadinessMatArmed: String
     val sensorReadinessWalkingPaused: String
+
+    // Localized Lock-Screen Sensor Notification Status & Watch Calibration Labels
+    val notifPostureDetected: String
+    val notifTargetCompleted: String
+    val notifTrackingActive: String
+    val notifCalibratedListening: String
+    val notifReanchoredListening: String
+    val calibrationWristLeft: String
+    val calibrationWristRight: String
+    val calibrationHandFolded: String
+    val calibrationHandSides: String
 }
 
 /**

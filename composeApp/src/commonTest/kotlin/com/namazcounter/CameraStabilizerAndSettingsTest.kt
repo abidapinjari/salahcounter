@@ -178,12 +178,30 @@ class CameraStabilizerAndSettingsTest {
             assertTrue(s.sensorReadinessInPocketArmed.isNotBlank(), "${lang.code}: sensorReadinessInPocketArmed blank")
             assertTrue(s.sensorReadinessMatArmed.isNotBlank(), "${lang.code}: sensorReadinessMatArmed blank")
             assertTrue(s.sensorReadinessWalkingPaused.isNotBlank(), "${lang.code}: sensorReadinessWalkingPaused blank")
+            assertTrue(s.notifPostureDetected.contains("%1") && s.notifPostureDetected.contains("%2"), "${lang.code}: notifPostureDetected placeholders missing")
+            assertTrue(s.notifTargetCompleted.isNotBlank(), "${lang.code}: notifTargetCompleted blank")
+            assertTrue(s.notifTrackingActive.contains("%1"), "${lang.code}: notifTrackingActive placeholder missing")
+            assertTrue(s.notifCalibratedListening.contains("%1"), "${lang.code}: notifCalibratedListening placeholder missing")
+            assertTrue(s.notifReanchoredListening.contains("%1"), "${lang.code}: notifReanchoredListening placeholder missing")
+            assertTrue(s.calibrationWristLeft.isNotBlank(), "${lang.code}: calibrationWristLeft blank")
+            assertTrue(s.calibrationWristRight.isNotBlank(), "${lang.code}: calibrationWristRight blank")
+            assertTrue(s.calibrationHandFolded.isNotBlank(), "${lang.code}: calibrationHandFolded blank")
+            assertTrue(s.calibrationHandSides.isNotBlank(), "${lang.code}: calibrationHandSides blank")
             if (lang != AppLanguage.ENGLISH) {
                 assertTrue(s.settingsNotificationsTitle != EnglishStrings.settingsNotificationsTitle, "${lang.code}: settingsNotificationsTitle not translated")
                 assertTrue(s.sessionNotificationDeclinedHint != EnglishStrings.sessionNotificationDeclinedHint, "${lang.code}: sessionNotificationDeclinedHint not translated")
                 assertTrue(s.sensorReadinessSlipIntoPocket != EnglishStrings.sensorReadinessSlipIntoPocket, "${lang.code}: sensorReadinessSlipIntoPocket not translated")
                 assertTrue(s.sensorReadinessInPocketArmed != EnglishStrings.sensorReadinessInPocketArmed, "${lang.code}: sensorReadinessInPocketArmed not translated")
                 assertTrue(s.sensorReadinessMatArmed != EnglishStrings.sensorReadinessMatArmed, "${lang.code}: sensorReadinessMatArmed not translated")
+                assertTrue(s.notifPostureDetected != EnglishStrings.notifPostureDetected, "${lang.code}: notifPostureDetected not translated")
+                assertTrue(s.notifTargetCompleted != EnglishStrings.notifTargetCompleted, "${lang.code}: notifTargetCompleted not translated")
+                assertTrue(s.notifTrackingActive != EnglishStrings.notifTrackingActive, "${lang.code}: notifTrackingActive not translated")
+                assertTrue(s.notifCalibratedListening != EnglishStrings.notifCalibratedListening, "${lang.code}: notifCalibratedListening not translated")
+                assertTrue(s.notifReanchoredListening != EnglishStrings.notifReanchoredListening, "${lang.code}: notifReanchoredListening not translated")
+                assertTrue(s.calibrationWristLeft != EnglishStrings.calibrationWristLeft, "${lang.code}: calibrationWristLeft not translated")
+                assertTrue(s.calibrationWristRight != EnglishStrings.calibrationWristRight, "${lang.code}: calibrationWristRight not translated")
+                assertTrue(s.calibrationHandFolded != EnglishStrings.calibrationHandFolded, "${lang.code}: calibrationHandFolded not translated")
+                assertTrue(s.calibrationHandSides != EnglishStrings.calibrationHandSides, "${lang.code}: calibrationHandSides not translated")
             }
         }
         assertTrue(AppLanguage.ARABIC.isRtl)
@@ -328,6 +346,7 @@ class CameraStabilizerAndSettingsTest {
         val origCustomRakats = prefs.getString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, "2")
         val origWitrRakats = prefs.getString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, "3")
         val origTaraweehSetSize = prefs.getString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, "2")
+        val origCameraLensMode = prefs.getString(com.namazcounter.ui.PREF_CAMERA_LENS_MODE, com.namazcounter.domain.CameraLensMode.AUTO.name)
 
         try {
             // Seed history, audit metadata, synced calibration, diagnostics, review counters, and non-default session prefs
@@ -360,6 +379,8 @@ class CameraStabilizerAndSettingsTest {
             prefs.setString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, "8")
             prefs.setString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, "1")
             prefs.setString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, "4")
+            com.namazcounter.ui.persistCameraLensMode(com.namazcounter.domain.CameraLensMode.ULTRA_WIDE)
+            assertEquals(com.namazcounter.domain.CameraLensMode.ULTRA_WIDE, com.namazcounter.ui.loadPersistedCameraLensMode())
             prefs.setString("watch_last_sync_ms", "1700000000000")
 
             // User-level onboarding, theme, and language must survive local data deletion
@@ -417,6 +438,11 @@ class CameraStabilizerAndSettingsTest {
             assertEquals("2", prefs.getString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, ""), "Custom rakats must reset to 2")
             assertEquals("3", prefs.getString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, ""), "Witr rakats must reset to 3")
             assertEquals("2", prefs.getString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, ""), "Taraweeh set size must reset to 2")
+            assertEquals(
+                com.namazcounter.domain.CameraLensMode.AUTO,
+                com.namazcounter.ui.loadPersistedCameraLensMode(),
+                "Camera lens mode preference must reset to AUTO on local data wipe",
+            )
 
             // Onboarding, theme, and language must remain intact
             assertTrue(prefs.getBoolean(com.namazcounter.ui.PREF_ONBOARDING_V2_DONE, false))
@@ -435,6 +461,7 @@ class CameraStabilizerAndSettingsTest {
             prefs.setString(com.namazcounter.ui.PREF_PICKER_CUSTOM_RAKATS, origCustomRakats)
             prefs.setString(com.namazcounter.ui.PREF_PICKER_WITR_RAKATS, origWitrRakats)
             prefs.setString(com.namazcounter.ui.PREF_PICKER_TARAWEEH_SET_SIZE, origTaraweehSetSize)
+            prefs.setString(com.namazcounter.ui.PREF_CAMERA_LENS_MODE, origCameraLensMode)
         }
     }
 
@@ -810,8 +837,27 @@ class CameraStabilizerAndSettingsTest {
             guard.onSensorSample(steadyUprightSensor).reason,
         )
 
+        // 0. Seed a normal upright standing baseline (ankles visible, torso = 0.30) BEFORE floor Sajda
+        //    so this test genuinely proves compressed floor Sajda does not drag lastBaselineTorso down.
+        val standingBaseline30 = buildFrame(
+            leftShoulder = lm(0.42f, 0.22f),
+            rightShoulder = lm(0.58f, 0.22f),
+            leftHip = lm(0.44f, 0.52f),
+            rightHip = lm(0.56f, 0.52f),
+            leftKnee = lm(0.44f, 0.72f),
+            rightKnee = lm(0.56f, 0.72f),
+            leftAnkle = lm(0.44f, 0.90f),
+            rightAnkle = lm(0.56f, 0.90f),
+        )
+        var t = 1_000L
+        repeat(8) {
+            val st = guard.onPoseFrame(standingBaseline30, t)
+            assertEquals(com.namazcounter.domain.CameraGuardReason.CLEAR, st.reason)
+            t += 120L
+        }
+
         // 1. Compressed floor Sajda without visible ankles (torso = 0.16):
-        //    must NEVER drag lastBaselineTorso down to 0.16.
+        //    must NEVER drag lastBaselineTorso down toward 0.16.
         val compressedSajda = buildFrame(
             leftShoulder = lm(0.41f, 0.64f),
             rightShoulder = lm(0.59f, 0.64f),
@@ -820,7 +866,6 @@ class CameraStabilizerAndSettingsTest {
             leftKnee = lm(0.44f, 0.86f),
             rightKnee = lm(0.56f, 0.86f),
         )
-        var t = 1_000L
         repeat(10) {
             val st = guard.onPoseFrame(compressedSajda, t)
             assertEquals(com.namazcounter.domain.CameraGuardReason.CLEAR, st.reason)
@@ -829,7 +874,7 @@ class CameraStabilizerAndSettingsTest {
         }
 
         // 2. Rapid stand-up straight into upright Qiyam (torso = 0.49, ankles visible, then briefly occluded):
-        //    must remain CLEAR (never falsely firing CHECKING_SCREEN).
+        //    if lastBaselineTorso had been dragged down to ~0.16, 0.49 > 0.16 * 1.95 would falsely fire CHECKING_SCREEN!
         val standingQiyamTorso49 = buildFrame(
             leftShoulder = lm(0.41f, 0.10f),
             rightShoulder = lm(0.59f, 0.10f),
@@ -867,8 +912,55 @@ class CameraStabilizerAndSettingsTest {
         assertEquals(com.namazcounter.domain.CameraGuardReason.CHECKING_SCREEN, blocked.reason)
         assertTrue(blocked.isBlockingCounting)
 
-        // 4. Mid-Sajda target-lost grace & HUD context-guard hold pill checks
-        assertEquals(2_500L, com.namazcounter.ui.CAMERA_TARGET_LOST_GRACE_MS)
+        // 4. Real target-lost grace behavior (< CAMERA_TARGET_LOST_GRACE_MS preserves posture hold; >= holds for guard)
+        val fajr = Prayers.all.first { it.id == "fajr_fard" }
+        val session = PrayerSession(fajr)
+        val tracker = com.namazcounter.domain.WorshipperTracker()
+        var sessionMs = 1_000L
+        var lostSinceMs = -1L
+
+        fun pumpCamera(poses: List<PoseFrame>, nowMs: Long) {
+            val updatedTrack = tracker.update(poses, nowMs)
+            if (updatedTrack.isTargetTemporarilyLost) {
+                if (lostSinceMs < 0L) lostSinceMs = nowMs
+                if ((nowMs - lostSinceMs) < com.namazcounter.ui.CAMERA_TARGET_LOST_GRACE_MS) {
+                    session.onFrame(null, nowMs)
+                } else {
+                    session.holdForContextGuard()
+                }
+            } else {
+                lostSinceMs = -1L
+                session.onFrame(updatedTrack.lockedFrame, nowMs)
+            }
+        }
+
+        // Lock worshipper in Qiyam -> Ruku -> Qiyam -> Sajda
+        listOf(qiyamFrame(), frontRukuFrame(), qiyamFrame(), frontSajdaFrame()).forEach { pose ->
+            repeat(15) {
+                pumpCamera(listOf(pose), sessionMs)
+                sessionMs += 100L
+            }
+        }
+        assertEquals(Posture.SAJDA, session.state.value.posture)
+        assertEquals(1, session.state.value.counter.sajdasInCurrent)
+
+        // Target disappears briefly (800ms < 2_500ms grace): posture hold stays alive (does not drop to UNKNOWN)
+        val dropStartMs = sessionMs
+        while (sessionMs < dropStartMs + 800L) {
+            pumpCamera(emptyList(), sessionMs)
+            sessionMs += 100L
+        }
+        assertEquals(Posture.SAJDA, session.state.value.posture, "Brief occlusion inside grace window must preserve SAJDA hold")
+
+        // Target remains missing beyond CAMERA_TARGET_LOST_GRACE_MS (2_500ms): triggers holdForContextGuard()
+        while (sessionMs <= dropStartMs + com.namazcounter.ui.CAMERA_TARGET_LOST_GRACE_MS + 200L) {
+            pumpCamera(emptyList(), sessionMs)
+            sessionMs += 100L
+        }
+        assertEquals(Posture.UNKNOWN, session.state.value.posture, "Sustained occlusion past grace window must pause via context guard")
+        assertFalse(session.state.value.personVisible)
+
+        // 5. HUD context-guard hold pill positive & negative checks (including PHONE_FLAT & SENSOR_COVERED)
         assertTrue(
             com.namazcounter.ui.shouldShowCameraGuardHoldPill(
                 usesCamera = true,
@@ -884,6 +976,18 @@ class CameraStabilizerAndSettingsTest {
         assertFalse(
             com.namazcounter.ui.shouldShowCameraGuardHoldPill(
                 usesCamera = true,
+                reason = com.namazcounter.domain.CameraGuardReason.PHONE_FLAT,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldShowCameraGuardHoldPill(
+                usesCamera = true,
+                reason = com.namazcounter.domain.CameraGuardReason.SENSOR_COVERED,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldShowCameraGuardHoldPill(
+                usesCamera = true,
                 reason = com.namazcounter.domain.CameraGuardReason.CLEAR,
             )
         )
@@ -892,6 +996,105 @@ class CameraStabilizerAndSettingsTest {
                 usesCamera = false,
                 reason = com.namazcounter.domain.CameraGuardReason.CHECKING_SCREEN,
             )
+        )
+    }
+
+    @Test
+    fun postureClassifierBoundariesCroppedAnklesVisibilityElevatedJalsaAndUnknownFallback() {
+        val classifier = com.namazcounter.domain.PostureClassifier()
+
+        // 1. Cropped-ankle kneeRatio boundaries (no ankles visible; dy = 0.28 = normScale):
+        //    kneeRatio <= 0.45 -> isLow (JALSA when upright)
+        //    kneeRatio >= 0.54 -> isStanding (QIYAM when upright)
+        //    0.45 < kneeRatio < 0.54 -> neither standing nor low -> UNKNOWN
+        fun croppedAnkleFrame(kneeY: Float) = buildFrame(
+            leftShoulder = lm(0.42f, 0.24f),
+            rightShoulder = lm(0.58f, 0.24f),
+            leftHip = lm(0.44f, 0.52f),
+            rightHip = lm(0.56f, 0.52f),
+            leftKnee = lm(0.44f, kneeY),
+            rightKnee = lm(0.56f, kneeY),
+        )
+        // kneeRatio = (0.640 - 0.52) / 0.28 = 0.428 <= 0.45 -> JALSA
+        assertEquals(Posture.JALSA, classifier.classify(croppedAnkleFrame(0.640f)))
+        // kneeRatio = (0.660 - 0.52) / 0.28 = 0.500 in (0.45, 0.54) -> UNKNOWN
+        assertEquals(Posture.UNKNOWN, classifier.classify(croppedAnkleFrame(0.660f)))
+        // kneeRatio = (0.680 - 0.52) / 0.28 = 0.571 >= 0.54 -> QIYAM
+        assertEquals(Posture.QIYAM, classifier.classify(croppedAnkleFrame(0.680f)))
+
+        // 2. Unified 0.36f visibility boundary across PostureClassifier and PersonFittingDetector:
+        //    0.35f landmarks are ignored; 0.36f landmarks are accepted.
+        fun uniformVisQiyam(vis: Float): PoseFrame {
+            fun vlm(x: Float, y: Float) = Landmark(x, y, 0f, vis)
+            return buildFrame(
+                leftShoulder = vlm(0.41f, 0.02f),
+                rightShoulder = vlm(0.59f, 0.02f),
+                leftHip = vlm(0.44f, 0.34f),
+                rightHip = vlm(0.56f, 0.34f),
+                leftKnee = vlm(0.44f, 0.62f),
+                rightKnee = vlm(0.56f, 0.62f),
+                leftAnkle = vlm(0.44f, 0.90f),
+                rightAnkle = vlm(0.56f, 0.90f),
+            )
+        }
+        val freshClassifier = com.namazcounter.domain.PostureClassifier()
+        assertEquals(Posture.UNKNOWN, freshClassifier.classify(uniformVisQiyam(0.35f)))
+        assertFalse(com.namazcounter.domain.PersonFittingDetector.shouldZoomOut(uniformVisQiyam(0.35f)))
+        assertEquals(Posture.QIYAM, freshClassifier.classify(uniformVisQiyam(0.36f)))
+        assertTrue(com.namazcounter.domain.PersonFittingDetector.shouldZoomOut(uniformVisQiyam(0.36f)))
+
+        // 3. Elevated seated chest angle boundary (36.5 deg -> JALSA vs 40 deg -> SAJDA):
+        //    In isLow without depth Z, torsoAngle2d = 36.5 deg (between uprightMaxDeg 35 and 38)
+        //    with chestRemainsElevated = true MUST classify as JALSA, whereas 40 deg -> SAJDA.
+        val lowClassifier = com.namazcounter.domain.PostureClassifier()
+        // dy = 0.26, dx = 0.26 * tan(36.5°) ≈ 0.1924 -> torsoAngle2d ≈ 36.5 deg
+        val elevatedJalsa36_5 = buildFrame(
+            leftShoulder = lm(0.2476f, 0.48f),
+            rightShoulder = lm(0.3676f, 0.48f),
+            leftHip = lm(0.44f, 0.74f),
+            rightHip = lm(0.56f, 0.74f),
+            leftKnee = lm(0.44f, 0.85f),
+            rightKnee = lm(0.56f, 0.85f),
+            leftAnkle = lm(0.45f, 0.87f),
+            rightAnkle = lm(0.55f, 0.87f),
+        )
+        assertEquals(
+            Posture.JALSA,
+            lowClassifier.classify(elevatedJalsa36_5),
+            "Upright seated Jalsa at 36.5 deg with elevated chest must not fall into SAJDA",
+        )
+        // dy = 0.26, dx = 0.26 * tan(40°) ≈ 0.2182 -> torsoAngle2d ≈ 40.0 deg (> 38 deg -> SAJDA)
+        val tiltedSajda40 = buildFrame(
+            leftShoulder = lm(0.2218f, 0.48f),
+            rightShoulder = lm(0.3418f, 0.48f),
+            leftHip = lm(0.44f, 0.74f),
+            rightHip = lm(0.56f, 0.74f),
+            leftKnee = lm(0.44f, 0.85f),
+            rightKnee = lm(0.56f, 0.85f),
+            leftAnkle = lm(0.45f, 0.87f),
+            rightAnkle = lm(0.55f, 0.87f),
+        )
+        assertEquals(
+            Posture.SAJDA,
+            lowClassifier.classify(tiltedSajda40),
+            "Seated lean past 38 deg (40 deg) must classify as SAJDA",
+        )
+
+        // 4. Standing ambiguous bow (torsoAngle2d ≈ 39 deg: > uprightMaxDeg 35, < bentMinDeg 55, no extra Ruku cues) -> UNKNOWN
+        val ambiguousStandingLean = buildFrame(
+            leftShoulder = lm(0.21f, 0.24f),
+            rightShoulder = lm(0.35f, 0.24f),
+            leftHip = lm(0.44f, 0.52f),
+            rightHip = lm(0.56f, 0.52f),
+            leftKnee = lm(0.44f, 0.74f),
+            rightKnee = lm(0.56f, 0.74f),
+            leftAnkle = lm(0.44f, 0.92f),
+            rightAnkle = lm(0.56f, 0.92f),
+        )
+        assertEquals(
+            Posture.UNKNOWN,
+            com.namazcounter.domain.PostureClassifier().classify(ambiguousStandingLean),
+            "Ambiguous standing lean between uprightMaxDeg and bentMinDeg must return UNKNOWN",
         )
     }
 }

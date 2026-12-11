@@ -8,8 +8,8 @@ package com.namazcounter.domain
  * which could capture bystanders or introduce false detections.
  */
 object PersonFittingDetector {
-    /** Minimum confidence score for a landmark to be considered valid. */
-    const val MIN_VISIBILITY = 0.45f
+    /** Minimum confidence score for a landmark to be considered valid (aligned with PostureClassifier). */
+    const val MIN_VISIBILITY = 0.36f
 
     /** Safety border margin (5% from edge). Confident landmarks beyond this need zoom adjustment. */
     const val EDGE_MARGIN = 0.05f

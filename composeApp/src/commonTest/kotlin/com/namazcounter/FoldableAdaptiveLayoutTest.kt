@@ -75,7 +75,9 @@ class FoldableAdaptiveLayoutTest {
         // Book mode MUST split 50/50 over the vertical physical hinge so neither pane crosses the crease
         assertEquals(1f, spec.primaryPaneWeight)
         assertEquals(1f, spec.secondaryPaneWeight)
-        assertTrue(spec.dashboardScale in 0.86f..1.12f)
+        val cover = computeAdaptiveLayoutSpec(widthDp = 344f, heightDp = 820f)
+        val standardPhone = computeAdaptiveLayoutSpec(widthDp = 393f, heightDp = 852f)
+        assertTrue(cover.dashboardScale < standardPhone.dashboardScale, "Narrow cover must scale smaller than standard phone")
     }
 
     @Test
@@ -91,7 +93,6 @@ class FoldableAdaptiveLayoutTest {
         assertEquals(28f, bookTabletop.hingeGapDp)
         assertEquals(1f, bookTabletop.primaryPaneWeight)
         assertEquals(1f, bookTabletop.secondaryPaneWeight)
-        assertTrue(bookTabletop.dashboardScale in 0.86f..1.12f)
 
         // Galaxy Z Flip / Razr clamshell half-opened upright on prayer mat (412x892dp)
         val clamshellTabletop = computeAdaptiveLayoutSpec(widthDp = 412f, heightDp = 892f, foldInfo = foldInfo)
@@ -102,7 +103,75 @@ class FoldableAdaptiveLayoutTest {
         assertEquals(28f, clamshellTabletop.hingeGapDp)
         assertEquals(1f, clamshellTabletop.primaryPaneWeight)
         assertEquals(1f, clamshellTabletop.secondaryPaneWeight)
-        assertTrue(clamshellTabletop.dashboardScale in 0.86f..1.12f)
+
+        val wideTablet = computeAdaptiveLayoutSpec(widthDp = 1180f, heightDp = 820f)
+        assertTrue(clamshellTabletop.dashboardScale < wideTablet.dashboardScale, "Clamshell tabletop must scale tighter than wide tablet")
+        assertTrue(bookTabletop.dashboardScale < wideTablet.dashboardScale, "Tabletop cockpit must scale tighter than full-height tablet")
+    }
+
+    @Test
+    fun passportAspectBookFoldableUsesExplicitHingeOrientation() {
+        // Pixel Fold inner display in natural upright orientation is wider than tall (841x701dp)
+        // with a VERTICAL hinge (hingeOrientationIsHorizontal = false -> BOOK, not TABLETOP!).
+        val verticalHinge = DeviceFoldInfo(
+            isHalfOpened = true,
+            hingeAngleDeg = 110f,
+            hasHardwareHinge = true,
+            hingeOrientationIsHorizontal = false,
+        )
+        val pixelFoldBook = computeAdaptiveLayoutSpec(widthDp = 841f, heightDp = 701f, foldInfo = verticalHinge)
+        assertEquals(FoldPosture.BOOK, pixelFoldBook.foldPosture)
+        assertTrue(pixelFoldBook.isDualPane)
+        assertFalse(pixelFoldBook.isTabletopSplit)
+        assertEquals(1f, pixelFoldBook.primaryPaneWeight)
+        assertEquals(1f, pixelFoldBook.secondaryPaneWeight)
+
+        // Same 841x701dp dimensions rotated 90° so hinge is HORIZONTAL -> TABLETOP split
+        val horizontalHinge = DeviceFoldInfo(
+            isHalfOpened = true,
+            hingeAngleDeg = 110f,
+            hasHardwareHinge = true,
+            hingeOrientationIsHorizontal = true,
+        )
+        val pixelFoldTabletop = computeAdaptiveLayoutSpec(widthDp = 841f, heightDp = 701f, foldInfo = horizontalHinge)
+        assertEquals(FoldPosture.TABLETOP, pixelFoldTabletop.foldPosture)
+        assertTrue(pixelFoldTabletop.isTabletopSplit)
+        assertTrue(pixelFoldTabletop.isWideTabletopDashboard)
+        assertFalse(pixelFoldTabletop.isDualPane)
+    }
+
+    @Test
+    fun exactBreakpointTransitionsAt360_600_840And520Dp() {
+        // 360dp width boundary: COMPACT_COVER vs COMPACT
+        assertEquals(WindowWidthTier.COMPACT_COVER, computeAdaptiveLayoutSpec(359f, 800f).widthTier)
+        assertEquals(WindowWidthTier.COMPACT, computeAdaptiveLayoutSpec(360f, 800f).widthTier)
+
+        // 600dp width boundary: COMPACT vs MEDIUM_FOLDABLE (and single-pane vs dual-pane when height >= 520dp)
+        val at599 = computeAdaptiveLayoutSpec(599f, 800f)
+        val at600 = computeAdaptiveLayoutSpec(600f, 800f)
+        assertEquals(WindowWidthTier.COMPACT, at599.widthTier)
+        assertFalse(at599.isDualPane)
+        assertEquals(WindowWidthTier.MEDIUM_FOLDABLE, at600.widthTier)
+        assertTrue(at600.isDualPane)
+
+        // 840dp width boundary: MEDIUM_FOLDABLE vs EXPANDED
+        assertEquals(WindowWidthTier.MEDIUM_FOLDABLE, computeAdaptiveLayoutSpec(839f, 700f).widthTier)
+        assertEquals(WindowWidthTier.EXPANDED, computeAdaptiveLayoutSpec(840f, 700f).widthTier)
+
+        // 520dp height boundary: compact height / tabletop & dual-pane gate
+        val halfOpenHoriz = DeviceFoldInfo(
+            isHalfOpened = true,
+            hingeAngleDeg = 100f,
+            hasHardwareHinge = true,
+            hingeOrientationIsHorizontal = true,
+        )
+        val at519 = computeAdaptiveLayoutSpec(700f, 519f, halfOpenHoriz)
+        val at520 = computeAdaptiveLayoutSpec(700f, 520f, halfOpenHoriz)
+        assertTrue(at519.isCompactHeight)
+        assertFalse(at519.isTabletopSplit)
+        assertFalse(at519.isDualPane)
+        assertFalse(at520.isCompactHeight)
+        assertTrue(at520.isTabletopSplit)
     }
 
     @Test
@@ -112,11 +181,15 @@ class FoldableAdaptiveLayoutTest {
         assertEquals(WindowWidthTier.EXPANDED, tablet.widthTier)
         assertTrue(tablet.isDualPane)
         assertFalse(tablet.isTabletopSplit)
+        assertFalse(tablet.isDuoFormFactor, "1180x820 tablet must NOT be flagged as iPhone Duo")
         assertEquals(1120f, tablet.contentMaxWidthDp)
         assertEquals(24f, tablet.horizontalPaddingDp)
         assertEquals(1.25f, tablet.primaryPaneWeight)
         assertEquals(0.75f, tablet.secondaryPaneWeight)
-        assertTrue(tablet.dashboardScale in 0.86f..1.12f)
+
+        // Classic 4:3 iPad tablet (1024x768dp) must also NOT be flagged as iPhone Duo
+        val classicTablet = computeAdaptiveLayoutSpec(widthDp = 1024f, heightDp = 768f)
+        assertFalse(classicTablet.isDuoFormFactor, "1024x768 tablet must NOT be flagged as iPhone Duo")
 
         // Wide flat unfolded foldable with physical hardware hinge stays symmetric 50/50 over center crease
         val wideFoldableFlat = computeAdaptiveLayoutSpec(
@@ -132,18 +205,26 @@ class FoldableAdaptiveLayoutTest {
         assertTrue(iphoneDuo.isDuoFormFactor)
         assertEquals(1f, iphoneDuo.primaryPaneWeight)
         assertEquals(1f, iphoneDuo.secondaryPaneWeight)
+        assertTrue(iphoneDuo.dashboardScale < tablet.dashboardScale, "Medium Duo pane scales tighter than wide tablet")
     }
 
     @Test
     fun hingeAngleHysteresisPreventsBoundaryFlicker() {
-        // Closed / flat start: requires entering [45, 145]
-        assertFalse(isHingeAngleHalfOpened(angleDeg = 178f, wasHalfOpened = false))
-        assertFalse(isHingeAngleHalfOpened(angleDeg = 148f, wasHalfOpened = false))
+        // Closed / flat start: requires entering [45, 145] inclusive
+        assertFalse(isHingeAngleHalfOpened(angleDeg = 44.9f, wasHalfOpened = false))
+        assertTrue(isHingeAngleHalfOpened(angleDeg = 45f, wasHalfOpened = false))
         assertTrue(isHingeAngleHalfOpened(angleDeg = 110f, wasHalfOpened = false))
+        assertTrue(isHingeAngleHalfOpened(angleDeg = 145f, wasHalfOpened = false))
+        assertFalse(isHingeAngleHalfOpened(angleDeg = 145.1f, wasHalfOpened = false))
+        assertFalse(isHingeAngleHalfOpened(angleDeg = 178f, wasHalfOpened = false))
 
-        // Already half-opened: holds steady through minor jitter up to 152° or down to 35°
-        assertTrue(isHingeAngleHalfOpened(angleDeg = 150f, wasHalfOpened = true))
+        // Already half-opened: holds steady inside [35, 152] inclusive
+        assertFalse(isHingeAngleHalfOpened(angleDeg = 34.9f, wasHalfOpened = true))
+        assertTrue(isHingeAngleHalfOpened(angleDeg = 35f, wasHalfOpened = true))
         assertTrue(isHingeAngleHalfOpened(angleDeg = 40f, wasHalfOpened = true))
+        assertTrue(isHingeAngleHalfOpened(angleDeg = 150f, wasHalfOpened = true))
+        assertTrue(isHingeAngleHalfOpened(angleDeg = 152f, wasHalfOpened = true))
+        assertFalse(isHingeAngleHalfOpened(angleDeg = 152.1f, wasHalfOpened = true))
         assertFalse(isHingeAngleHalfOpened(angleDeg = 160f, wasHalfOpened = true))
         assertFalse(isHingeAngleHalfOpened(angleDeg = 20f, wasHalfOpened = true))
         // Non-finite values preserve previous state safely

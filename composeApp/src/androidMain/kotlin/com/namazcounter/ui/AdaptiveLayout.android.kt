@@ -1,18 +1,63 @@
 package com.namazcounter.ui
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.view.Display
+import android.view.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+
+private tailrec fun Context.findDisplayRotation(): Int? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        try {
+            return display.rotation
+        } catch (_: Throwable) { }
+    }
+    return when (this) {
+        is ContextWrapper -> baseContext.findDisplayRotation()
+        else -> null
+    }
+}
+
+private fun resolveDisplayRotation(context: Context): Int {
+    context.findDisplayRotation()?.let { return it }
+    val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    return dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+}
+
+/**
+ * Determines whether the physical hinge currently runs horizontally across the display.
+ * - Book-style foldables (including passport-aspect Pixel Fold where natural ROTATION_0 is
+ *   841x701dp with a vertical hinge): vertical at ROTATION_0/180 (BOOK), horizontal at ROTATION_90/270 (TABLETOP).
+ * - Clamshell foldables (smallestScreenWidthDp < 600, e.g. Galaxy Z Flip / Razr):
+ *   horizontal at ROTATION_0/180 (TABLETOP), vertical at ROTATION_90/270.
+ */
+private fun resolveAndroidHingeOrientationIsHorizontal(
+    context: Context,
+    configuration: Configuration,
+): Boolean {
+    val rotation = resolveDisplayRotation(context)
+    val isRotatedQuarterTurn = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+    val isClamshell = configuration.smallestScreenWidthDp in 1 until 600
+    return if (isClamshell) {
+        !isRotatedQuarterTurn
+    } else {
+        isRotatedQuarterTurn
+    }
+}
 
 /**
  * Observes Android's native hardware hinge angle sensor (API 30+ [Sensor.TYPE_HINGE_ANGLE])
@@ -22,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 @Composable
 actual fun rememberDeviceFoldInfo(): DeviceFoldInfo {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     var foldInfo by remember { mutableStateOf(DeviceFoldInfo()) }
 
     DisposableEffect(context) {
@@ -73,5 +119,11 @@ actual fun rememberDeviceFoldInfo(): DeviceFoldInfo {
         }
     }
 
-    return foldInfo
+    return if (foldInfo.hasHardwareHinge) {
+        foldInfo.copy(
+            hingeOrientationIsHorizontal = resolveAndroidHingeOrientationIsHorizontal(context, configuration)
+        )
+    } else {
+        foldInfo
+    }
 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.namazcounter.domain.CalibrationProfile
+import com.namazcounter.domain.CameraLensMode
 import com.namazcounter.domain.InAppReviewTracker
 import com.namazcounter.domain.SensorAvailabilityState
 import com.namazcounter.domain.SensorHealthReport
@@ -60,9 +61,19 @@ import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.probeDeviceSensorHealth
 
 internal const val PREF_TRACKING_MODE: String = "tracking_mode"
+internal const val PREF_CAMERA_LENS_MODE: String = "camera_lens_mode"
 internal const val PREF_PICKER_CUSTOM_RAKATS: String = "picker_custom_rakats"
 internal const val PREF_PICKER_WITR_RAKATS: String = "picker_witr_rakats"
 internal const val PREF_PICKER_TARAWEEH_SET_SIZE: String = "picker_taraweeh_set_size"
+
+internal fun loadPersistedCameraLensMode(): CameraLensMode {
+    val raw = AppPreferences.getString(PREF_CAMERA_LENS_MODE, CameraLensMode.AUTO.name)
+    return CameraLensMode.entries.firstOrNull { it.name == raw } ?: CameraLensMode.AUTO
+}
+
+internal fun persistCameraLensMode(mode: CameraLensMode) {
+    AppPreferences.setString(PREF_CAMERA_LENS_MODE, mode.name)
+}
 
 /**
  * Pure 2-step confirmation gate for destructive "Delete All Local Data":
@@ -88,6 +99,7 @@ internal fun performDeleteAllLocalData() {
     PhoneWatchSyncBridge.clearSyncedStateAndFiles()
     InAppReviewTracker.reset()
     AppPreferences.setString(PREF_TRACKING_MODE, TrackingMode.CAMERA.storageKey)
+    AppPreferences.setString(PREF_CAMERA_LENS_MODE, CameraLensMode.AUTO.name)
     AppPreferences.setBoolean(PREF_PRIMARY_WATCH_SELECTED, false)
     AppPreferences.setString(PREF_PICKER_CUSTOM_RAKATS, "2")
     AppPreferences.setString(PREF_PICKER_WITR_RAKATS, "3")
@@ -149,26 +161,27 @@ fun SettingsScreen(
     ) {
         val foldInfo = rememberDeviceFoldInfo()
         NeoTactileBackground {
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                contentAlignment = Alignment.TopCenter,
             ) {
-                // Pinned executive header bar
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val headerSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
-                    val headerMaxWidth = if (headerSpec.isDualPane) headerSpec.contentMaxWidthDp.dp else 680.dp
+                val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
+                val isWideLayout = layoutSpec.isDualPane
+                val headerMaxWidth = if (layoutSpec.isDualPane || layoutSpec.isTabletopSplit) {
+                    layoutSpec.contentMaxWidthDp.dp
+                } else {
+                    680.dp
+                }
+
+                @Composable
+                fun SettingsHeaderBar() {
                     Row(
                         modifier = Modifier
                             .widthIn(max = headerMaxWidth)
                             .fillMaxWidth()
-                            .padding(horizontal = headerSpec.horizontalPaddingDp.dp),
+                            .padding(horizontal = layoutSpec.horizontalPaddingDp.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -232,82 +245,51 @@ fun SettingsScreen(
                     }
                 }
 
-                // Scrollable adaptive body
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    val bodySpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
-                    val isWideLayout = bodySpec.isDualPane
-                    val scrollState = rememberScrollState()
-
-                    if (isWideLayout) {
-                        Row(
+                if (layoutSpec.isTabletopSplit) {
+                    val topScrollState = rememberScrollState()
+                    val bottomScrollState = rememberScrollState()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("settings_tabletop_layout"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Column(
                             modifier = Modifier
-                                .widthIn(max = bodySpec.contentMaxWidthDp.dp)
                                 .fillMaxWidth()
-                                .verticalScroll(scrollState)
-                                .padding(horizontal = bodySpec.horizontalPaddingDp.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(bodySpec.hingeGapDp.dp),
-                            verticalAlignment = Alignment.Top,
+                                .weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
+                            SettingsHeaderBar()
                             Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                modifier = Modifier
+                                    .widthIn(max = headerMaxWidth)
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(topScrollState)
+                                    .padding(horizontal = layoutSpec.horizontalPaddingDp.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 AppearanceAndLanguageCard(
                                     strings = strings,
                                     chevron = chevron,
                                     onOpenLanguageSelector = { showLanguageDialog = true },
                                 )
-                                TrackingAndSensorsCard(
-                                    strings = strings,
-                                    chevron = chevron,
-                                    feedbackMode = feedbackMode,
-                                    syncedProfile = syncedProfile,
-                                    sensorHealth = sensorHealth,
-                                    onOpenCalibrationCoach = { showCalibrationCoach = true },
-                                    onOpenGuide = onOpenGuide,
-                                )
-                                Spacer(Modifier.height(16.dp))
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                DataAndPrivacyCard(
-                                    strings = strings,
-                                    diagnosticsEnabled = diagnosticsEnabled,
-                                    exportStatus = exportStatus,
-                                    confirmDeleteAll = confirmDeleteAll,
-                                    onDiagnosticsToggle = handleDiagnosticsToggle,
-                                    onExportStatus = { exportStatus = it },
-                                    onDeleteClick = handleDeleteClick,
-                                )
-                                AppInfoAndDisclaimerCard(
-                                    strings = strings,
-                                    chevron = chevron,
-                                    isUpdateDownloaded = isUpdateDownloaded,
-                                )
-                                Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(4.dp))
                             }
                         }
-                    } else {
+
+                        Spacer(Modifier.height(layoutSpec.hingeGapDp.dp))
+
                         Column(
                             modifier = Modifier
-                                .widthIn(max = 680.dp)
+                                .widthIn(max = headerMaxWidth)
                                 .fillMaxWidth()
-                                .verticalScroll(scrollState)
-                                .padding(horizontal = bodySpec.horizontalPaddingDp.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                                .weight(1f)
+                                .verticalScroll(bottomScrollState)
+                                .padding(horizontal = layoutSpec.horizontalPaddingDp.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            AppearanceAndLanguageCard(
-                                strings = strings,
-                                chevron = chevron,
-                                onOpenLanguageSelector = { showLanguageDialog = true },
-                            )
                             TrackingAndSensorsCard(
                                 strings = strings,
                                 chevron = chevron,
@@ -331,7 +313,109 @@ fun SettingsScreen(
                                 chevron = chevron,
                                 isUpdateDownloaded = isUpdateDownloaded,
                             )
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(16.dp))
+                        }
+                    }
+                } else {
+                    val scrollState = rememberScrollState()
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        SettingsHeaderBar()
+
+                        if (isWideLayout) {
+                            Row(
+                                modifier = Modifier
+                                    .widthIn(max = layoutSpec.contentMaxWidthDp.dp)
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(scrollState)
+                                    .padding(horizontal = layoutSpec.horizontalPaddingDp.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(layoutSpec.hingeGapDp.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    AppearanceAndLanguageCard(
+                                        strings = strings,
+                                        chevron = chevron,
+                                        onOpenLanguageSelector = { showLanguageDialog = true },
+                                    )
+                                    TrackingAndSensorsCard(
+                                        strings = strings,
+                                        chevron = chevron,
+                                        feedbackMode = feedbackMode,
+                                        syncedProfile = syncedProfile,
+                                        sensorHealth = sensorHealth,
+                                        onOpenCalibrationCoach = { showCalibrationCoach = true },
+                                        onOpenGuide = onOpenGuide,
+                                    )
+                                    Spacer(Modifier.height(16.dp))
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    DataAndPrivacyCard(
+                                        strings = strings,
+                                        diagnosticsEnabled = diagnosticsEnabled,
+                                        exportStatus = exportStatus,
+                                        confirmDeleteAll = confirmDeleteAll,
+                                        onDiagnosticsToggle = handleDiagnosticsToggle,
+                                        onExportStatus = { exportStatus = it },
+                                        onDeleteClick = handleDeleteClick,
+                                    )
+                                    AppInfoAndDisclaimerCard(
+                                        strings = strings,
+                                        chevron = chevron,
+                                        isUpdateDownloaded = isUpdateDownloaded,
+                                    )
+                                    Spacer(Modifier.height(16.dp))
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 680.dp)
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(scrollState)
+                                    .padding(horizontal = layoutSpec.horizontalPaddingDp.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                AppearanceAndLanguageCard(
+                                    strings = strings,
+                                    chevron = chevron,
+                                    onOpenLanguageSelector = { showLanguageDialog = true },
+                                )
+                                TrackingAndSensorsCard(
+                                    strings = strings,
+                                    chevron = chevron,
+                                    feedbackMode = feedbackMode,
+                                    syncedProfile = syncedProfile,
+                                    sensorHealth = sensorHealth,
+                                    onOpenCalibrationCoach = { showCalibrationCoach = true },
+                                    onOpenGuide = onOpenGuide,
+                                )
+                                DataAndPrivacyCard(
+                                    strings = strings,
+                                    diagnosticsEnabled = diagnosticsEnabled,
+                                    exportStatus = exportStatus,
+                                    confirmDeleteAll = confirmDeleteAll,
+                                    onDiagnosticsToggle = handleDiagnosticsToggle,
+                                    onExportStatus = { exportStatus = it },
+                                    onDeleteClick = handleDeleteClick,
+                                )
+                                AppInfoAndDisclaimerCard(
+                                    strings = strings,
+                                    chevron = chevron,
+                                    isUpdateDownloaded = isUpdateDownloaded,
+                                )
+                                Spacer(Modifier.height(20.dp))
+                            }
                         }
                     }
                 }
@@ -639,8 +723,14 @@ private fun TrackingAndSensorsCard(
         )
 
         if (syncedProfile != null) {
-            val wrist = syncedProfile.wristSideKey ?: "left"
-            val hand = syncedProfile.handStyleKey ?: "folded"
+            val wrist = when (syncedProfile.wristSideKey?.lowercase()) {
+                "right" -> strings.calibrationWristRight
+                else -> strings.calibrationWristLeft
+            }
+            val hand = when (syncedProfile.handStyleKey?.lowercase()) {
+                "sides", "sadl", "open" -> strings.calibrationHandSides
+                else -> strings.calibrationHandFolded
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

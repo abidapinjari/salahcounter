@@ -394,4 +394,13 @@ object HindiStrings : AppStrings {
     override val sensorReadinessInPocketArmed = "जेब में • ऑटो-लॉक शील्ड तैयार है"
     override val sensorReadinessMatArmed = "जायनमाज़ तैयार • गिनती के लिए फ़ोन के ऊपर सजदा करें"
     override val sensorReadinessWalkingPaused = "हलचल मिली • जारी रखने के लिए क्षण भर स्थिर खड़े रहें"
+    override val notifPostureDetected = "%1 • %2 पहचाना गया"
+    override val notifTargetCompleted = "नमाज़ का लक्ष्य पूरा हुआ ✓"
+    override val notifTrackingActive = "%1 • ट्रैकिंग सक्रिय"
+    override val notifCalibratedListening = "%1 कैलिब्रेट हो गया • मुद्राओं की निगरानी जारी"
+    override val notifReanchoredListening = "%1 पुनः कैलिब्रेट • मुद्राओं की निगरानी जारी"
+    override val calibrationWristLeft = "बाईं कलाई"
+    override val calibrationWristRight = "दाईं कलाई"
+    override val calibrationHandFolded = "हाथ बँधे"
+    override val calibrationHandSides = "हाथ बगल में"
 }

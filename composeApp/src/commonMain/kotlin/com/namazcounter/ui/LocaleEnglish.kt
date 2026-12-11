@@ -394,4 +394,13 @@ object EnglishStrings : AppStrings {
     override val sensorReadinessInPocketArmed = "In pocket • Auto-lock shield armed"
     override val sensorReadinessMatArmed = "Mat calibrated • Prostrate over phone to count"
     override val sensorReadinessWalkingPaused = "Movement detected • Stand still briefly to resume"
+    override val notifPostureDetected = "%1 • %2 detected"
+    override val notifTargetCompleted = "Prayer target completed ✓"
+    override val notifTrackingActive = "%1 • Tracking active"
+    override val notifCalibratedListening = "%1 calibrated • Listening for postures"
+    override val notifReanchoredListening = "%1 re-anchored • Listening for postures"
+    override val calibrationWristLeft = "Left wrist"
+    override val calibrationWristRight = "Right wrist"
+    override val calibrationHandFolded = "Hands folded"
+    override val calibrationHandSides = "Hands at sides"
 }

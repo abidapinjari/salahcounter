@@ -394,4 +394,13 @@ object ArabicStrings : AppStrings {
     override val sensorReadinessInPocketArmed = "داخل الجيب • درع القفل التلقائي جاهز"
     override val sensorReadinessMatArmed = "السجادة جاهزة • اسجد فوق الهاتف للعدّ"
     override val sensorReadinessWalkingPaused = "تم رصد حركة • قف ثابتاً للحظة للاستئناف"
+    override val notifPostureDetected = "%1 • تم رصد %2"
+    override val notifTargetCompleted = "اكتمل هدف الصلاة ✓"
+    override val notifTrackingActive = "%1 • التتبع نشط"
+    override val notifCalibratedListening = "تمت معايرة %1 • بانتظار الوضعيات"
+    override val notifReanchoredListening = "تمت إعادة تثبيت %1 • بانتظار الوضعيات"
+    override val calibrationWristLeft = "المعصم الأيسر"
+    override val calibrationWristRight = "المعصم الأيمن"
+    override val calibrationHandFolded = "اليدان مضمومتان"
+    override val calibrationHandSides = "اليدان مرسلتان"
 }

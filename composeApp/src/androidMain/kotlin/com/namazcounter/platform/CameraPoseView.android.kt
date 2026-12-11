@@ -19,6 +19,7 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +64,7 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.namazcounter.domain.ActivePhysicalLens
 import com.namazcounter.domain.CameraLensMode
+import com.namazcounter.domain.CloseRangeLensAutoSwitcher
 import com.namazcounter.domain.DualCameraCapabilities
 import com.namazcounter.domain.Landmark
 import com.namazcounter.domain.PersonFittingDetector
@@ -115,38 +118,81 @@ actual fun CameraPoseView(
 
     val latestOnPose by rememberUpdatedState(onPose)
     val latestOnPoses by rememberUpdatedState(onPoses)
-    val latestLockedTargetFrame by rememberUpdatedState(lockedTargetFrame)
     val latestOnFrameAspectRatio by rememberUpdatedState(onFrameAspectRatio)
-    val latestLensMode by rememberUpdatedState(lensMode)
-    val latestIsDuoFormFactor by rememberUpdatedState(isDuoFormFactor)
     val latestOnCapabilities by rememberUpdatedState(onDualCameraCapabilitiesChanged)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
     val latestStrings by rememberUpdatedState(strings)
 
-    LaunchedEffect(boundCamera, lensMode, isDuoFormFactor) {
+    // Thread-safe holders read by MediaPipe's background result thread (zero Compose snapshot reads off-main)
+    val lockedTargetFrameRef = remember { AtomicReference<PoseFrame?>(lockedTargetFrame) }
+    val lensModeRef = remember { AtomicReference(lensMode) }
+    val isDuoFormFactorRef = remember { AtomicReference(isDuoFormFactor) }
+    val hasMultiPoseCallbackRef = remember { AtomicBoolean(onPoses != null) }
+    val onCapabilitiesRef = remember { AtomicReference(onDualCameraCapabilitiesChanged) }
+    SideEffect {
+        lockedTargetFrameRef.set(lockedTargetFrame)
+        lensModeRef.set(lensMode)
+        isDuoFormFactorRef.set(isDuoFormFactor)
+        hasMultiPoseCallbackRef.set(onPoses != null)
+        onCapabilitiesRef.set(onDualCameraCapabilitiesChanged)
+    }
+
+    val lensSwitcherLock = remember(useFrontCamera) { Any() }
+    val lensAutoSwitcher = remember(useFrontCamera) { CloseRangeLensAutoSwitcher() }
+
+    // Dynamically observe CameraX zoomState LiveData so ultra-wide capability updates as soon as hardware reports it
+    var observedZoomState by remember(boundCamera) {
+        mutableStateOf<ZoomState?>(boundCamera?.cameraInfo?.zoomState?.value)
+    }
+    DisposableEffect(boundCamera) {
+        val cam = boundCamera ?: return@DisposableEffect onDispose { }
+        val owner = context.findLifecycleOwner() ?: return@DisposableEffect onDispose { }
+        val zoomObserver = Observer<ZoomState> { zs ->
+            observedZoomState = zs
+        }
+        cam.cameraInfo.zoomState.observe(owner, zoomObserver)
+        onDispose {
+            try {
+                cam.cameraInfo.zoomState.removeObserver(zoomObserver)
+            } catch (_: Throwable) { }
+        }
+    }
+
+    val observedMinZoom = observedZoomState?.minZoomRatio
+    val observedMaxZoom = observedZoomState?.maxZoomRatio
+    LaunchedEffect(boundCamera, observedMinZoom, observedMaxZoom, lensMode, isDuoFormFactor) {
         val cam = boundCamera
-        val zoom = cam?.cameraInfo?.zoomState?.value
+        val zoom = observedZoomState ?: cam?.cameraInfo?.zoomState?.value
         val minZoom = zoom?.minZoomRatio ?: 1.0f
+        val maxZoom = (zoom?.maxZoomRatio ?: 1.0f).coerceAtLeast(minZoom)
         val supportsUltraWide = minZoom < 0.85f
-        val targetLens = when {
-            !supportsUltraWide -> ActivePhysicalLens.WIDE
-            lensMode == CameraLensMode.ULTRA_WIDE -> {
-                cam?.cameraControl?.setZoomRatio(maxOf(minZoom, 0.65f))
-                ActivePhysicalLens.ULTRA_WIDE
+        val decision = synchronized(lensSwitcherLock) {
+            lensAutoSwitcher.evaluate(
+                frame = null,
+                nowMs = SystemClock.uptimeMillis(),
+                lensMode = lensMode,
+                supportsUltraWide = supportsUltraWide,
+                isDuoFormFactor = isDuoFormFactor,
+            )
+        }
+        if (cam != null && supportsUltraWide) {
+            when (lensMode) {
+                CameraLensMode.ULTRA_WIDE -> {
+                    cam.cameraControl.setZoomRatio(maxOf(minZoom, 0.65f))
+                }
+                CameraLensMode.WIDE -> {
+                    cam.cameraControl.setZoomRatio(1.0f.coerceIn(minZoom, maxZoom))
+                }
+                CameraLensMode.AUTO -> Unit
             }
-            lensMode == CameraLensMode.WIDE -> {
-                cam?.cameraControl?.setZoomRatio(1.0f.coerceIn(minZoom, zoom?.maxZoomRatio ?: 1.0f))
-                ActivePhysicalLens.WIDE
-            }
-            else -> if ((zoom?.zoomRatio ?: 1.0f) < 0.85f) ActivePhysicalLens.ULTRA_WIDE else ActivePhysicalLens.WIDE
         }
         latestOnCapabilities?.invoke(
             DualCameraCapabilities(
                 supportsUltraWide = supportsUltraWide,
                 isDuoFormFactor = isDuoFormFactor,
-                activeLens = targetLens,
+                activeLens = decision.targetLens,
                 lensMode = lensMode,
-                autoSwitchedCloseRange = lensMode == CameraLensMode.AUTO && targetLens == ActivePhysicalLens.ULTRA_WIDE,
+                autoSwitchedCloseRange = decision.autoSwitchedCloseRange,
             )
         )
     }
@@ -172,6 +218,7 @@ actual fun CameraPoseView(
         val inferenceInFlight = AtomicBoolean(false)
         val lastDetectSubmittedMs = AtomicLong(0L)
         val landmarkerLock = Any()
+        val poolLock = Any()
         val landmarkerRef = AtomicReference<PoseLandmarker?>(null)
         val analysisRef = AtomicReference<ImageAnalysis?>(null)
         val cameraRef = AtomicReference<Camera?>(null)
@@ -206,62 +253,88 @@ actual fun CameraPoseView(
         }
 
         val onResult: (List<PoseFrame>) -> Unit = { poses ->
-            // Run ~1.5m auto-zoom ONLY on the locked worshipper (never zooming out for bystanders)
-            val zoomFrame = when {
-                latestOnPoses != null -> latestLockedTargetFrame ?: poses.singleOrNull()
-                else -> poses.firstOrNull()
-            }
-            if (zoomFrame == null) {
-                notFittingConsecutiveFrames = 0
-            } else {
-                val needsZoom = PersonFittingDetector.shouldZoomOut(zoomFrame)
-                if (needsZoom) {
-                    notFittingConsecutiveFrames++
+            if (!closed.get()) {
+                // Run close-range lens/zoom auto-switching ONLY on the locked worshipper
+                val zoomFrame = if (hasMultiPoseCallbackRef.get()) {
+                    lockedTargetFrameRef.get() ?: poses.singleOrNull()
                 } else {
-                    notFittingConsecutiveFrames = 0
+                    poses.firstOrNull()
                 }
+                val currentLensMode = lensModeRef.get()
+                val currentIsDuo = isDuoFormFactorRef.get()
+                val cam = cameraRef.get()
+                val zoom = cam?.cameraInfo?.zoomState?.value
 
-                val now = SystemClock.uptimeMillis()
-                // Require 3 consecutive frames of clipping and a 1.5s cooldown between zoom adjustments (AUTO mode only).
-                if (latestLensMode == CameraLensMode.AUTO && notFittingConsecutiveFrames >= 3 && (now - lastZoomAdjustmentTime >= 1500L)) {
-                    val cam = cameraRef.get()
-                    val zoom = cam?.cameraInfo?.zoomState?.value
-                    if (zoom != null) {
-                        val currentZoom = zoom.zoomRatio
-                        val minHardwareZoom = zoom.minZoomRatio
-                        // Calculate safe, bounded zoom ratio (maintains ~1.5m envelope around worshipper,
-                        // avoiding over-zooming out into wide room space where other people could enter).
-                        val targetZoom = PersonFittingDetector.calculateSafeZoomRatio(currentZoom, minHardwareZoom, zoomFrame)
-                        if (targetZoom < currentZoom - 0.02f) {
+                if (cam != null && zoom != null && currentLensMode == CameraLensMode.AUTO) {
+                    val currentZoom = zoom.zoomRatio
+                    val minHardwareZoom = zoom.minZoomRatio
+                    val maxHardwareZoom = zoom.maxZoomRatio.coerceAtLeast(minHardwareZoom)
+                    val supportsUltraWide = minHardwareZoom < 0.85f
+                    val now = SystemClock.uptimeMillis()
+
+                    if (supportsUltraWide) {
+                        // Bi-directional WIDE <-> ULTRA_WIDE switching with hysteresis & Duo close-range sensitivity
+                        val decision = synchronized(lensSwitcherLock) {
+                            lensAutoSwitcher.evaluate(
+                                frame = zoomFrame,
+                                nowMs = now,
+                                lensMode = CameraLensMode.AUTO,
+                                supportsUltraWide = true,
+                                isDuoFormFactor = currentIsDuo,
+                            )
+                        }
+                        if (decision.switched) {
+                            val targetZoom = if (decision.targetLens == ActivePhysicalLens.ULTRA_WIDE) {
+                                maxOf(minHardwareZoom, 0.65f)
+                            } else {
+                                1.0f.coerceIn(minHardwareZoom, maxHardwareZoom)
+                            }
                             cam.cameraControl.setZoomRatio(targetZoom)
                             lastZoomAdjustmentTime = now
                             notFittingConsecutiveFrames = 0
-                            val isNowUltraWide = targetZoom < 0.85f
                             main.post {
                                 if (!closed.get()) {
-                                    latestOnCapabilities?.invoke(
+                                    onCapabilitiesRef.get()?.invoke(
                                         DualCameraCapabilities(
-                                            supportsUltraWide = minHardwareZoom < 0.85f,
-                                            isDuoFormFactor = latestIsDuoFormFactor,
-                                            activeLens = if (isNowUltraWide) ActivePhysicalLens.ULTRA_WIDE else ActivePhysicalLens.WIDE,
-                                            lensMode = latestLensMode,
-                                            autoSwitchedCloseRange = isNowUltraWide,
+                                            supportsUltraWide = true,
+                                            isDuoFormFactor = currentIsDuo,
+                                            activeLens = decision.targetLens,
+                                            lensMode = currentLensMode,
+                                            autoSwitchedCloseRange = decision.autoSwitchedCloseRange,
                                         )
                                     )
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            main.post {
-                if (!closed.get()) {
-                    val multiCallback = latestOnPoses
-                    if (multiCallback != null) {
-                        multiCallback(poses)
+                    } else if (zoomFrame == null) {
+                        notFittingConsecutiveFrames = 0
                     } else {
-                        latestOnPose(poses.firstOrNull())
+                        if (PersonFittingDetector.shouldZoomOut(zoomFrame)) {
+                            notFittingConsecutiveFrames++
+                        } else {
+                            notFittingConsecutiveFrames = 0
+                        }
+                        if (notFittingConsecutiveFrames >= 3 && (now - lastZoomAdjustmentTime >= 1500L)) {
+                            val targetZoom = PersonFittingDetector.calculateSafeZoomRatio(currentZoom, minHardwareZoom, zoomFrame)
+                            if (targetZoom < currentZoom - 0.02f) {
+                                cam.cameraControl.setZoomRatio(targetZoom)
+                                lastZoomAdjustmentTime = now
+                                notFittingConsecutiveFrames = 0
+                            }
+                        }
+                    }
+                } else {
+                    notFittingConsecutiveFrames = 0
+                }
+
+                main.post {
+                    if (!closed.get()) {
+                        val multiCallback = latestOnPoses
+                        if (multiCallback != null) {
+                            multiCallback(poses)
+                        } else {
+                            latestOnPose(poses.firstOrNull())
+                        }
                     }
                 }
             }
@@ -350,6 +423,7 @@ actual fun CameraPoseView(
                     val aspect = analyse(
                         proxy = proxy,
                         landmarkerLock = landmarkerLock,
+                        poolLock = poolLock,
                         closed = closed,
                         inferenceInFlight = inferenceInFlight,
                         lastDetectSubmittedMs = lastDetectSubmittedMs,
@@ -427,26 +501,46 @@ actual fun CameraPoseView(
             }
             cameraStateObserver = null
             try { provider?.unbindAll() } catch (_: Throwable) { }
+
+            val recyclePoolsTask = Runnable {
+                synchronized(poolLock) {
+                    for (i in bitmapPool.indices) {
+                        val bmp = bitmapPool[i]
+                        bitmapPool[i] = null
+                        if (bmp != null && !bmp.isRecycled) {
+                            bmp.recycle()
+                        }
+                    }
+                    for (i in rotatedBitmapPool.indices) {
+                        rotatedCanvasPool[i] = null
+                        val bmp = rotatedBitmapPool[i]
+                        rotatedBitmapPool[i] = null
+                        if (bmp != null && !bmp.isRecycled) {
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+            // Enqueue bitmap pool recycling on the single-threaded analysisExecutor so it runs
+            // strictly after any in-flight analyse() call finishes (preventing use-after-recycle).
+            val scheduledRecycle = try {
+                analysisExecutor.execute(recyclePoolsTask)
+                true
+            } catch (_: Throwable) {
+                false
+            }
             analysisExecutor.shutdown()
-            try { analysisExecutor.awaitTermination(300, TimeUnit.MILLISECONDS) } catch (_: Throwable) { }
+            val terminated = try {
+                analysisExecutor.awaitTermination(300, TimeUnit.MILLISECONDS)
+            } catch (_: Throwable) {
+                false
+            }
+            if (!scheduledRecycle && terminated) {
+                recyclePoolsTask.run()
+            }
             modelExecutor.shutdown()
             synchronized(landmarkerLock) {
                 try { landmarkerRef.getAndSet(null)?.close() } catch (_: Throwable) { }
-            }
-            for (i in bitmapPool.indices) {
-                val bmp = bitmapPool[i]
-                bitmapPool[i] = null
-                if (bmp != null && !bmp.isRecycled) {
-                    bmp.recycle()
-                }
-            }
-            for (i in rotatedBitmapPool.indices) {
-                rotatedCanvasPool[i] = null
-                val bmp = rotatedBitmapPool[i]
-                rotatedBitmapPool[i] = null
-                if (bmp != null && !bmp.isRecycled) {
-                    bmp.recycle()
-                }
             }
         }
     }
@@ -609,6 +703,7 @@ private fun acquireFrameBitmap(
 private fun analyse(
     proxy: ImageProxy,
     landmarkerLock: Any,
+    poolLock: Any,
     closed: AtomicBoolean,
     inferenceInFlight: AtomicBoolean,
     lastDetectSubmittedMs: AtomicLong,
@@ -622,52 +717,56 @@ private fun analyse(
 ): Float {
     try {
         if (closed.get() || landmarkerRef.get() == null) return 0f
-        val raw = acquireFrameBitmap(proxy, bitmapPool, poolSlot)
-        val rotation = ((proxy.imageInfo.rotationDegrees % 360) + 360) % 360
-        val bmp = if (rotation == 0) {
-            raw
-        } else {
-            val swapDims = rotation == 90 || rotation == 270
-            val dstW = if (swapDims) raw.height else raw.width
-            val dstH = if (swapDims) raw.width else raw.height
-            val existingRot = rotatedBitmapPool[poolSlot]
-            val reusableRot = if (
-                existingRot != null &&
-                !existingRot.isRecycled &&
-                existingRot.width == dstW &&
-                existingRot.height == dstH
-            ) {
-                existingRot
+        synchronized(poolLock) {
+            if (closed.get() || landmarkerRef.get() == null) return 0f
+            val raw = acquireFrameBitmap(proxy, bitmapPool, poolSlot)
+            val rotation = ((proxy.imageInfo.rotationDegrees % 360) + 360) % 360
+            val bmp = if (rotation == 0) {
+                raw
             } else {
-                existingRot?.takeIf { !it.isRecycled }?.recycle()
-                val allocated = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
-                rotatedBitmapPool[poolSlot] = allocated
-                rotatedCanvasPool[poolSlot] = Canvas(allocated)
-                allocated
+                val swapDims = rotation == 90 || rotation == 270
+                val dstW = if (swapDims) raw.height else raw.width
+                val dstH = if (swapDims) raw.width else raw.height
+                val existingRot = rotatedBitmapPool[poolSlot]
+                val reusableRot = if (
+                    existingRot != null &&
+                    !existingRot.isRecycled &&
+                    existingRot.width == dstW &&
+                    existingRot.height == dstH
+                ) {
+                    existingRot
+                } else {
+                    existingRot?.takeIf { !it.isRecycled }?.recycle()
+                    val allocated = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+                    rotatedBitmapPool[poolSlot] = allocated
+                    rotatedCanvasPool[poolSlot] = Canvas(allocated)
+                    allocated
+                }
+                val canvas = rotatedCanvasPool[poolSlot] ?: Canvas(reusableRot).also {
+                    rotatedCanvasPool[poolSlot] = it
+                }
+                rotationMatrix.reset()
+                rotationMatrix.postTranslate(-raw.width * 0.5f, -raw.height * 0.5f)
+                rotationMatrix.postRotate(rotation.toFloat())
+                rotationMatrix.postTranslate(dstW * 0.5f, dstH * 0.5f)
+                canvas.drawBitmap(raw, rotationMatrix, null)
+                if (raw !== bitmapPool[poolSlot] && !raw.isRecycled) {
+                    raw.recycle()
+                }
+                reusableRot
             }
-            val canvas = rotatedCanvasPool[poolSlot] ?: Canvas(reusableRot).also {
-                rotatedCanvasPool[poolSlot] = it
+            if (closed.get() || bmp.isRecycled) return 0f
+            val aspect = if (bmp.height > 0) bmp.width.toFloat() / bmp.height.toFloat() else 0f
+            val mpImage = BitmapImageBuilder(bmp).build()
+            synchronized(landmarkerLock) {
+                if (closed.get()) return aspect
+                val landmarker = landmarkerRef.get() ?: return aspect
+                inferenceInFlight.set(true)
+                lastDetectSubmittedMs.set(timestampMs)
+                landmarker.detectAsync(mpImage, timestampMs)
             }
-            rotationMatrix.reset()
-            rotationMatrix.postTranslate(-raw.width * 0.5f, -raw.height * 0.5f)
-            rotationMatrix.postRotate(rotation.toFloat())
-            rotationMatrix.postTranslate(dstW * 0.5f, dstH * 0.5f)
-            canvas.drawBitmap(raw, rotationMatrix, null)
-            if (raw !== bitmapPool[poolSlot] && !raw.isRecycled) {
-                raw.recycle()
-            }
-            reusableRot
+            return aspect
         }
-        val aspect = if (bmp.height > 0) bmp.width.toFloat() / bmp.height.toFloat() else 0f
-        val mpImage = BitmapImageBuilder(bmp).build()
-        synchronized(landmarkerLock) {
-            if (closed.get()) return aspect
-            val landmarker = landmarkerRef.get() ?: return aspect
-            inferenceInFlight.set(true)
-            lastDetectSubmittedMs.set(timestampMs)
-            landmarker.detectAsync(mpImage, timestampMs)
-        }
-        return aspect
     } catch (t: Throwable) {
         inferenceInFlight.set(false)
         android.util.Log.w(TAG, "frame skipped: ${t.message}")

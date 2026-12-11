@@ -345,19 +345,19 @@ private fun PrayerPickerScreen(
         ) {
         val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
         val isDualPanePicker = layoutSpec.isDualPane
-        val activeTabList = if (selectedTab == 1) otherPrayers else fardPrayers
-        val activeRawHero = activeTabList.firstOrNull() ?: Prayers.all.first()
-        val activeHeroPrayer = when (activeRawHero.id) {
-            "witr" -> activeRawHero.copy(
+        fun resolveEffectivePrayer(p: Prayer): Prayer = when (p.id) {
+            "witr" -> p.copy(
                 rakats = witrRakats,
                 detail = strings.witrDetailDynamic.replace("%d", witrRakats.toString()),
             )
-            "taraweeh" -> activeRawHero.copy(
+            "taraweeh" -> p.copy(
                 rakats = taraweehSetSize,
                 detail = strings.taraweehDetailDynamic.replace("%d", taraweehSetSize.toString()),
             )
-            else -> activeRawHero
+            else -> p
         }
+        val activeTabList = if (selectedTab == 1) otherPrayers else fardPrayers
+        val activeHeroPrayer = resolveEffectivePrayer(activeTabList.firstOrNull() ?: Prayers.all.first())
         Column(
             modifier = Modifier
                 .widthIn(max = layoutSpec.contentMaxWidthDp.dp)
@@ -418,7 +418,7 @@ private fun PrayerPickerScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("picker_privacy_settings_button")
-                        .semantics { contentDescription = "Settings" }
+                        .semantics { contentDescription = strings.settingsTitle }
                         .clip(RoundedCornerShape(16.dp))
                         .background(AppTheme.PillBackground)
                         .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
@@ -482,21 +482,21 @@ private fun PrayerPickerScreen(
                             text = strings.fardTab,
                             onClick = { selectedTab = 0 },
                             isActive = selectedTab == 0,
-                            height = 42.dp,
+                            height = 48.dp,
                             modifier = Modifier.weight(1f)
                         )
                         NeoTactileButton(
                             text = strings.sunnahTab,
                             onClick = { selectedTab = 1 },
                             isActive = selectedTab == 1,
-                            height = 42.dp,
+                            height = 48.dp,
                             modifier = Modifier.weight(1f)
                         )
                         NeoTactileButton(
                             text = strings.historyTab,
                             onClick = { selectedTab = 2 },
                             isActive = selectedTab == 2,
-                            height = 42.dp,
+                            height = 48.dp,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -585,7 +585,7 @@ private fun PrayerPickerScreen(
                                     text = strings.begin,
                                     onClick = { launchPrayer(heroPrayer) },
                                     isActive = true,
-                                    height = 42.dp,
+                                    height = 48.dp,
                                     horizontalPadding = 12.dp,
                                     modifier = Modifier.wrapContentWidth().defaultMinSize(minWidth = 96.dp)
                                 )
@@ -1026,17 +1026,10 @@ private fun PrayerPickerScreen(
             } else {
                 // Unified LazyColumn for Fard / Sunnah tabs so landscape & compact viewports never clip the prayer list
                 val tabList = if (tab == 0) fardPrayers else otherPrayers
-                val rawHero = tabList.firstOrNull() ?: Prayers.all.first()
-                val heroPrayer = when (rawHero.id) {
-                    "witr" -> rawHero.copy(
-                        rakats = witrRakats,
-                        detail = strings.witrDetailDynamic.replace("%d", witrRakats.toString()),
-                    )
-                    "taraweeh" -> rawHero.copy(
-                        rakats = taraweehSetSize,
-                        detail = strings.taraweehDetailDynamic.replace("%d", taraweehSetSize.toString()),
-                    )
-                    else -> rawHero
+                val heroPrayer = if (!isDualPanePicker) {
+                    resolveEffectivePrayer(tabList.firstOrNull() ?: Prayers.all.first())
+                } else {
+                    activeHeroPrayer
                 }
 
                 LazyColumn(
@@ -1089,6 +1082,7 @@ private fun PrayerPickerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(AppTheme.PillBackground)
                                     .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
@@ -1123,17 +1117,7 @@ private fun PrayerPickerScreen(
                     }
 
                     itemsIndexed(tabList, key = { _, p -> p.id }) { index, p ->
-                        val effectivePrayer = when (p.id) {
-                            "witr" -> p.copy(
-                                rakats = witrRakats,
-                                detail = strings.witrDetailDynamic.replace("%d", witrRakats.toString()),
-                            )
-                            "taraweeh" -> p.copy(
-                                rakats = taraweehSetSize,
-                                detail = strings.taraweehDetailDynamic.replace("%d", taraweehSetSize.toString()),
-                            )
-                            else -> p
-                        }
+                        val effectivePrayer = resolveEffectivePrayer(p)
                         SmoothEntrance(
                             delayMillis = 60 + (index.coerceAtMost(5)) * 35,
                             durationMillis = AppTheme.MotionStandardMs,
@@ -1188,6 +1172,7 @@ private fun PrayerPickerScreen(
                                             val active = opt == currentVal
                                             Box(
                                                 modifier = Modifier
+                                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                                     .testTag("picker_${p.id}_$opt")
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(
@@ -1208,7 +1193,8 @@ private fun PrayerPickerScreen(
                                                             AppPreferences.setString("picker_taraweeh_set_size", opt.toString())
                                                         }
                                                     }
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
                                                     text = if (p.id == "taraweeh") {
@@ -1289,7 +1275,7 @@ private fun PrayerPickerScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .weight(0.95f)
+                            .weight(layoutSpec.primaryPaneWeight)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1331,7 +1317,7 @@ private fun PrayerPickerScreen(
 
                     Column(
                         modifier = Modifier
-                            .weight(1.05f)
+                            .weight(layoutSpec.secondaryPaneWeight)
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -1530,8 +1516,8 @@ private fun SessionScreen(
     val latestSnapshotRef = remember(session) { arrayOfNulls<SensorSnapshot>(1) }
     var latestSensorHealth by remember(session) { mutableStateOf(initialSensorHealth) }
     var latestSnapshot by remember(session) { mutableStateOf<SensorSnapshot?>(null) }
-    val debugLogBuffer = remember(session, trackingMode) { SensorDebugLogBuffer(maxEntries = 60) }
-    var debugLogs by remember(session, trackingMode) { mutableStateOf<List<SensorDebugLogEntry>>(emptyList()) }
+    val debugLogBuffer = remember(session) { SensorDebugLogBuffer(maxEntries = 60) }
+    var debugLogs by remember(session) { mutableStateOf<List<SensorDebugLogEntry>>(emptyList()) }
     var showSensorDebug by remember(session) { mutableStateOf(false) }
     LaunchedEffect(showSensorDebug) {
         if (showSensorDebug) {
@@ -1548,7 +1534,7 @@ private fun SessionScreen(
     var pocketShieldActive by remember(session, trackingMode) { mutableStateOf(false) }
     var manuallyUnlockedAt by remember(session, trackingMode) { mutableStateOf(0L) }
     var lastCalibrationEpoch by remember(session, trackingMode) { mutableStateOf(0) }
-    var cameraLensMode by remember(session) { mutableStateOf(CameraLensMode.AUTO) }
+    var cameraLensMode by remember(session) { mutableStateOf(loadPersistedCameraLensMode()) }
     var dualCameraCapabilities by remember(session) { mutableStateOf(DualCameraCapabilities()) }
 
     fun hasUnsavedMeaningfulWork(): Boolean {
@@ -1586,8 +1572,21 @@ private fun SessionScreen(
     }
 
     val notificationPermission = rememberNotificationPermissionState()
+    val latestStrings by rememberUpdatedState(strings)
     fun currentHistoryPrayerName(): String =
         if (isTaraweeh) "${prayer.name} #$taraweehSetNumber" else prayer.name
+
+    fun localizedTrackingModeShort(mode: TrackingMode, appStrings: AppStrings): String = when (mode) {
+        TrackingMode.CAMERA -> appStrings.modeCameraShort
+        TrackingMode.POCKET_CHEST -> appStrings.modeChestShort
+        TrackingMode.POCKET_TROUSER -> appStrings.modeTrouserShort
+        TrackingMode.PRAYER_MAT -> appStrings.modeMatShort
+    }
+
+    fun currentLocalizedPrayerTitle(appStrings: AppStrings): String {
+        val localizedBase = appStrings.getPrayerName(prayer.id, prayer.name)
+        return if (isTaraweeh) "$localizedBase #$taraweehSetNumber" else localizedBase
+    }
 
     fun persistCurrentSessionSnapshot(
         completedRakats: Int,
@@ -1633,10 +1632,13 @@ private fun SessionScreen(
                         timestampMs = ts
                     )
                     if (!trackingMode.usesCamera) {
+                        val s = latestStrings
                         val snap = session.state.value.counter
                         updateLockScreenSensorStatus(
-                            title = "${currentHistoryPrayerName()} • ${snap.completed}/${snap.target} Rakats",
-                            detail = "${trackingMode.shortLabel} • ${event.current.name} detected"
+                            title = "${currentLocalizedPrayerTitle(s)} • ${snap.completed}/${snap.target} ${s.rakatsLabel}",
+                            detail = s.notifPostureDetected
+                                .replace("%1", localizedTrackingModeShort(trackingMode, s))
+                                .replace("%2", s.getPostureName(event.current))
                         )
                     }
                 }
@@ -1663,12 +1665,13 @@ private fun SessionScreen(
                         timestampMs = ts
                     )
                     if (!trackingMode.usesCamera) {
+                        val s = latestStrings
                         updateLockScreenSensorStatus(
-                            title = "${currentHistoryPrayerName()} • ${event.completed}/${event.target} Rakats",
+                            title = "${currentLocalizedPrayerTitle(s)} • ${event.completed}/${event.target} ${s.rakatsLabel}",
                             detail = if (event.reachedTarget) {
-                                "Prayer target completed ✓"
+                                s.notifTargetCompleted
                             } else {
-                                "${trackingMode.shortLabel} • Tracking active"
+                                s.notifTrackingActive.replace("%1", localizedTrackingModeShort(trackingMode, s))
                             },
                             immediate = true,
                         )
@@ -1810,7 +1813,7 @@ private fun SessionScreen(
     SensorStreamEffect(
         enabled = !state.paused,
         keepAliveWhenLocked = !trackingMode.usesCamera,
-        sessionLabel = "${prayer.name} • ${trackingMode.shortLabel}",
+        sessionLabel = "${currentLocalizedPrayerTitle(strings)} • ${localizedTrackingModeShort(trackingMode, strings)}",
         onSample = { snapshot ->
             latestSnapshotRef[0] = snapshot
             if (snapshot.health != latestSensorHealth) {
@@ -1865,13 +1868,15 @@ private fun SessionScreen(
                         },
                         timestampMs = snapshot.timestampMs
                     )
+                    val s = latestStrings
+                    val modeShort = localizedTrackingModeShort(trackingMode, s)
                     val cnt = session.state.value.counter
                     updateLockScreenSensorStatus(
-                        title = "${currentHistoryPrayerName()} • ${cnt.completed}/${cnt.target} Rakats",
+                        title = "${currentLocalizedPrayerTitle(s)} • ${cnt.completed}/${cnt.target} ${s.rakatsLabel}",
                         detail = if (isReanchor) {
-                            "${trackingMode.shortLabel} re-anchored • Listening for postures"
+                            s.notifReanchoredListening.replace("%1", modeShort)
                         } else {
-                            "${trackingMode.shortLabel} calibrated • Listening for postures"
+                            s.notifCalibratedListening.replace("%1", modeShort)
                         },
                         immediate = true,
                     )
@@ -2060,6 +2065,30 @@ private fun SessionScreen(
             }
         }
 
+        @Composable
+        fun SessionSensorBackdropPane(
+            compactSideBySide: Boolean,
+            includeBackground: Boolean,
+            modifier: Modifier = Modifier,
+        ) {
+            SensorSessionBackdrop(
+                mode = trackingMode,
+                status = sensorStatus,
+                posture = state.posture,
+                onRecalibrate = onRecalibrateSensors,
+                onEnablePocketShield = { pocketShieldActive = true },
+                onOpenDebug = { showSensorDebug = true },
+                compactSideBySide = compactSideBySide,
+                includeBackground = includeBackground,
+                showNotificationHint = shouldShowSessionNotificationHint(
+                    usesCamera = trackingMode.usesCamera,
+                    isRequiredOnPlatform = notificationPermission.isRequiredOnPlatform,
+                    isGranted = notificationPermission.isGranted,
+                ),
+                modifier = modifier,
+            )
+        }
+
         if (trackingMode.usesCamera && !isTabletopSplit && !isFoldableDualPane) {
             movableCameraViewport(Modifier.fillMaxSize(), isCameraLandscape)
         } else if (!trackingMode.usesCamera && (isSensorSideBySide || isTabletopSplit || isFoldableDualPane)) {
@@ -2067,23 +2096,10 @@ private fun SessionScreen(
             NeoTactileBackground(modifier = Modifier.fillMaxSize()) {}
         } else if (!trackingMode.usesCamera) {
             // Serene All-Sensor Fusion Backdrop (Portrait / Tall Pocket Mode & Prayer Mat Mode)
-            SensorSessionBackdrop(
-                mode = trackingMode,
-                status = sensorStatus,
-                posture = state.posture,
-                onRecalibrate = onRecalibrateSensors,
-                onEnablePocketShield = {
-                    pocketShieldActive = true
-                },
-                onOpenDebug = {
-                    showSensorDebug = true
-                },
-                showNotificationHint = shouldShowSessionNotificationHint(
-                    usesCamera = trackingMode.usesCamera,
-                    isRequiredOnPlatform = notificationPermission.isRequiredOnPlatform,
-                    isGranted = notificationPermission.isGranted,
-                ),
-                modifier = Modifier.fillMaxSize()
+            SessionSensorBackdropPane(
+                compactSideBySide = false,
+                includeBackground = true,
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -2170,11 +2186,22 @@ private fun SessionScreen(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = if (state.paused) Modifier.clickable {
-                            pausedByBackground = false
-                            pausedByCamera = false
-                            syncPauseState()
-                        } else Modifier
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(horizontal = 4.dp)
+                            .then(
+                                if (state.paused) {
+                                    Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable {
+                                            pausedByBackground = false
+                                            pausedByCamera = false
+                                            syncPauseState()
+                                        }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         NeoConcentricRing(
                             modifier = Modifier.size(32.dp),
@@ -2195,7 +2222,7 @@ private fun SessionScreen(
                                     .background(statusColor)
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         AnimatedContent(
                             targetState = statusLabel,
                             transitionSpec = {
@@ -2215,9 +2242,10 @@ private fun SessionScreen(
                         }
                     }
 
+                    val isCoverCompact = layoutSpec.widthTier == WindowWidthTier.COMPACT_COVER
                     if (trackingMode.usesCamera) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCoverCompact) 4.dp else 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (dualCameraCapabilities.supportsUltraWide) {
@@ -2250,13 +2278,14 @@ private fun SessionScreen(
                                             session.holdForContextGuard()
                                             val nextLensMode = cameraLensMode.next()
                                             cameraLensMode = nextLensMode
+                                            persistCameraLensMode(nextLensMode)
                                             debugLogs = debugLogBuffer.add(
                                                 "LENS",
                                                 "Camera lens mode -> ${nextLensMode.name}",
                                                 now,
                                             )
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .padding(horizontal = if (isCoverCompact) 8.dp else 10.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -2265,6 +2294,7 @@ private fun SessionScreen(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -2284,14 +2314,16 @@ private fun SessionScreen(
                                         trackState = MultiPersonTrackState()
                                         front = !front
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = if (isCoverCompact) 8.dp else 12.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = if (front) strings.cameraRear else strings.cameraFlip,
                                     color = AppTheme.TextPrimary,
-                                    fontSize = 13.sp,
+                                    fontSize = if (isCoverCompact) 12.sp else 13.sp,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -2302,12 +2334,7 @@ private fun SessionScreen(
                             TrackingMode.PRAYER_MAT -> TrackingMode.CAMERA
                             TrackingMode.CAMERA -> TrackingMode.POCKET_CHEST
                         }
-                        val currentModeShort = when (trackingMode) {
-                            TrackingMode.CAMERA -> strings.modeCameraShort
-                            TrackingMode.POCKET_CHEST -> strings.modeChestShort
-                            TrackingMode.POCKET_TROUSER -> strings.modeTrouserShort
-                            TrackingMode.PRAYER_MAT -> strings.modeMatShort
-                        }
+                        val currentModeShort = localizedTrackingModeShort(trackingMode, strings)
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -2319,14 +2346,16 @@ private fun SessionScreen(
                                     onTrackingModeChange(nextMode)
                                     session.holdForContextGuard()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = if (isCoverCompact) 8.dp else 12.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = "$currentModeShort ⇄",
                                 color = AppTheme.TextPrimary,
                                 fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -2463,7 +2492,8 @@ private fun SessionScreen(
 
             @Composable
             fun FoldableAndLensStatusRow() {
-                val showFoldBadge = layoutSpec.foldPosture != FoldPosture.FLAT
+                val showFoldBadge = layoutSpec.isTabletopSplit ||
+                    (layoutSpec.foldPosture == FoldPosture.BOOK && layoutSpec.isDualPane)
                 val showAutoUltraBadge = trackingMode.usesCamera && dualCameraCapabilities.autoSwitchedCloseRange
                 if (!showFoldBadge && !showAutoUltraBadge) return
                 Row(
@@ -2481,6 +2511,7 @@ private fun SessionScreen(
                         }
                         Box(
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .testTag("session_fold_posture_badge")
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(AppTheme.ElectricBlueTop.copy(alpha = 0.14f))
@@ -2493,12 +2524,14 @@ private fun SessionScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.ElectricBlueTop,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                     if (showAutoUltraBadge) {
                         Box(
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .testTag("camera_ultrawide_auto_badge")
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(AppTheme.AccentEmerald.copy(alpha = 0.16f))
@@ -2511,6 +2544,7 @@ private fun SessionScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = AppTheme.AccentEmerald,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -2856,9 +2890,29 @@ private fun SessionScreen(
                             fontSize = if (isCameraLandscape) 11.5.sp else 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+            }
+
+            @Composable
+            fun SessionActionCarousel() {
+                PrayerActionCarousel(
+                    counter = c,
+                    currentPosture = state.posture,
+                    modifier = Modifier.fillMaxWidth(),
+                    onActionClick = {
+                        if (trackingMode.usesCamera) {
+                            guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                        }
+                        val before = session.state.value.counter.completed
+                        session.simulatePosture(it.posture)
+                        if (session.state.value.counter.completed != before) {
+                            hasPerformedProgress = true
+                        }
+                    },
+                )
             }
 
             // BOTTOM SECTION: Floating Semi-Transparent HUD with Sequential Action Carousel + Controls
@@ -2970,21 +3024,7 @@ private fun SessionScreen(
                                             )
                                             SessionQuickToolsRow(includePostureCard = false)
                                         }
-                                        PrayerActionCarousel(
-                                            counter = c,
-                                            currentPosture = state.posture,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            onActionClick = {
-                                                if (trackingMode.usesCamera) {
-                                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
-                                                }
-                                                val before = session.state.value.counter.completed
-                                                session.simulatePosture(it.posture)
-                                                if (session.state.value.counter.completed != before) {
-                                                    hasPerformedProgress = true
-                                                }
-                                            },
-                                        )
+                                        SessionActionCarousel()
                                     }
                                 }
                                 SessionAdjustmentRow()
@@ -3051,21 +3091,7 @@ private fun SessionScreen(
                                     CounterAndStatusCore()
                                     Spacer(Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
 
-                                    PrayerActionCarousel(
-                                        counter = c,
-                                        currentPosture = state.posture,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onActionClick = {
-                                            if (trackingMode.usesCamera) {
-                                                guardState = cameraGuard.onUserInteracted(currentTimeMillis())
-                                            }
-                                            val before = session.state.value.counter.completed
-                                            session.simulatePosture(it.posture)
-                                            if (session.state.value.counter.completed != before) {
-                                                hasPerformedProgress = true
-                                            }
-                                        }
-                                    )
+                                    SessionActionCarousel()
 
                                     Spacer(Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
                                     MatchAndAlertsCore()
@@ -3104,20 +3130,9 @@ private fun SessionScreen(
                             false,
                         )
                     } else {
-                        SensorSessionBackdrop(
-                            mode = trackingMode,
-                            status = sensorStatus,
-                            posture = state.posture,
-                            onRecalibrate = onRecalibrateSensors,
-                            onEnablePocketShield = { pocketShieldActive = true },
-                            onOpenDebug = { showSensorDebug = true },
+                        SessionSensorBackdropPane(
                             compactSideBySide = true,
                             includeBackground = false,
-                            showNotificationHint = shouldShowSessionNotificationHint(
-                                usesCamera = trackingMode.usesCamera,
-                                isRequiredOnPlatform = notificationPermission.isRequiredOnPlatform,
-                                isGranted = notificationPermission.isGranted,
-                            ),
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -3179,20 +3194,9 @@ private fun SessionScreen(
                             false,
                         )
                     } else {
-                        SensorSessionBackdrop(
-                            mode = trackingMode,
-                            status = sensorStatus,
-                            posture = state.posture,
-                            onRecalibrate = onRecalibrateSensors,
-                            onEnablePocketShield = { pocketShieldActive = true },
-                            onOpenDebug = { showSensorDebug = true },
+                        SessionSensorBackdropPane(
                             compactSideBySide = false,
                             includeBackground = false,
-                            showNotificationHint = shouldShowSessionNotificationHint(
-                                usesCamera = trackingMode.usesCamera,
-                                isRequiredOnPlatform = notificationPermission.isRequiredOnPlatform,
-                                isGranted = notificationPermission.isGranted,
-                            ),
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -3270,24 +3274,9 @@ private fun SessionScreen(
                             .fillMaxHeight(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        SensorSessionBackdrop(
-                            mode = trackingMode,
-                            status = sensorStatus,
-                            posture = state.posture,
-                            onRecalibrate = onRecalibrateSensors,
-                            onEnablePocketShield = {
-                                pocketShieldActive = true
-                            },
-                            onOpenDebug = {
-                                showSensorDebug = true
-                            },
+                        SessionSensorBackdropPane(
                             compactSideBySide = true,
                             includeBackground = false,
-                            showNotificationHint = shouldShowSessionNotificationHint(
-                                usesCamera = trackingMode.usesCamera,
-                                isRequiredOnPlatform = notificationPermission.isRequiredOnPlatform,
-                                isGranted = notificationPermission.isGranted,
-                            ),
                             modifier = Modifier.fillMaxSize(),
                         )
                     }

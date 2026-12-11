@@ -58,10 +58,10 @@ fun isIPhoneDuoFormFactor(widthDp: Float, heightDp: Float): Boolean {
     val minDim = minOf(safeW, safeH)
     val maxDim = maxOf(safeW, safeH)
     val aspectRatio = maxDim / minDim
-    // Unfolded dual-screen iPhone Duo (e.g. ~640..820 x ~720..880dp, near-square aspect <= 1.45)
-    // or compact folded outer cover (< 360dp).
-    val isUnfoldedDuo = minDim >= 560f && aspectRatio <= 1.45f
-    val isNarrowCover = safeW < 360f
+    // Unfolded dual-screen iPhone Duo (e.g. ~640..740 x ~720..880dp, near-square aspect <= 1.45,
+    // excluding wide flat tablets like 1024x768 or 1180x820) or compact folded outer cover (< 360dp).
+    val isUnfoldedDuo = minDim in 560f..740f && maxDim <= 900f && aspectRatio <= 1.45f
+    val isNarrowCover = minDim < 360f
     return isUnfoldedDuo || isNarrowCover
 }
 

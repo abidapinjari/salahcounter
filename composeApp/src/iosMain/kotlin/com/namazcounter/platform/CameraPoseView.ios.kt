@@ -63,7 +63,9 @@ import platform.AVFoundation.AVCaptureInput
 import platform.AVFoundation.AVCaptureOutput
 import platform.AVFoundation.AVCaptureSession
 import platform.AVFoundation.AVCaptureSessionInterruptionEndedNotification
+import platform.AVFoundation.AVCaptureSessionPreset1280x720
 import platform.AVFoundation.AVCaptureSessionPreset640x480
+import platform.AVFoundation.AVCaptureSessionPresetInputPriority
 import platform.AVFoundation.AVCaptureSessionPresetMedium
 import platform.AVFoundation.AVCaptureSessionWasInterruptedNotification
 import platform.AVFoundation.AVCaptureVideoDataOutput
@@ -215,6 +217,16 @@ private fun syncPreviewLayerVideoOrientation(
 
 private class OrientationBox(var value: UIInterfaceOrientation)
 
+private class DisposedFlag(private val lock: PlatformLock = PlatformLock()) {
+    private var disposed: Boolean = false
+
+    fun markDisposed() {
+        lock.withLock { disposed = true }
+    }
+
+    fun isDisposed(): Boolean = lock.withLock { disposed }
+}
+
 private fun readActiveInterfaceOrientationOnMain(): UIInterfaceOrientation {
     val scenes = UIApplication.sharedApplication.connectedScenes
     var fallback: UIWindowScene? = null
@@ -265,6 +277,7 @@ private fun resolveVisionOrientation(
 @OptIn(ExperimentalForeignApi::class)
 private class VisionPoseSampleDelegate(
     private val isFrontCamera: () -> Boolean,
+    private val isDisposed: () -> Boolean,
     private val fallbackInterfaceOrientation: () -> UIInterfaceOrientation,
     private val onPosesMain: (List<PoseFrame>) -> Unit,
     private val onAspectRatioMain: (Float) -> Unit,
@@ -303,6 +316,7 @@ private class VisionPoseSampleDelegate(
         didOutputSampleBuffer: CMSampleBufferRef?,
         fromConnection: AVCaptureConnection,
     ) {
+        if (isDisposed()) return
         val nowMs = currentTimeMillis()
         if (nowMs - lastProcessedMs < VISION_MIN_FRAME_INTERVAL_MS) return
         val buffer = didOutputSampleBuffer ?: return
@@ -326,11 +340,14 @@ private class VisionPoseSampleDelegate(
             if (kotlin.math.abs(uprightAspect - lastReportedAspect) > 0.01f) {
                 lastReportedAspect = uprightAspect
                 dispatch_async(dispatch_get_main_queue()) {
-                    onAspectRatioMain(uprightAspect)
+                    if (!isDisposed()) {
+                        onAspectRatioMain(uprightAspect)
+                    }
                 }
             }
         }
 
+        if (isDisposed()) return
         val frames: List<PoseFrame> = try {
             val handler = VNImageRequestHandler(
                 cVPixelBuffer = pixelBuffer,
@@ -351,8 +368,11 @@ private class VisionPoseSampleDelegate(
             emptyList()
         }
 
+        if (isDisposed()) return
         dispatch_async(dispatch_get_main_queue()) {
-            onPosesMain(frames)
+            if (!isDisposed()) {
+                onPosesMain(frames)
+            }
         }
     }
 
@@ -399,6 +419,7 @@ private data class IosDualCameraRig(
     val wideSwitchOverZoom: Double,
     val wideDevice: AVCaptureDevice?,
     val ultraWideDevice: AVCaptureDevice?,
+    val actualIsFront: Boolean,
 ) {
     val primaryDevice: AVCaptureDevice?
         get() = virtualMultiCam ?: wideDevice ?: ultraWideDevice
@@ -409,6 +430,11 @@ private data class IosDualCameraRig(
 
     fun resolveTargetDevice(lens: ActivePhysicalLens): AVCaptureDevice? = when {
         virtualMultiCam != null -> virtualMultiCam
+        lens == ActivePhysicalLens.ULTRA_WIDE && ultraWideDevice != null -> ultraWideDevice
+        else -> wideDevice ?: ultraWideDevice
+    }
+
+    fun resolveDiscreteFallbackDevice(lens: ActivePhysicalLens): AVCaptureDevice? = when {
         lens == ActivePhysicalLens.ULTRA_WIDE && ultraWideDevice != null -> ultraWideDevice
         else -> wideDevice ?: ultraWideDevice
     }
@@ -448,6 +474,7 @@ private fun discoverIosDualCameraRigForPosition(position: Long): IosDualCameraRi
         wideSwitchOverZoom = switchOverZoom,
         wideDevice = wideDev,
         ultraWideDevice = ultraWideDev,
+        actualIsFront = position == AVCaptureDevicePositionFront,
     )
 }
 
@@ -457,6 +484,62 @@ private fun discoverIosDualCameraRig(useFrontCamera: Boolean): IosDualCameraRig 
     if (preferred.primaryDevice != null) return preferred
     val fallbackPos = if (useFrontCamera) AVCaptureDevicePositionBack else AVCaptureDevicePositionFront
     return discoverIosDualCameraRigForPosition(fallbackPos)
+}
+
+/**
+ * Safely attaches [device] to [session] inside an active `beginConfiguration()` block by probing
+ * compatible presets (`640x480 -> 1280x720 -> Medium -> InputPriority`) so virtual multi-cam and
+ * discrete ultra-wide inputs are never dropped by an incompatible `640x480` preset.
+ *
+ * If [device] cannot be attached under any preset, previous inputs and preset are rolled back so
+ * the capture session is never left blank with zero inputs.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun attachDeviceInputWithPresetFallback(
+    session: AVCaptureSession,
+    device: AVCaptureDevice,
+): Boolean {
+    val newInput = AVCaptureDeviceInput.deviceInputWithDevice(device, error = null) ?: return false
+    val previousInputs = session.inputs.filterIsInstance<AVCaptureInput>()
+    val previousPreset = session.sessionPreset
+
+    for (oldInput in previousInputs) {
+        session.removeInput(oldInput)
+    }
+
+    val preferredPresets = listOf(
+        AVCaptureSessionPreset640x480,
+        AVCaptureSessionPreset1280x720,
+        AVCaptureSessionPresetMedium,
+        AVCaptureSessionPresetInputPriority,
+    )
+
+    for (preset in preferredPresets) {
+        if (preset != null && session.canSetSessionPreset(preset)) {
+            session.sessionPreset = preset
+            if (session.canAddInput(newInput)) {
+                session.addInput(newInput)
+                return true
+            }
+        }
+    }
+
+    // Final fallback without altering preset if session already supports the input directly
+    if (session.canAddInput(newInput)) {
+        session.addInput(newInput)
+        return true
+    }
+
+    // Roll back previous preset and inputs so the preview never drops to black
+    if (previousPreset != null && session.canSetSessionPreset(previousPreset)) {
+        session.sessionPreset = previousPreset
+    }
+    for (oldInput in previousInputs) {
+        if (session.canAddInput(oldInput)) {
+            session.addInput(oldInput)
+        }
+    }
+    return false
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -497,7 +580,6 @@ actual fun CameraPoseView(
     val latestLockedTargetFrame by rememberUpdatedState(lockedTargetFrame)
     val latestOnFrameAspectRatio by rememberUpdatedState(onFrameAspectRatio)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
-    val latestUseFront by rememberUpdatedState(useFrontCamera)
     val latestLensMode by rememberUpdatedState(lensMode)
     val latestIsDuoFormFactor by rememberUpdatedState(isDuoFormFactor)
     val latestOnCapabilities by rememberUpdatedState(onDualCameraCapabilitiesChanged)
@@ -752,6 +834,9 @@ actual fun CameraPoseView(
     }
     val orientationLock = remember { PlatformLock() }
     val cachedOrientation = remember { OrientationBox(readActiveInterfaceOrientationOnMain()) }
+    val disposedFlag = remember(session) { DisposedFlag() }
+    val attachedVirtualCamRef = remember(rig) { arrayOfNulls<AVCaptureDevice>(1) }
+    val sessionConfiguredRef = remember(rig) { BooleanArray(1) }
     val lensAutoSwitcher = remember(rig) { CloseRangeLensAutoSwitcher() }
     val sampleDelegateHolder = remember(rig) { arrayOfNulls<VisionPoseSampleDelegate>(1) }
     var autoSwitchedCloseRange by remember(rig) { mutableStateOf(false) }
@@ -762,14 +847,16 @@ actual fun CameraPoseView(
         sampleDelegateRef: VisionPoseSampleDelegate?,
     ) {
         dispatch_async(sessionQueue) {
+            if (disposedFlag.isDisposed() || !sessionConfiguredRef[0]) return@dispatch_async
+            var configOpen = false
             try {
-                val virtualCam = targetRig.virtualMultiCam
-                if (virtualCam != null) {
+                val attachedVirtual = attachedVirtualCamRef[0]
+                if (attachedVirtual != null) {
                     // Seamless optical switch via virtual multi-camera zoom factor (zero frame drop)
-                    applyVirtualOpticalLens(virtualCam, targetLens, targetRig.wideSwitchOverZoom)
+                    applyVirtualOpticalLens(attachedVirtual, targetLens, targetRig.wideSwitchOverZoom)
                     return@dispatch_async
                 }
-                val discreteTarget = targetRig.resolveTargetDevice(targetLens) ?: return@dispatch_async
+                val discreteTarget = targetRig.resolveDiscreteFallbackDevice(targetLens) ?: return@dispatch_async
                 val currentInputDevice = session.inputs
                     .filterIsInstance<AVCaptureDeviceInput>()
                     .firstOrNull()
@@ -777,32 +864,45 @@ actual fun CameraPoseView(
                 if (currentInputDevice == discreteTarget) return@dispatch_async
 
                 session.beginConfiguration()
-                for (oldInput in session.inputs.filterIsInstance<AVCaptureInput>()) {
-                    session.removeInput(oldInput)
-                }
-                val newInput = AVCaptureDeviceInput.deviceInputWithDevice(discreteTarget, error = null)
-                if (newInput != null && session.canAddInput(newInput)) {
-                    session.addInput(newInput)
-                }
+                configOpen = true
+                val attached = attachDeviceInputWithPresetFallback(session, discreteTarget)
                 session.commitConfiguration()
-                if (sampleDelegateRef != null) {
-                    dispatch_async(visionQueue) {
-                        sampleDelegateRef.resetReportedAspect()
+                configOpen = false
+
+                if (attached) {
+                    if (sampleDelegateRef != null) {
+                        dispatch_async(visionQueue) {
+                            if (!disposedFlag.isDisposed()) {
+                                sampleDelegateRef.resetReportedAspect()
+                            }
+                        }
+                    }
+                    // Discrete input swaps recreate previewLayer.connection -> re-sync video orientation
+                    dispatch_async(dispatch_get_main_queue()) {
+                        if (!disposedFlag.isDisposed()) {
+                            val current = readActiveInterfaceOrientationOnMain()
+                            orientationLock.withLock { cachedOrientation.value = current }
+                            syncPreviewLayerVideoOrientation(previewLayer, current)
+                        }
                     }
                 }
             } catch (_: Throwable) {
-                try {
-                    session.commitConfiguration()
-                } catch (_: Throwable) {}
+                if (configOpen) {
+                    try {
+                        session.commitConfiguration()
+                    } catch (_: Throwable) {}
+                }
             }
         }
     }
 
     val sampleDelegate = remember(rig) {
         VisionPoseSampleDelegate(
-            isFrontCamera = { latestUseFront },
+            isFrontCamera = { rig.actualIsFront },
+            isDisposed = { disposedFlag.isDisposed() },
             fallbackInterfaceOrientation = { orientationLock.withLock { cachedOrientation.value } },
             onPosesMain = { frames ->
+                if (disposedFlag.isDisposed()) return@VisionPoseSampleDelegate
                 val multiCb = latestOnPoses
                 if (multiCb != null) {
                     multiCb(frames)
@@ -842,7 +942,9 @@ actual fun CameraPoseView(
                 }
             },
             onAspectRatioMain = { aspect ->
-                latestOnFrameAspectRatio?.invoke(aspect)
+                if (!disposedFlag.isDisposed()) {
+                    latestOnFrameAspectRatio?.invoke(aspect)
+                }
             },
         ).also { created ->
             sampleDelegateHolder[0] = created
@@ -891,7 +993,7 @@ actual fun CameraPoseView(
             syncPreviewLayerVideoOrientation(previewLayer, current)
             if (changed) {
                 dispatch_async(visionQueue) {
-                    sampleDelegate.resetReportedAspect()
+                    sampleDelegateHolder[0]?.resetReportedAspect()
                 }
             }
         }
@@ -925,7 +1027,7 @@ actual fun CameraPoseView(
         }
     }
 
-    // Configure & switch camera input on dedicated serial sessionQueue (removes stale inputs on flip)
+    // Configure & switch camera input on dedicated serial sessionQueue with preset fallback & rollback
     LaunchedEffect(rig) {
         val initialLens = if (latestLensMode == CameraLensMode.ULTRA_WIDE && rig.supportsUltraWide) {
             ActivePhysicalLens.ULTRA_WIDE
@@ -934,24 +1036,25 @@ actual fun CameraPoseView(
         }
         val targetDevice = rig.resolveTargetDevice(initialLens) ?: return@LaunchedEffect
         dispatch_async(sessionQueue) {
+            if (disposedFlag.isDisposed()) return@dispatch_async
+            var configOpen = false
             try {
                 session.beginConfiguration()
-                session.sessionPreset = if (session.canSetSessionPreset(AVCaptureSessionPreset640x480)) {
-                    AVCaptureSessionPreset640x480
-                } else {
-                    AVCaptureSessionPresetMedium
-                }
+                configOpen = true
 
-                // Remove all stale inputs before attaching the newly selected camera
-                val existingInputs = session.inputs.filterIsInstance<AVCaptureInput>()
-                for (oldInput in existingInputs) {
-                    session.removeInput(oldInput)
+                var attachedDevice: AVCaptureDevice? = null
+                if (attachDeviceInputWithPresetFallback(session, targetDevice)) {
+                    attachedDevice = targetDevice
+                } else if (rig.virtualMultiCam != null) {
+                    // Virtual multi-cam rejected all presets -> fall back cleanly to discrete lens
+                    val fallbackDevice = rig.resolveDiscreteFallbackDevice(initialLens)
+                    if (fallbackDevice != null && attachDeviceInputWithPresetFallback(session, fallbackDevice)) {
+                        attachedDevice = fallbackDevice
+                    }
                 }
-
-                val newInput = AVCaptureDeviceInput.deviceInputWithDevice(targetDevice, error = null)
-                if (newInput != null && session.canAddInput(newInput)) {
-                    session.addInput(newInput)
-                }
+                attachedVirtualCamRef[0] =
+                    if (attachedDevice != null && attachedDevice == rig.virtualMultiCam) attachedDevice else null
+                sessionConfiguredRef[0] = attachedDevice != null
 
                 val existingOutputs = session.outputs
                 if (!existingOutputs.contains(videoOutput) && session.canAddOutput(videoOutput)) {
@@ -959,26 +1062,34 @@ actual fun CameraPoseView(
                 }
                 videoOutput.setSampleBufferDelegate(sampleDelegate, queue = visionQueue)
                 dispatch_async(visionQueue) {
-                    sampleDelegate.resetReportedAspect()
+                    if (!disposedFlag.isDisposed()) {
+                        sampleDelegate.resetReportedAspect()
+                    }
                 }
 
                 session.commitConfiguration()
-                val virtualCam = rig.virtualMultiCam
-                if (virtualCam != null) {
-                    applyVirtualOpticalLens(virtualCam, initialLens, rig.wideSwitchOverZoom)
+                configOpen = false
+
+                val attachedVirtual = attachedVirtualCamRef[0]
+                if (attachedVirtual != null) {
+                    applyVirtualOpticalLens(attachedVirtual, initialLens, rig.wideSwitchOverZoom)
                 }
-                if (!session.isRunning()) {
+                if (!disposedFlag.isDisposed() && !session.isRunning()) {
                     session.startRunning()
                 }
                 dispatch_async(dispatch_get_main_queue()) {
-                    val current = readActiveInterfaceOrientationOnMain()
-                    orientationLock.withLock { cachedOrientation.value = current }
-                    syncPreviewLayerVideoOrientation(previewLayer, current)
+                    if (!disposedFlag.isDisposed()) {
+                        val current = readActiveInterfaceOrientationOnMain()
+                        orientationLock.withLock { cachedOrientation.value = current }
+                        syncPreviewLayerVideoOrientation(previewLayer, current)
+                    }
                 }
             } catch (_: Throwable) {
-                try {
-                    session.commitConfiguration()
-                } catch (_: Throwable) {}
+                if (configOpen) {
+                    try {
+                        session.commitConfiguration()
+                    } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -986,6 +1097,7 @@ actual fun CameraPoseView(
     // Stop camera cleanly on sessionQueue when leaving CameraPoseView
     DisposableEffect(session) {
         onDispose {
+            disposedFlag.markDisposed()
             dispatch_async(sessionQueue) {
                 try {
                     videoOutput.setSampleBufferDelegate(null, queue = null)
@@ -1010,7 +1122,7 @@ actual fun CameraPoseView(
                 }
                 if (changed) {
                     dispatch_async(visionQueue) {
-                        sampleDelegate.resetReportedAspect()
+                        sampleDelegateHolder[0]?.resetReportedAspect()
                     }
                 }
             }
