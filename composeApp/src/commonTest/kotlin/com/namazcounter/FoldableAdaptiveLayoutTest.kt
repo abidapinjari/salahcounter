@@ -231,4 +231,24 @@ class FoldableAdaptiveLayoutTest {
         assertTrue(isHingeAngleHalfOpened(angleDeg = Float.NaN, wasHalfOpened = true))
         assertFalse(isHingeAngleHalfOpened(angleDeg = Float.POSITIVE_INFINITY, wasHalfOpened = false))
     }
+
+    @Test
+    fun halfOpenedCompactHeightRotatedClamshellStaysFlatWithZeroHingeGap() {
+        val rotatedClamshellFold = DeviceFoldInfo(
+            isHalfOpened = true,
+            hingeAngleDeg = 105f,
+            hasHardwareHinge = true,
+            hingeOrientationIsHorizontal = false,
+        )
+        val spec = computeAdaptiveLayoutSpec(
+            widthDp = 892f,
+            heightDp = 412f,
+            foldInfo = rotatedClamshellFold,
+        )
+        assertTrue(spec.isCompactHeight)
+        assertEquals(FoldPosture.FLAT, spec.foldPosture)
+        assertFalse(spec.isDualPane)
+        assertFalse(spec.isTabletopSplit)
+        assertEquals(0f, spec.hingeGapDp)
+    }
 }

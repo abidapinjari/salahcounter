@@ -101,9 +101,9 @@ fun computeAdaptiveLayoutSpec(
         !foldInfo.isHalfOpened -> FoldPosture.FLAT
         foldInfo.hingeOrientationIsHorizontal != null -> {
             if (foldInfo.hingeOrientationIsHorizontal) {
-                if (safeH >= 520f) FoldPosture.TABLETOP else FoldPosture.FLAT
+                if (!isCompactHeight) FoldPosture.TABLETOP else FoldPosture.FLAT
             } else {
-                FoldPosture.BOOK
+                if (!isCompactHeight && safeW >= 600f) FoldPosture.BOOK else FoldPosture.FLAT
             }
         }
         safeW < 600f -> {
@@ -112,20 +112,20 @@ fun computeAdaptiveLayoutSpec(
         }
         safeW > safeH -> {
             // Book-style foldable rotated landscape & half-opened -> horizontal Tabletop Flex posture.
-            FoldPosture.TABLETOP
+            if (!isCompactHeight) FoldPosture.TABLETOP else FoldPosture.FLAT
         }
         else -> {
             // Book-style foldable held upright & half-opened -> vertical Book posture.
-            FoldPosture.BOOK
+            if (!isCompactHeight) FoldPosture.BOOK else FoldPosture.FLAT
         }
     }
 
-    val isTabletopSplit = foldPosture == FoldPosture.TABLETOP && safeH >= 520f
+    val isTabletopSplit = foldPosture == FoldPosture.TABLETOP && !isCompactHeight
     val isDualPane = !isTabletopSplit && !isCompactHeight &&
         (widthTier == WindowWidthTier.MEDIUM_FOLDABLE || widthTier == WindowWidthTier.EXPANDED)
 
     val hingeGapDp = when {
-        isTabletopSplit || foldPosture == FoldPosture.BOOK -> 28f
+        isTabletopSplit || (foldPosture == FoldPosture.BOOK && isDualPane) -> 28f
         isDualPane -> 24f
         else -> 0f
     }

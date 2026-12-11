@@ -7,18 +7,18 @@
   - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **33/33** tests).
   - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`, **22/22** tests).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
-  - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**99/99** host tests).
+  - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**100/100** host tests).
   - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **21/21** tests) with W1–W8 OLED Compose UI, `specialUse` FGS, `OngoingActivity`, `WearHapticEngine`, Quick-Launch Tile, gated Stage 1 Debug CSV recorder, and Wear Data Layer sync.
   - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer` (**5/5** tests).
   - `:app`: Android application entry module (`resizeableActivity="true"`, fold/density-safe `configChanges`, **0** lint errors, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`, Play Services Wearable companion sync; release APK/AAB not re-measured in this pass).
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
-- **Unit & Replay Tests (`--rerun-tasks`)**: **200 / 200 PASSED** (`0` fail, `0` err, `0` skip):
+- **Unit & Replay Tests (`--rerun-tasks`)**: **201 / 201 PASSED** (`0` fail, `0` err, `0` skip):
   - `:shared:core-detection:jvmTest`: **33 / 33**
   - `:shared:core-prayer:jvmTest`: **22 / 22**
   - `:shared:core-data:testAndroidHostTest`: **20 / 20**
-  - `:composeApp:testAndroidHostTest`: **99 / 99**
+  - `:composeApp:testAndroidHostTest`: **100 / 100**
   - `:tools:replay:test`: **5 / 5**
   - `:wearApp:testDebugUnitTest`: **21 / 21**
 - **Android Lint & Manifests**: `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; `compile_applet` **PASSED**; **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, or MediaPipe `datatransport` in merged `:app` and `:wearApp` release manifests (`resizeableActivity=true`); `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
@@ -944,3 +944,17 @@
   - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
     - **200 / 200 unit & replay tests PASSED (`--rerun-tasks`)** (`core-detection` 33, `core-prayer` 22, `core-data` 20, `composeApp` 99, `tools:replay` 5, `wearApp` 21; `0` fail, `0` err, `0` skip).
     - All 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) **0 errors / 0 warnings**; `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**; `:wearApp:assembleRelease` **1,322,565 B (1.26 MB, `< 5 MB`)**; `PURE_STDLIB_OK`; merged release manifests clean (`forbidden=[]`, `resizeableActivity=true`); `compile_applet` **PASSED**. (`xcodebuild` unavailable in this Linux container.)
+- **2026-12-11 (Post-`589bb9e` 4 Surgical P2/Low Edge-Case Fixes)**:
+  - **Android Off-Main Strings & Teardown Order (`CameraPoseView.android.kt`)**:
+    - Replaced `latestStrings` Compose snapshot reads on `modelExecutor` / camera callbacks with `stringsRef = remember { AtomicReference(strings) }` updated in `SideEffect`.
+    - Reordered `DisposableEffect.onDispose` to shut down `modelExecutor` and close `landmarkerRef.getAndSet(null)?.close()` under `landmarkerLock` **before** enqueuing/awaiting `recyclePoolsTask` on `analysisExecutor`, guaranteeing MediaPipe's internal `LIVE_STREAM` thread finishes reading any submitted `MPImage` before `bmp.recycle()`.
+  - **iOS Camera-Flip Single Long-Lived Delegate (`CameraPoseView.ios.kt`)**:
+    - Scoped `VisionPoseSampleDelegate`, `attachedVirtualCamRef`, `activeConfiguredRigRef`, `delegateAttachedRef`, `activeIsFrontLock`, `activeIsFrontRef`, and `autoSwitchedCloseRange` to `remember(session)`.
+    - Updated `activeIsFrontRef[0]` synchronously under `activeIsFrontLock` on `sessionQueue` alongside `session.commitConfiguration()` during input switches (and discrete lens swaps), eliminating the 1–2 frame stale-delegate orientation window on camera flips while reading `latestRig` / `latestLensAutoSwitcher` on main queue inside `onPosesMain`.
+  - **Compact-Height Clamshell Posture & Android Multi-Window Physical Display Hinge (`AdaptiveLayout.kt`, `AdaptiveLayout.android.kt`, `FoldableAdaptiveLayoutTest.kt`)**:
+    - Guarded `FoldPosture.BOOK` (`!isCompactHeight && safeW >= 600f`), fallback `FoldPosture.TABLETOP` (`!isCompactHeight`), and `hingeGapDp` (`isTabletopSplit || (foldPosture == FoldPosture.BOOK && isDualPane)`) so half-opened rotated clamshells in compact-height landscape (`892x412dp`) stay `FoldPosture.FLAT` with `hingeGapDp == 0f`.
+    - Added `resolvePhysicalSmallestWidthDp(...)` using `WindowManager.maximumWindowMetrics.bounds` on API 30+ (with fallback to `configuration.smallestScreenWidthDp` / `displayMetrics`) so narrow split-screen multi-window on a book foldable never misclassifies it as a clamshell.
+    - Added `FoldableAdaptiveLayoutTest.halfOpenedCompactHeightRotatedClamshellStaysFlatWithZeroHingeGap`.
+  - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **201 / 201 unit & replay tests PASSED (`--rerun-tasks`)** (`core-detection` 33, `core-prayer` 22, `core-data` 20, `composeApp` 100, `tools:replay` 5, `wearApp` 21; `0` fail, `0` err, `0` skip).
+    - All 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) **0 errors**; `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**; `:wearApp:assembleRelease` **1,322,565 B (1.26 MB, `< 5 MB`)**; `PURE_STDLIB_OK`; `MERGED_RELEASE_MANIFESTS_CLEAN_OK`; `ZERO_BANG_BANG_OK`; `compile_applet` **PASSED**. (`xcodebuild` unavailable on Linux.)

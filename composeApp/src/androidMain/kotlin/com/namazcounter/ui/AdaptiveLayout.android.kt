@@ -11,6 +11,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
 import android.view.Surface
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -38,12 +39,41 @@ private fun resolveDisplayRotation(context: Context): Int {
     return dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
 }
 
+private fun resolvePhysicalSmallestWidthDp(
+    context: Context,
+    configuration: Configuration,
+): Float {
+    val density = context.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val bounds = try {
+            wm?.maximumWindowMetrics?.bounds
+        } catch (_: Throwable) {
+            null
+        }
+        if (bounds != null) {
+            val minPx = minOf(bounds.width(), bounds.height())
+            if (minPx > 0) {
+                return minPx / density
+            }
+        }
+    }
+    if (configuration.smallestScreenWidthDp > 0) {
+        return configuration.smallestScreenWidthDp.toFloat()
+    }
+    val dm = context.resources.displayMetrics
+    val minPx = minOf(dm.widthPixels, dm.heightPixels)
+    return if (minPx > 0) minPx / density else 0f
+}
+
 /**
  * Determines whether the physical hinge currently runs horizontally across the display.
  * - Book-style foldables (including passport-aspect Pixel Fold where natural ROTATION_0 is
  *   841x701dp with a vertical hinge): vertical at ROTATION_0/180 (BOOK), horizontal at ROTATION_90/270 (TABLETOP).
- * - Clamshell foldables (smallestScreenWidthDp < 600, e.g. Galaxy Z Flip / Razr):
+ * - Clamshell foldables (physical display smallest width < 600dp, e.g. Galaxy Z Flip / Razr):
  *   horizontal at ROTATION_0/180 (TABLETOP), vertical at ROTATION_90/270.
+ * Uses [WindowManager.getMaximumWindowMetrics] on API 30+ so narrow multi-window split-screen
+ * on a book-style foldable never misclassifies the hardware display as a clamshell.
  */
 private fun resolveAndroidHingeOrientationIsHorizontal(
     context: Context,
@@ -51,7 +81,8 @@ private fun resolveAndroidHingeOrientationIsHorizontal(
 ): Boolean {
     val rotation = resolveDisplayRotation(context)
     val isRotatedQuarterTurn = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
-    val isClamshell = configuration.smallestScreenWidthDp in 1 until 600
+    val physicalSmallestWidthDp = resolvePhysicalSmallestWidthDp(context, configuration)
+    val isClamshell = physicalSmallestWidthDp > 0f && physicalSmallestWidthDp < 600f
     return if (isClamshell) {
         !isRotatedQuarterTurn
     } else {

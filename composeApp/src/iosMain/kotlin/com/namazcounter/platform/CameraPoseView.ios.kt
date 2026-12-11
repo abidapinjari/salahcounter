@@ -81,6 +81,7 @@ import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AVFoundation.deviceType
 import platform.AVFoundation.maxAvailableVideoZoomFactor
 import platform.AVFoundation.minAvailableVideoZoomFactor
+import platform.AVFoundation.position
 import platform.AVFoundation.requestAccessForMediaType
 import platform.AVFoundation.videoZoomFactor
 import platform.AVFoundation.virtualDeviceSwitchOverVideoZoomFactors
@@ -835,11 +836,16 @@ actual fun CameraPoseView(
     val orientationLock = remember { PlatformLock() }
     val cachedOrientation = remember { OrientationBox(readActiveInterfaceOrientationOnMain()) }
     val disposedFlag = remember(session) { DisposedFlag() }
-    val attachedVirtualCamRef = remember(rig) { arrayOfNulls<AVCaptureDevice>(1) }
-    val sessionConfiguredRef = remember(rig) { BooleanArray(1) }
+    val attachedVirtualCamRef = remember(session) { arrayOfNulls<AVCaptureDevice>(1) }
+    val activeConfiguredRigRef = remember(session) { arrayOfNulls<IosDualCameraRig>(1) }
+    val delegateAttachedRef = remember(session) { BooleanArray(1) }
+    val activeIsFrontLock = remember(session) { PlatformLock() }
+    val activeIsFrontRef = remember(session) { BooleanArray(1) { rig.actualIsFront } }
     val lensAutoSwitcher = remember(rig) { CloseRangeLensAutoSwitcher() }
-    val sampleDelegateHolder = remember(rig) { arrayOfNulls<VisionPoseSampleDelegate>(1) }
-    var autoSwitchedCloseRange by remember(rig) { mutableStateOf(false) }
+    val latestRig by rememberUpdatedState(rig)
+    val latestLensAutoSwitcher by rememberUpdatedState(lensAutoSwitcher)
+    val sampleDelegateHolder = remember(session) { arrayOfNulls<VisionPoseSampleDelegate>(1) }
+    var autoSwitchedCloseRange by remember(session) { mutableStateOf(false) }
 
     fun applyPhysicalLensOnSessionQueue(
         targetRig: IosDualCameraRig,
@@ -847,7 +853,7 @@ actual fun CameraPoseView(
         sampleDelegateRef: VisionPoseSampleDelegate?,
     ) {
         dispatch_async(sessionQueue) {
-            if (disposedFlag.isDisposed() || !sessionConfiguredRef[0]) return@dispatch_async
+            if (disposedFlag.isDisposed() || activeConfiguredRigRef[0] != targetRig) return@dispatch_async
             var configOpen = false
             try {
                 val attachedVirtual = attachedVirtualCamRef[0]
@@ -866,6 +872,11 @@ actual fun CameraPoseView(
                 session.beginConfiguration()
                 configOpen = true
                 val attached = attachDeviceInputWithPresetFallback(session, discreteTarget)
+                if (attached) {
+                    activeIsFrontLock.withLock {
+                        activeIsFrontRef[0] = (discreteTarget.position == AVCaptureDevicePositionFront)
+                    }
+                }
                 session.commitConfiguration()
                 configOpen = false
 
@@ -896,9 +907,9 @@ actual fun CameraPoseView(
         }
     }
 
-    val sampleDelegate = remember(rig) {
+    val sampleDelegate = remember(session) {
         VisionPoseSampleDelegate(
-            isFrontCamera = { rig.actualIsFront },
+            isFrontCamera = { activeIsFrontLock.withLock { activeIsFrontRef[0] } },
             isDisposed = { disposedFlag.isDisposed() },
             fallbackInterfaceOrientation = { orientationLock.withLock { cachedOrientation.value } },
             onPosesMain = { frames ->
@@ -912,12 +923,13 @@ actual fun CameraPoseView(
 
                 // Close-range dual-camera auto-switching specifically tuned for iPhone Duo
                 // and multi-lens iPhones; tracks ONLY the locked worshipper so bystanders never trigger flips.
-                if (rig.supportsUltraWide) {
+                val currentRig = latestRig
+                if (currentRig.supportsUltraWide) {
                     val targetFrame = when {
                         latestOnPoses != null -> latestLockedTargetFrame ?: frames.singleOrNull()
                         else -> frames.firstOrNull()
                     }
-                    val decision = lensAutoSwitcher.evaluate(
+                    val decision = latestLensAutoSwitcher.evaluate(
                         frame = targetFrame,
                         nowMs = currentTimeMillis(),
                         lensMode = latestLensMode,
@@ -927,7 +939,7 @@ actual fun CameraPoseView(
                     if (decision.switched || decision.autoSwitchedCloseRange != autoSwitchedCloseRange) {
                         autoSwitchedCloseRange = decision.autoSwitchedCloseRange
                         if (decision.switched) {
-                            applyPhysicalLensOnSessionQueue(rig, decision.targetLens, sampleDelegateHolder[0])
+                            applyPhysicalLensOnSessionQueue(currentRig, decision.targetLens, sampleDelegateHolder[0])
                         }
                         latestOnCapabilities?.invoke(
                             DualCameraCapabilities(
@@ -1052,15 +1064,23 @@ actual fun CameraPoseView(
                         attachedDevice = fallbackDevice
                     }
                 }
-                attachedVirtualCamRef[0] =
-                    if (attachedDevice != null && attachedDevice == rig.virtualMultiCam) attachedDevice else null
-                sessionConfiguredRef[0] = attachedDevice != null
+                if (attachedDevice != null) {
+                    attachedVirtualCamRef[0] =
+                        if (attachedDevice == rig.virtualMultiCam) attachedDevice else null
+                    activeConfiguredRigRef[0] = rig
+                    activeIsFrontLock.withLock {
+                        activeIsFrontRef[0] = (attachedDevice.position == AVCaptureDevicePositionFront)
+                    }
+                }
 
                 val existingOutputs = session.outputs
                 if (!existingOutputs.contains(videoOutput) && session.canAddOutput(videoOutput)) {
                     session.addOutput(videoOutput)
                 }
-                videoOutput.setSampleBufferDelegate(sampleDelegate, queue = visionQueue)
+                if (!delegateAttachedRef[0]) {
+                    videoOutput.setSampleBufferDelegate(sampleDelegate, queue = visionQueue)
+                    delegateAttachedRef[0] = true
+                }
                 dispatch_async(visionQueue) {
                     if (!disposedFlag.isDisposed()) {
                         sampleDelegate.resetReportedAspect()
@@ -1071,7 +1091,7 @@ actual fun CameraPoseView(
                 configOpen = false
 
                 val attachedVirtual = attachedVirtualCamRef[0]
-                if (attachedVirtual != null) {
+                if (attachedDevice != null && attachedVirtual != null) {
                     applyVirtualOpticalLens(attachedVirtual, initialLens, rig.wideSwitchOverZoom)
                 }
                 if (!disposedFlag.isDisposed() && !session.isRunning()) {

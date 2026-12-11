@@ -121,15 +121,16 @@ actual fun CameraPoseView(
     val latestOnFrameAspectRatio by rememberUpdatedState(onFrameAspectRatio)
     val latestOnCapabilities by rememberUpdatedState(onDualCameraCapabilitiesChanged)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
-    val latestStrings by rememberUpdatedState(strings)
 
-    // Thread-safe holders read by MediaPipe's background result thread (zero Compose snapshot reads off-main)
+    // Thread-safe holders read by MediaPipe's background result/model threads (zero Compose snapshot reads off-main)
+    val stringsRef = remember { AtomicReference(strings) }
     val lockedTargetFrameRef = remember { AtomicReference<PoseFrame?>(lockedTargetFrame) }
     val lensModeRef = remember { AtomicReference(lensMode) }
     val isDuoFormFactorRef = remember { AtomicReference(isDuoFormFactor) }
     val hasMultiPoseCallbackRef = remember { AtomicBoolean(onPoses != null) }
     val onCapabilitiesRef = remember { AtomicReference(onDualCameraCapabilitiesChanged) }
     SideEffect {
+        stringsRef.set(strings)
         lockedTargetFrameRef.set(lockedTargetFrame)
         lensModeRef.set(lensMode)
         isDuoFormFactorRef.set(isDuoFormFactor)
@@ -208,7 +209,7 @@ actual fun CameraPoseView(
         initError = null
         val owner = context.findLifecycleOwner()
         if (owner == null) {
-            initError = latestStrings.cameraInitErrorLifecycle
+            initError = stringsRef.get().cameraInitErrorLifecycle
             return@DisposableEffect onDispose { }
         }
 
@@ -346,7 +347,7 @@ actual fun CameraPoseView(
                 val buffer = loadModel(context)
                 if (buffer == null) {
                     modelLoadFailed.set(true)
-                    fail(latestStrings.cameraInitErrorModelMissing)
+                    fail(stringsRef.get().cameraInitErrorModelMissing)
                 } else {
                     val lm = createLandmarker(
                         context = context,
@@ -366,7 +367,7 @@ actual fun CameraPoseView(
             } catch (t: Throwable) {
                 android.util.Log.e(TAG, "model init failed", t)
                 modelLoadFailed.set(true)
-                fail(latestStrings.cameraInitErrorModelFailed.replace("%1", t.message ?: ""))
+                fail(stringsRef.get().cameraInitErrorModelFailed.replace("%1", t.message ?: ""))
             }
         }
 
@@ -459,7 +460,7 @@ actual fun CameraPoseView(
                     when {
                         camState.error != null -> {
                             latestOnCameraInterrupted(true)
-                            fail(latestStrings.cameraInitErrorCode.replace("%1", camState.error?.code?.toString().orEmpty()))
+                            fail(stringsRef.get().cameraInitErrorCode.replace("%1", camState.error?.code?.toString().orEmpty()))
                         }
                         camState.type == CameraState.Type.OPEN -> {
                             hasOpenedCamera = true
@@ -483,7 +484,7 @@ actual fun CameraPoseView(
                 camera.cameraInfo.cameraState.observe(owner, observer)
             } catch (t: Throwable) {
                 android.util.Log.e(TAG, "camera start failed", t)
-                fail(latestStrings.cameraInitErrorOpen.replace("%1", t.message ?: ""))
+                fail(stringsRef.get().cameraInitErrorOpen.replace("%1", t.message ?: ""))
                 main.post { if (!closed.get()) latestOnCameraInterrupted(true) }
             }
         }, ContextCompat.getMainExecutor(context))
@@ -501,6 +502,13 @@ actual fun CameraPoseView(
             }
             cameraStateObserver = null
             try { provider?.unbindAll() } catch (_: Throwable) { }
+
+            // Close MediaPipe PoseLandmarker BEFORE recycling bitmap pools so its internal
+            // LIVE_STREAM thread finishes reading any submitted MPImage before bmp.recycle().
+            modelExecutor.shutdown()
+            synchronized(landmarkerLock) {
+                try { landmarkerRef.getAndSet(null)?.close() } catch (_: Throwable) { }
+            }
 
             val recyclePoolsTask = Runnable {
                 synchronized(poolLock) {
@@ -537,10 +545,6 @@ actual fun CameraPoseView(
             }
             if (!scheduledRecycle && terminated) {
                 recyclePoolsTask.run()
-            }
-            modelExecutor.shutdown()
-            synchronized(landmarkerLock) {
-                try { landmarkerRef.getAndSet(null)?.close() } catch (_: Throwable) { }
             }
         }
     }
