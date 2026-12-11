@@ -8,9 +8,9 @@
   - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`, **22/22** tests).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
   - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**100/100** host tests).
-  - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **21/21** tests) with W1–W8 OLED Compose UI, `specialUse` FGS, `OngoingActivity`, `WearHapticEngine`, Quick-Launch Tile, gated Stage 1 Debug CSV recorder, and Wear Data Layer sync.
+  - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,736 B / 3.26 MB** release AAB, **21/21** tests) with W1–W8 OLED Compose UI, `specialUse` FGS, `OngoingActivity`, `WearHapticEngine`, Quick-Launch Tile, gated Stage 1 Debug CSV recorder, and Wear Data Layer sync.
   - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer` (**5/5** tests).
-  - `:app`: Android application entry module (`resizeableActivity="true"`, fold/density-safe `configChanges`, **0** lint errors, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`, Play Services Wearable companion sync; release APK/AAB not re-measured in this pass).
+  - `:app`: Android application entry module (`resizeableActivity="true"`, fold/density-safe `configChanges`, **0** lint errors, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`/`screenOrientation`, Play Services Wearable companion sync; **17,629,512 B / 16.81 MB** `arm64-v8a` release APK, **14,121,908 B / 13.47 MB** `armeabi-v7a` release APK, **28,722,899 B / 27.39 MB** release AAB).
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
@@ -21,11 +21,14 @@
   - `:composeApp:testAndroidHostTest`: **100 / 100**
   - `:tools:replay:test`: **5 / 5**
   - `:wearApp:testDebugUnitTest`: **21 / 21**
-- **Android Lint & Manifests**: `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; `compile_applet` **PASSED**; **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, or MediaPipe `datatransport` in merged `:app` and `:wearApp` release manifests (`resizeableActivity=true`); `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
-- **Verified Release Artifact**:
+- **Android Lint & Manifests**: `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, `datatransport`, or `screenOrientation` locks in merged `:app` (`arm64-v8a`, `armeabi-v7a`, `resizeableActivity="true"`) and `:wearApp` release manifests (`RELEASE_MANIFESTS_CLEAN_OK`); `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
+- **Verified R8 Release Artifacts (`ed51ef6`)**:
+  - `app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk` (`-PbundleModel=true -PprodAbiOnly=true`): **17,629,512 B (16.81 MB)**
+  - `app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned.apk` (`-PbundleModel=true -PprodAbiOnly=true`): **14,121,908 B (13.47 MB)**
+  - `app/build/outputs/bundle/release/app-release.aab`: **28,722,899 B (27.39 MB)**
   - `wearApp/build/outputs/apk/release/wearApp-release-unsigned.apk`: **1,322,565 B (1.26 MB)** (`< 5 MB` budget)
-  - Note: `:app:assembleRelease` / `:app:bundleRelease` were not run in this pass (historical pre-`92827b5` sizes remain in the chronological log below).
-- **iOS Targets**: `./gradlew :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosX64` **PASSED (0 errors, 0 warnings)** (`xcodebuild` is unavailable in this Linux container; Xcode Swift/archive linking must be run on macOS).
+  - `wearApp/build/outputs/bundle/release/wearApp-release.aab`: **3,414,736 B (3.26 MB)**
+- **iOS Targets & `xcodebuild`**: `./gradlew :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosX64` **PASSED (0 errors)**; `xcodebuild` Simulator Debug (`CODE_SIGNING_ALLOWED=NO`) was **not executed** because this build container runs Linux (`Linux-4.19.0-gvisor-x86_64`) without `xcodebuild` and must be run on macOS.
 
 ## Active / Open Work Items & Next Steps
 - Production signing keystore configuration (`keystore.properties` or `NC_STORE_*` env vars consumed by `app/build.gradle.kts`) for Google Play Console upload.
@@ -958,3 +961,16 @@
   - **Final Verified Exit Gate (Line-by-Line Reviewed)**:
     - **201 / 201 unit & replay tests PASSED (`--rerun-tasks`)** (`core-detection` 33, `core-prayer` 22, `core-data` 20, `composeApp` 100, `tools:replay` 5, `wearApp` 21; `0` fail, `0` err, `0` skip).
     - All 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) **0 errors**; `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**; `:wearApp:assembleRelease` **1,322,565 B (1.26 MB, `< 5 MB`)**; `PURE_STDLIB_OK`; `MERGED_RELEASE_MANIFESTS_CLEAN_OK`; `ZERO_BANG_BANG_OK`; `compile_applet` **PASSED**. (`xcodebuild` unavailable on Linux.)
+- **2026-12-11 (Final Pre-Release Verification & Handoff Sync on `ed51ef6` — Zero App Code / Dependency Changes)**:
+  - **Fresh R8 Release Artifacts**:
+    - `app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk` (`-PbundleModel=true -PprodAbiOnly=true`): **17,629,512 B (16.81 MB)**
+    - `app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned.apk` (`-PbundleModel=true -PprodAbiOnly=true`): **14,121,908 B (13.47 MB)**
+    - `app/build/outputs/bundle/release/app-release.aab`: **28,722,899 B (27.39 MB)**
+    - `wearApp/build/outputs/apk/release/wearApp-release-unsigned.apk`: **1,322,565 B (1.26 MB)** (`< 5 MB`)
+    - `wearApp/build/outputs/bundle/release/wearApp-release.aab`: **3,414,736 B (3.26 MB)**
+  - **Release Safety & Invariant Audit**:
+    - **201 / 201 unit & replay tests PASSED (`--rerun-tasks`)** (`core-detection` 33, `core-prayer` 22, `core-data` 20, `composeApp` 100, `tools:replay` 5, `wearApp` 21; `0` fail, `0` err, `0` skip).
+    - `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**.
+    - `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
+    - Merged release manifests (`:app` `arm64-v8a` & `armeabi-v7a`, `:wearApp`) contain **zero** `INTERNET`, `ACCESS_NETWORK_STATE`, `datatransport`, or `screenOrientation` locks (`RELEASE_MANIFESTS_CLEAN_OK`, `resizeableActivity="true"` on `:app`).
+    - **macOS `xcodebuild`**: Not available in this Linux container (`Linux-4.19.0-gvisor-x86_64`, `which xcodebuild` = empty); Simulator Debug (`CODE_SIGNING_ALLOWED=NO`) remains pending on macOS Xcode.
