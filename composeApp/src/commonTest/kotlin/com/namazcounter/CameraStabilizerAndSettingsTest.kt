@@ -699,4 +699,199 @@ class CameraStabilizerAndSettingsTest {
         assertEquals(0, blocked.signalStrengthPercent)
         assertEquals("Accelerometer missing", blocked.cueText)
     }
+
+    @Test
+    fun noisyDepthZDuringUprightJalsaAndDimLooseClothingQiyamCountsFullMultiRakatSession() {
+        fun dimLm(x: Float, y: Float, z: Float = 0f, vis: Float = 0.40f) = Landmark(x, y, z, vis)
+
+        // Dim-light (vis = 0.40f) loose-clothing standing Qiyam:
+        // dy = 0.52 - 0.24 = 0.28, ankleY - hipY = 0.82 - 0.52 = 0.30 -> ankleRatio = 1.071 (~1.07)
+        val dimLooseQiyam = buildFrame(
+            leftShoulder = dimLm(0.42f, 0.24f),
+            rightShoulder = dimLm(0.58f, 0.24f),
+            leftHip = dimLm(0.44f, 0.52f),
+            rightHip = dimLm(0.56f, 0.52f),
+            leftKnee = dimLm(0.44f, 0.68f),
+            rightKnee = dimLm(0.56f, 0.68f),
+            leftAnkle = dimLm(0.44f, 0.82f),
+            rightAnkle = dimLm(0.56f, 0.82f),
+            leftElbow = dimLm(0.39f, 0.39f),
+            rightElbow = dimLm(0.61f, 0.39f),
+            leftWrist = dimLm(0.46f, 0.42f),
+            rightWrist = dimLm(0.54f, 0.42f),
+        )
+
+        // Upright seated Jalsa with noisy MediaPipe negative shoulder z = -0.22f (hip z = +0.04f -> dz = 0.26f)
+        // which yields torsoAngle3d > 42 deg even though the chest remains clearly elevated in 2D.
+        val noisyDepthJalsa = buildFrame(
+            leftShoulder = dimLm(0.42f, 0.46f, z = -0.22f, vis = 0.85f),
+            rightShoulder = dimLm(0.58f, 0.46f, z = -0.22f, vis = 0.85f),
+            leftHip = dimLm(0.44f, 0.74f, z = 0.04f, vis = 0.85f),
+            rightHip = dimLm(0.56f, 0.74f, z = 0.04f, vis = 0.85f),
+            leftKnee = dimLm(0.44f, 0.85f, z = -0.10f, vis = 0.40f),
+            rightKnee = dimLm(0.56f, 0.85f, z = -0.10f, vis = 0.40f),
+            leftAnkle = dimLm(0.45f, 0.87f, z = 0.06f, vis = 0.40f),
+            rightAnkle = dimLm(0.55f, 0.87f, z = 0.06f, vis = 0.40f),
+            leftElbow = dimLm(0.40f, 0.61f, z = -0.12f, vis = 0.75f),
+            rightElbow = dimLm(0.60f, 0.61f, z = -0.12f, vis = 0.75f),
+            leftWrist = dimLm(0.44f, 0.76f, z = -0.14f, vis = 0.75f),
+            rightWrist = dimLm(0.56f, 0.76f, z = -0.14f, vis = 0.75f),
+        )
+
+        // Direct PostureClassifier + WorshipperTracker checks
+        val classifier = com.namazcounter.domain.PostureClassifier()
+        assertEquals(
+            Posture.QIYAM,
+            classifier.classify(dimLooseQiyam),
+            "Dim-light (vis=0.40) loose-clothing Qiyam (ankleRatio ~ 1.07) must classify as QIYAM",
+        )
+        assertEquals(
+            Posture.JALSA,
+            classifier.classify(noisyDepthJalsa),
+            "Upright Jalsa with noisy MediaPipe z=-0.22 must classify as JALSA, not SAJDA",
+        )
+
+        val tracker = com.namazcounter.domain.WorshipperTracker()
+        val tracked = tracker.update(listOf(dimLooseQiyam), 1_000L)
+        assertEquals(1, tracked.people.size, "WorshipperTracker must retain dim-light (vis=0.40) worshipper")
+        assertEquals(Posture.QIYAM, tracked.people.first().posture)
+
+        // End-to-end 2-rakat Fajr session using dim loose Qiyam + noisy-Z Jalsa
+        val fajr = Prayers.all.first { it.id == "fajr_fard" }
+        val session = PrayerSession(fajr)
+        var t = 1_000L
+
+        fun feed(frame: PoseFrame, durationMs: Long = 1_400L) {
+            val end = t + durationMs
+            while (t < end) {
+                session.onFrame(frame, t)
+                t += 80L
+            }
+        }
+
+        repeat(2) { rakatIdx ->
+            feed(dimLooseQiyam, 1_500L)
+            assertEquals(Posture.QIYAM, session.state.value.posture)
+            feed(frontRukuFrame(), 1_400L)
+            assertEquals(Posture.RUKU, session.state.value.posture)
+            feed(dimLooseQiyam, 1_100L)
+            feed(frontSajdaFrame(), 1_400L)
+            assertEquals(Posture.SAJDA, session.state.value.posture)
+            feed(noisyDepthJalsa, 1_400L)
+            assertEquals(
+                Posture.JALSA,
+                session.state.value.posture,
+                "Noisy-Z Jalsa between Sajda 1 and Sajda 2 must commit JALSA to unlock Sajda 2",
+            )
+            feed(frontSajdaFrame(), 1_400L)
+            assertEquals(Posture.SAJDA, session.state.value.posture)
+            if (rakatIdx == 0) {
+                feed(dimLooseQiyam, 1_200L)
+            } else {
+                feed(noisyDepthJalsa, 1_600L)
+            }
+            assertEquals(rakatIdx + 1, session.state.value.counter.completed)
+        }
+        assertEquals(2, session.state.value.counter.completed)
+        assertEquals(0, session.state.value.counter.rakatsWithoutRuku)
+    }
+
+    @Test
+    fun compressedFloorSajdaToRapidQiyamStandUpNeverTriggersCheckingScreenWhileCloseUpDoes() {
+        val guard = com.namazcounter.domain.CameraContextGuard()
+        val steadyUprightSensor = com.namazcounter.domain.SensorSnapshot(
+            gravity = com.namazcounter.domain.Vec3(0f, 9.6f, 1.9f),
+            proximityNear = false,
+            lightLux = 140f,
+            timestampMs = 1_000L,
+        )
+        assertEquals(
+            com.namazcounter.domain.CameraGuardReason.CLEAR,
+            guard.onSensorSample(steadyUprightSensor).reason,
+        )
+
+        // 1. Compressed floor Sajda without visible ankles (torso = 0.16):
+        //    must NEVER drag lastBaselineTorso down to 0.16.
+        val compressedSajda = buildFrame(
+            leftShoulder = lm(0.41f, 0.64f),
+            rightShoulder = lm(0.59f, 0.64f),
+            leftHip = lm(0.43f, 0.80f),
+            rightHip = lm(0.57f, 0.80f),
+            leftKnee = lm(0.44f, 0.86f),
+            rightKnee = lm(0.56f, 0.86f),
+        )
+        var t = 1_000L
+        repeat(10) {
+            val st = guard.onPoseFrame(compressedSajda, t)
+            assertEquals(com.namazcounter.domain.CameraGuardReason.CLEAR, st.reason)
+            assertFalse(st.isBlockingCounting)
+            t += 120L
+        }
+
+        // 2. Rapid stand-up straight into upright Qiyam (torso = 0.49, ankles visible, then briefly occluded):
+        //    must remain CLEAR (never falsely firing CHECKING_SCREEN).
+        val standingQiyamTorso49 = buildFrame(
+            leftShoulder = lm(0.41f, 0.10f),
+            rightShoulder = lm(0.59f, 0.10f),
+            leftHip = lm(0.44f, 0.59f),
+            rightHip = lm(0.56f, 0.59f),
+            leftKnee = lm(0.44f, 0.76f),
+            rightKnee = lm(0.56f, 0.76f),
+            leftAnkle = lm(0.44f, 0.90f),
+            rightAnkle = lm(0.56f, 0.90f),
+        )
+        val afterStandWithAnkles = guard.onPoseFrame(standingQiyamTorso49, t)
+        assertEquals(com.namazcounter.domain.CameraGuardReason.CLEAR, afterStandWithAnkles.reason)
+        assertFalse(afterStandWithAnkles.isBlockingCounting)
+
+        val standingQiyamTorso49NoAnkles = buildFrame(
+            leftShoulder = lm(0.41f, 0.10f),
+            rightShoulder = lm(0.59f, 0.10f),
+            leftHip = lm(0.44f, 0.59f),
+            rightHip = lm(0.56f, 0.59f),
+            leftKnee = lm(0.44f, 0.76f),
+            rightKnee = lm(0.56f, 0.76f),
+        )
+        val afterStandNoAnkles = guard.onPoseFrame(standingQiyamTorso49NoAnkles, t + 160L)
+        assertEquals(com.namazcounter.domain.CameraGuardReason.CLEAR, afterStandNoAnkles.reason)
+        assertFalse(afterStandNoAnkles.isBlockingCounting)
+
+        // 3. Genuine close-up torso crowding (torso = 0.56 without ankles) MUST still trigger CHECKING_SCREEN.
+        val closeUpCheckingScreen = buildFrame(
+            leftShoulder = lm(0.36f, 0.12f),
+            rightShoulder = lm(0.64f, 0.12f),
+            leftHip = lm(0.40f, 0.68f),
+            rightHip = lm(0.60f, 0.68f),
+        )
+        val blocked = guard.onPoseFrame(closeUpCheckingScreen, t + 320L)
+        assertEquals(com.namazcounter.domain.CameraGuardReason.CHECKING_SCREEN, blocked.reason)
+        assertTrue(blocked.isBlockingCounting)
+
+        // 4. Mid-Sajda target-lost grace & HUD context-guard hold pill checks
+        assertEquals(2_500L, com.namazcounter.ui.CAMERA_TARGET_LOST_GRACE_MS)
+        assertTrue(
+            com.namazcounter.ui.shouldShowCameraGuardHoldPill(
+                usesCamera = true,
+                reason = com.namazcounter.domain.CameraGuardReason.CHECKING_SCREEN,
+            )
+        )
+        assertTrue(
+            com.namazcounter.ui.shouldShowCameraGuardHoldPill(
+                usesCamera = true,
+                reason = com.namazcounter.domain.CameraGuardReason.PHONE_MOVING,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldShowCameraGuardHoldPill(
+                usesCamera = true,
+                reason = com.namazcounter.domain.CameraGuardReason.CLEAR,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldShowCameraGuardHoldPill(
+                usesCamera = false,
+                reason = com.namazcounter.domain.CameraGuardReason.CHECKING_SCREEN,
+            )
+        )
+    }
 }

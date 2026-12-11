@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -141,6 +142,8 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
         navigateToPage(pagerState.currentPage - 1)
     }
 
+    val foldInfo = rememberDeviceFoldInfo()
+
     NeoTactileBackground {
         BoxWithConstraints(
             modifier = Modifier
@@ -148,12 +151,14 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                 .safeDrawingPadding(),
             contentAlignment = Alignment.Center
         ) {
-            val isCompactHeight = maxHeight < 520.dp
+            val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
+            val isCompactHeight = layoutSpec.isCompactHeight
+            val containerMaxWidth = if (layoutSpec.isDualPane) layoutSpec.contentMaxWidthDp.dp else 520.dp
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 520.dp)
-                    .padding(horizontal = if (isCompactHeight) 16.dp else 24.dp),
+                    .widthIn(max = containerMaxWidth)
+                    .padding(horizontal = if (isCompactHeight) 16.dp else layoutSpec.horizontalPaddingDp.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Spacer(Modifier.height(if (isCompactHeight) 4.dp else 16.dp))
@@ -177,30 +182,37 @@ fun OnboardingV2Screen(onFinish: () -> Unit) {
                     }
                 }
 
-                // Refined Bottom Navigation Dock (no top bar — clean executive layout)
-                OnboardingV2BottomDock(
-                    currentPage = pagerState.currentPage,
-                    pageCount = ONBOARDING_V2_PAGE_COUNT,
-                    backLabel = strings.backButton,
-                    skipLabel = strings.skip,
-                    primaryLabel = if (pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1) {
-                        strings.startPraying
-                    } else {
-                        strings.continueButton
-                    },
-                    isLastPage = pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1,
-                    isCompactHeight = isCompactHeight,
-                    onBack = { navigateToPage(pagerState.currentPage - 1) },
-                    onSkip = onFinish,
-                    onPrimaryClick = {
-                        resolveOnboardingPrimaryAction(
-                            currentPage = pagerState.currentPage,
-                            pageCount = ONBOARDING_V2_PAGE_COUNT,
-                            onNextPage = navigateToPage,
-                            onFinish = onFinish
-                        )
-                    }
-                )
+                // Refined Bottom Navigation Dock (centered cleanly on foldables/tablets)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OnboardingV2BottomDock(
+                        currentPage = pagerState.currentPage,
+                        pageCount = ONBOARDING_V2_PAGE_COUNT,
+                        backLabel = strings.backButton,
+                        skipLabel = strings.skip,
+                        primaryLabel = if (pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1) {
+                            strings.startPraying
+                        } else {
+                            strings.continueButton
+                        },
+                        isLastPage = pagerState.currentPage == ONBOARDING_V2_PAGE_COUNT - 1,
+                        isCompactHeight = isCompactHeight,
+                        onBack = { navigateToPage(pagerState.currentPage - 1) },
+                        onSkip = onFinish,
+                        onPrimaryClick = {
+                            resolveOnboardingPrimaryAction(
+                                currentPage = pagerState.currentPage,
+                                pageCount = ONBOARDING_V2_PAGE_COUNT,
+                                onNextPage = navigateToPage,
+                                onFinish = onFinish
+                            )
+                        }
+                    )
+                }
             }
         }
     }
@@ -542,62 +554,23 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
         }
     }
 
+    val foldInfo = rememberDeviceFoldInfo()
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .testTag("onboarding_v2_setup_slide"),
         contentAlignment = Alignment.Center
     ) {
+        val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
         val isCompact = maxHeight < 440.dp
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(vertical = if (isCompact) 4.dp else 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 16.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = strings.onboardingEyebrowSetup.uppercase(),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.6.sp,
-                    color = AppTheme.SanctuaryGold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
-                Text(
-                    text = strings.onboardingSetupTitle,
-                    fontSize = if (isCompact) 20.sp else 24.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = AppTheme.TextPrimary,
-                    textAlign = TextAlign.Center,
-                    lineHeight = if (isCompact) 25.sp else 30.sp,
-                    letterSpacing = (-0.4).sp,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
-                Text(
-                    text = strings.onboardingSetupDesc,
-                    fontSize = if (isCompact) 13.sp else 14.sp,
-                    color = AppTheme.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    lineHeight = if (isCompact) 18.sp else 21.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                )
-            }
+        val notificationPermission = rememberNotificationPermissionState()
+        val showNotifCard = notificationPermission.isRequiredOnPlatform && !notificationPermission.isGranted
 
-            // Card 1: Primary Tracking Device (Phone vs Wear OS Watch)
+        @Composable
+        fun PrimaryDeviceCard(modifier: Modifier = Modifier) {
             Column(
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .background(AppTheme.NeoGlassBackgroundBrush)
@@ -702,10 +675,12 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                     )
                 }
             }
+        }
 
-            // Card 2: Optional Camera Access
+        @Composable
+        fun CameraSetupCard(modifier: Modifier = Modifier) {
             Column(
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .background(AppTheme.NeoGlassBackgroundBrush)
@@ -833,16 +808,17 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                     }
                 }
             }
+        }
 
-            // Card 3 (Android 13+ only, when not yet granted): Optional Lock-Screen Notification Access
-            val notificationPermission = rememberNotificationPermissionState()
-            if (notificationPermission.isRequiredOnPlatform && !notificationPermission.isGranted) {
+        @Composable
+        fun NotificationSetupCard(modifier: Modifier = Modifier) {
+            if (showNotifCard) {
                 val openNotifSettings = shouldOpenNotificationSettingsInsteadOfPrompt(
                     hasRequestedOnce = notificationPermission.hasRequestedOnce,
                     shouldShowRationale = notificationPermission.shouldShowRationale,
                 )
                 Column(
-                    modifier = Modifier
+                    modifier = modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
                         .background(AppTheme.NeoGlassBackgroundBrush)
@@ -901,6 +877,81 @@ private fun OnboardingV2SetupSlide(cameraPermission: CameraPermissionState) {
                 }
             }
         }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(vertical = if (isCompact) 4.dp else 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = strings.onboardingEyebrowSetup.uppercase(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.6.sp,
+                    color = AppTheme.SanctuaryGold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
+                Text(
+                    text = strings.onboardingSetupTitle,
+                    fontSize = if (isCompact) 20.sp else 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AppTheme.TextPrimary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = if (isCompact) 25.sp else 30.sp,
+                    letterSpacing = (-0.4).sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
+                Text(
+                    text = strings.onboardingSetupDesc,
+                    fontSize = if (isCompact) 13.sp else 14.sp,
+                    color = AppTheme.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = if (isCompact) 18.sp else 21.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                )
+            }
+
+            if (layoutSpec.isDualPane) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(layoutSpec.hingeGapDp.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        PrimaryDeviceCard()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CameraSetupCard()
+                        NotificationSetupCard()
+                    }
+                }
+            } else {
+                PrimaryDeviceCard()
+                CameraSetupCard()
+                NotificationSetupCard()
+            }
+        }
     }
 }
 
@@ -916,22 +967,19 @@ private fun OnboardingV2SlideScaffold(
     controls: @Composable () -> Unit,
 ) {
     val scrollState = rememberScrollState()
+    val foldInfo = rememberDeviceFoldInfo()
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
+        val layoutSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
         val isCompact = maxHeight < 420.dp
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(vertical = if (isCompact) 4.dp else 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Architectural Glass Animation Viewport (clean 1.dp hairline, no loud neon ring)
+
+        @Composable
+        fun ViewportCard(modifier: Modifier = Modifier) {
             Box(
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
                     .background(AppTheme.NeoGlassBackgroundBrush)
@@ -945,70 +993,152 @@ private fun OnboardingV2SlideScaffold(
             ) {
                 viewport()
             }
+        }
 
-            Spacer(Modifier.height(if (isCompact) 12.dp else 24.dp))
-
-            // Restrained Warm-Gold Section Eyebrow
-            Text(
-                text = eyebrow.uppercase(),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.6.sp,
-                color = AppTheme.SanctuaryGold,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
-
-            // Crisp Display Title
-            AnimatedContent(
-                targetState = title,
-                transitionSpec = {
-                    fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
-                        .togetherWith(fadeOut(tween(150, easing = AppTheme.SubtleEaseInOut)))
-                },
-                label = "onboarding_v2_title"
-            ) { animatedTitle ->
+        @Composable
+        fun CopyAndControlsColumn(
+            modifier: Modifier = Modifier,
+            textAlign: TextAlign = TextAlign.Center,
+            horizontalAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier = modifier,
+                horizontalAlignment = horizontalAlignment
+            ) {
                 Text(
-                    text = animatedTitle,
-                    fontSize = if (isCompact) 20.sp else 24.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = AppTheme.TextPrimary,
-                    textAlign = TextAlign.Center,
-                    lineHeight = if (isCompact) 25.sp else 30.sp,
-                    letterSpacing = (-0.4).sp,
-                    modifier = Modifier.fillMaxWidth()
+                    text = eyebrow.uppercase(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.6.sp,
+                    color = AppTheme.SanctuaryGold,
+                    textAlign = textAlign,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+
+                Spacer(Modifier.height(if (isCompact) 4.dp else 8.dp))
+
+                AnimatedContent(
+                    targetState = title,
+                    transitionSpec = {
+                        fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                            .togetherWith(fadeOut(tween(150, easing = AppTheme.SubtleEaseInOut)))
+                    },
+                    label = "onboarding_v2_title"
+                ) { animatedTitle ->
+                    Text(
+                        text = animatedTitle,
+                        fontSize = if (isCompact) 20.sp else 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AppTheme.TextPrimary,
+                        textAlign = textAlign,
+                        lineHeight = if (isCompact) 25.sp else 30.sp,
+                        letterSpacing = (-0.4).sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(Modifier.height(if (isCompact) 6.dp else 10.dp))
+
+                AnimatedContent(
+                    targetState = description,
+                    transitionSpec = {
+                        fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
+                            .togetherWith(fadeOut(tween(150, easing = AppTheme.SubtleEaseInOut)))
+                    },
+                    label = "onboarding_v2_description"
+                ) { animatedDesc ->
+                    Text(
+                        text = animatedDesc,
+                        fontSize = if (isCompact) 13.sp else 14.sp,
+                        color = AppTheme.TextSecondary,
+                        textAlign = textAlign,
+                        lineHeight = if (isCompact) 18.sp else 21.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (textAlign == TextAlign.Center) 4.dp else 0.dp)
+                    )
+                }
+
+                Spacer(Modifier.height(if (isCompact) 12.dp else 20.dp))
+
+                controls()
             }
+        }
 
-            Spacer(Modifier.height(if (isCompact) 6.dp else 10.dp))
-
-            // Generously Leaded Editorial Body Copy
-            AnimatedContent(
-                targetState = description,
-                transitionSpec = {
-                    fadeIn(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
-                        .togetherWith(fadeOut(tween(150, easing = AppTheme.SubtleEaseInOut)))
-                },
-                label = "onboarding_v2_description"
-            ) { animatedDesc ->
-                Text(
-                    text = animatedDesc,
-                    fontSize = if (isCompact) 13.sp else 14.sp,
-                    color = AppTheme.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    lineHeight = if (isCompact) 18.sp else 21.sp,
+        if (layoutSpec.isTabletopSplit) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                )
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ViewportCard(modifier = Modifier.widthIn(max = 520.dp))
+                }
+                Spacer(Modifier.height(layoutSpec.hingeGapDp.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(scrollState),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CopyAndControlsColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                    )
+                }
             }
-
-            Spacer(Modifier.height(if (isCompact) 12.dp else 20.dp))
-
-            controls()
+        } else if (layoutSpec.isDualPane && maxHeight >= 360.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(layoutSpec.hingeGapDp.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ViewportCard()
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CopyAndControlsColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState),
+                        textAlign = TextAlign.Start,
+                        horizontalAlignment = Alignment.Start
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(vertical = if (isCompact) 4.dp else 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                ViewportCard()
+                Spacer(Modifier.height(if (isCompact) 12.dp else 24.dp))
+                CopyAndControlsColumn(modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }

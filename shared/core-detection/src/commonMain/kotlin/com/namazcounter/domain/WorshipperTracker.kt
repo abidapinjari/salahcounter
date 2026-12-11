@@ -410,7 +410,7 @@ class WorshipperTracker(
 
     companion object {
         const val MIN_CONFIDENT_LANDMARKS = 6
-        const val MIN_VISIBILITY = 0.45f
+        const val MIN_VISIBILITY = 0.36f
         const val SOLO_AUTO_LOCK_MS = 1_500L
         const val TRACK_STALE_MS = 2_500L
         const val LOCKED_OCCLUSION_MEMORY_MS = 12_000L

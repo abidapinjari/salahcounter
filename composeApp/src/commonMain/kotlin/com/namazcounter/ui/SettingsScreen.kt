@@ -147,6 +147,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .testTag("settings_screen"),
     ) {
+        val foldInfo = rememberDeviceFoldInfo()
         NeoTactileBackground {
             Column(
                 modifier = Modifier
@@ -158,14 +159,16 @@ fun SettingsScreen(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val headerMaxWidth = if (maxWidth >= 720.dp) 1040.dp else 680.dp
+                    val headerSpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
+                    val headerMaxWidth = if (headerSpec.isDualPane) headerSpec.contentMaxWidthDp.dp else 680.dp
                     Row(
                         modifier = Modifier
                             .widthIn(max = headerMaxWidth)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .padding(horizontal = headerSpec.horizontalPaddingDp.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -236,17 +239,18 @@ fun SettingsScreen(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    val isWideLayout = maxWidth >= 720.dp
+                    val bodySpec = computeAdaptiveLayoutSpec(maxWidth, maxHeight, foldInfo)
+                    val isWideLayout = bodySpec.isDualPane
                     val scrollState = rememberScrollState()
 
                     if (isWideLayout) {
                         Row(
                             modifier = Modifier
-                                .widthIn(max = 1040.dp)
+                                .widthIn(max = bodySpec.contentMaxWidthDp.dp)
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState)
-                                .padding(horizontal = 20.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                .padding(horizontal = bodySpec.horizontalPaddingDp.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(bodySpec.hingeGapDp.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             Column(
@@ -296,7 +300,7 @@ fun SettingsScreen(
                                 .widthIn(max = 680.dp)
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState)
-                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                                .padding(horizontal = bodySpec.horizontalPaddingDp.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             AppearanceAndLanguageCard(

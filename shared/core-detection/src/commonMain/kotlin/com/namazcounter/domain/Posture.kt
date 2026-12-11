@@ -17,15 +17,15 @@ import kotlin.math.sqrt
  * - Cropped ankles (`ankleRatio` vs `kneeRatio`), chair sitting, disembodied faces, and clutter.
  */
 class PostureClassifier(
-    private val minVisibility: Float = 0.45f,
+    private val minVisibility: Float = 0.36f,
     /** hip-to-ankle vertical distance / normalized torso scale above which the person counts as standing. */
-    private val standingRatio: Float = 1.15f,
+    private val standingRatio: Float = 1.06f,
     /** below this ankle ratio the person is low to the ground (sitting or prostrating). */
-    private val lowRatio: Float = 1.0f,
+    private val lowRatio: Float = 0.98f,
     /** hip-to-knee vertical distance / normalized torso scale when ankles are cropped out of frame. */
-    private val standingKneeRatio: Float = 0.58f,
+    private val standingKneeRatio: Float = 0.54f,
     /** below this knee-only ratio the person is kneeling/sitting/prostrating. */
-    private val lowKneeRatio: Float = 0.42f,
+    private val lowKneeRatio: Float = 0.45f,
     private val uprightMaxDeg: Float = 35f,
     private val bentMinDeg: Float = 55f,
 ) {
@@ -267,17 +267,26 @@ class PostureClassifier(
             }
             isLow -> {
                 // Multi-cue Sajda vs Jalsa fusion:
+                // MediaPipe's Landmark.z depth estimate is noisy and frequently spikes during
+                // upright seated Jalsa/Tashahhud; guard 3D depth cues whenever the chest clearly
+                // remains elevated above hips in 2D so JALSA is never swallowed by continuous SAJDA.
+                val chestRemainsElevated = torsoAngle2d <= 38f &&
+                    dy >= 0.16f * normScale &&
+                    (referenceStandingTorso <= 0.08f || dy >= referenceStandingTorso * 0.45f)
+
                 var sajdaCues = 0
                 if (dy <= 0.08f * normScale) sajdaCues += 2
-                if (torsoAngle2d > uprightMaxDeg || (hasDepthZ && torsoAngle3d > 42f)) sajdaCues += 2
+                if (torsoAngle2d > uprightMaxDeg || (!chestRemainsElevated && hasDepthZ && torsoAngle3d > 42f)) sajdaCues += 2
                 if (referenceStandingTorso > 0.08f && dy <= referenceStandingTorso * 0.48f) sajdaCues += 1
                 if (hasWrists && abs(wristY - shoulderY) <= 0.36f * normScale && dy <= 0.36f * normScale) sajdaCues += 1
-                if (hasDepthZ && zLeanMag >= maxOf(0.08f, normScale * 0.34f)) sajdaCues += 1
+                if (!chestRemainsElevated && hasDepthZ && zLeanMag >= maxOf(0.08f, normScale * 0.34f)) sajdaCues += 1
 
                 when {
                     sajdaCues >= 2 -> Posture.SAJDA
+                    chestRemainsElevated -> Posture.JALSA
                     torsoAngle2d <= uprightMaxDeg && dy > 0.25f * normScale -> Posture.JALSA
-                    else -> Posture.SAJDA
+                    sajdaCues >= 1 -> Posture.SAJDA
+                    else -> Posture.UNKNOWN
                 }
             }
             else -> Posture.UNKNOWN

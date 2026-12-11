@@ -180,6 +180,12 @@ interface AppStrings {
     val matchExtra: String
     val cameraFlip: String
     val cameraRear: String
+    val cameraLensAuto: String
+    val cameraLensWide: String
+    val cameraLensUltraWide: String
+    val cameraLensCloseRangeAuto: String
+    val foldPostureTabletop: String
+    val foldPostureBook: String
     val dateToday: String
     val dateYesterday: String
     val dateJustNow: String

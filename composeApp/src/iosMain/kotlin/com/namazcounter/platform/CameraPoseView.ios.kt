@@ -31,6 +31,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.UIKitView
+import com.namazcounter.domain.ActivePhysicalLens
+import com.namazcounter.domain.CameraLensMode
+import com.namazcounter.domain.CloseRangeLensAutoSwitcher
+import com.namazcounter.domain.DualCameraCapabilities
 import com.namazcounter.domain.Landmark
 import com.namazcounter.domain.PoseFrame
 import com.namazcounter.domain.PoseIndex
@@ -51,6 +55,9 @@ import platform.AVFoundation.AVCaptureDeviceDiscoverySession
 import platform.AVFoundation.AVCaptureDeviceInput
 import platform.AVFoundation.AVCaptureDevicePositionBack
 import platform.AVFoundation.AVCaptureDevicePositionFront
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInDualWideCamera
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInTripleCamera
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInUltraWideCamera
 import platform.AVFoundation.AVCaptureDeviceTypeBuiltInWideAngleCamera
 import platform.AVFoundation.AVCaptureInput
 import platform.AVFoundation.AVCaptureOutput
@@ -69,13 +76,19 @@ import platform.AVFoundation.AVCaptureVideoPreviewLayer
 import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
 import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.authorizationStatusForMediaType
+import platform.AVFoundation.deviceType
+import platform.AVFoundation.maxAvailableVideoZoomFactor
+import platform.AVFoundation.minAvailableVideoZoomFactor
 import platform.AVFoundation.requestAccessForMediaType
+import platform.AVFoundation.videoZoomFactor
+import platform.AVFoundation.virtualDeviceSwitchOverVideoZoomFactors
 import platform.CoreGraphics.CGRectZero
 import platform.CoreMedia.CMSampleBufferGetImageBuffer
 import platform.CoreMedia.CMSampleBufferRef
 import platform.CoreVideo.CVPixelBufferGetHeight
 import platform.CoreVideo.CVPixelBufferGetWidth
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.ImageIO.CGImagePropertyOrientation
 import platform.ImageIO.kCGImagePropertyOrientationDown
@@ -167,6 +180,7 @@ private fun makeSimulatedPoseFrame(
 @OptIn(ExperimentalForeignApi::class)
 private class CameraPreviewContainerView(
     private val previewLayer: AVCaptureVideoPreviewLayer,
+    private val onLayoutOrientationChanged: (UIInterfaceOrientation) -> Unit,
 ) : UIView(frame = CGRectZero.readValue()) {
     init {
         backgroundColor = UIColor.blackColor
@@ -175,11 +189,13 @@ private class CameraPreviewContainerView(
 
     override fun layoutSubviews() {
         super.layoutSubviews()
+        val currentOrientation = readActiveInterfaceOrientationOnMain()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         previewLayer.frame = bounds
-        syncPreviewLayerVideoOrientation(previewLayer, readActiveInterfaceOrientationOnMain())
+        syncPreviewLayerVideoOrientation(previewLayer, currentOrientation)
         CATransaction.commit()
+        onLayoutOrientationChanged(currentOrientation)
     }
 }
 
@@ -363,7 +379,7 @@ private class VisionPoseSampleDelegate(
                 x.toFloat().coerceIn(0f, 1f) to (1.0f - y.toFloat()).coerceIn(0f, 1f)
             }
             landmarks[mpIndex] = Landmark(x = nx, y = ny, z = 0f, visibility = confidence)
-            if (confidence >= 0.42f) {
+            if (confidence >= 0.36f) {
                 confidentCount += 1
                 if (mpIndex >= PoseIndex.LEFT_SHOULDER) {
                     bodyConfidentCount += 1
@@ -378,23 +394,88 @@ private class VisionPoseSampleDelegate(
     }
 }
 
-private fun findIosCameraDevice(useFrontCamera: Boolean): AVCaptureDevice? {
-    val position = if (useFrontCamera) AVCaptureDevicePositionFront else AVCaptureDevicePositionBack
-    val discovery = AVCaptureDeviceDiscoverySession.discoverySessionWithDeviceTypes(
-        deviceTypes = listOf(AVCaptureDeviceTypeBuiltInWideAngleCamera),
+private data class IosDualCameraRig(
+    val virtualMultiCam: AVCaptureDevice?,
+    val wideSwitchOverZoom: Double,
+    val wideDevice: AVCaptureDevice?,
+    val ultraWideDevice: AVCaptureDevice?,
+) {
+    val primaryDevice: AVCaptureDevice?
+        get() = virtualMultiCam ?: wideDevice ?: ultraWideDevice
+
+    val supportsUltraWide: Boolean
+        get() = (virtualMultiCam != null && wideSwitchOverZoom > 1.05) ||
+            (ultraWideDevice != null && wideDevice != null)
+
+    fun resolveTargetDevice(lens: ActivePhysicalLens): AVCaptureDevice? = when {
+        virtualMultiCam != null -> virtualMultiCam
+        lens == ActivePhysicalLens.ULTRA_WIDE && ultraWideDevice != null -> ultraWideDevice
+        else -> wideDevice ?: ultraWideDevice
+    }
+}
+
+private fun discoverIosDualCameraRigForPosition(position: Long): IosDualCameraRig {
+    val multiCamDiscovery = AVCaptureDeviceDiscoverySession.discoverySessionWithDeviceTypes(
+        deviceTypes = listOf(
+            AVCaptureDeviceTypeBuiltInTripleCamera,
+            AVCaptureDeviceTypeBuiltInDualWideCamera,
+        ),
         mediaType = AVMediaTypeVideo,
         position = position,
     )
-    val preferred = discovery.devices.filterIsInstance<AVCaptureDevice>().firstOrNull()
-    if (preferred != null) return preferred
-    // Fallback to opposite camera if single-camera hardware
-    val fallbackPosition = if (useFrontCamera) AVCaptureDevicePositionBack else AVCaptureDevicePositionFront
-    val fallbackDiscovery = AVCaptureDeviceDiscoverySession.discoverySessionWithDeviceTypes(
-        deviceTypes = listOf(AVCaptureDeviceTypeBuiltInWideAngleCamera),
+    val virtualCam = multiCamDiscovery.devices.filterIsInstance<AVCaptureDevice>().firstOrNull()
+    val switchOverZoom = virtualCam
+        ?.virtualDeviceSwitchOverVideoZoomFactors
+        ?.firstOrNull()
+        ?.let { (it as? NSNumber)?.doubleValue }
+        ?.takeIf { it.isFinite() && it > 1.05 }
+        ?: 2.0
+
+    val discreteDiscovery = AVCaptureDeviceDiscoverySession.discoverySessionWithDeviceTypes(
+        deviceTypes = listOf(
+            AVCaptureDeviceTypeBuiltInWideAngleCamera,
+            AVCaptureDeviceTypeBuiltInUltraWideCamera,
+        ),
         mediaType = AVMediaTypeVideo,
-        position = fallbackPosition,
+        position = position,
     )
-    return fallbackDiscovery.devices.filterIsInstance<AVCaptureDevice>().firstOrNull()
+    val discreteDevices = discreteDiscovery.devices.filterIsInstance<AVCaptureDevice>()
+    val wideDev = discreteDevices.firstOrNull { it.deviceType == AVCaptureDeviceTypeBuiltInWideAngleCamera }
+    val ultraWideDev = discreteDevices.firstOrNull { it.deviceType == AVCaptureDeviceTypeBuiltInUltraWideCamera }
+
+    return IosDualCameraRig(
+        virtualMultiCam = virtualCam,
+        wideSwitchOverZoom = switchOverZoom,
+        wideDevice = wideDev,
+        ultraWideDevice = ultraWideDev,
+    )
+}
+
+private fun discoverIosDualCameraRig(useFrontCamera: Boolean): IosDualCameraRig {
+    val preferredPos = if (useFrontCamera) AVCaptureDevicePositionFront else AVCaptureDevicePositionBack
+    val preferred = discoverIosDualCameraRigForPosition(preferredPos)
+    if (preferred.primaryDevice != null) return preferred
+    val fallbackPos = if (useFrontCamera) AVCaptureDevicePositionBack else AVCaptureDevicePositionFront
+    return discoverIosDualCameraRigForPosition(fallbackPos)
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun applyVirtualOpticalLens(
+    device: AVCaptureDevice,
+    targetLens: ActivePhysicalLens,
+    wideSwitchOverZoom: Double,
+) {
+    val desiredZoom = if (targetLens == ActivePhysicalLens.ULTRA_WIDE) 1.0 else wideSwitchOverZoom
+    val minZoom = device.minAvailableVideoZoomFactor.coerceAtLeast(1.0)
+    val maxZoom = device.maxAvailableVideoZoomFactor.coerceAtLeast(minZoom)
+    val clamped = desiredZoom.coerceIn(minZoom, maxZoom)
+    if (device.lockForConfiguration(null)) {
+        try {
+            device.videoZoomFactor = clamped
+        } finally {
+            device.unlockForConfiguration()
+        }
+    }
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -406,23 +487,55 @@ actual fun CameraPoseView(
     onPoses: ((List<PoseFrame>) -> Unit)?,
     lockedTargetFrame: PoseFrame?,
     onFrameAspectRatio: ((Float) -> Unit)?,
+    lensMode: CameraLensMode,
+    isDuoFormFactor: Boolean,
+    onDualCameraCapabilitiesChanged: ((DualCameraCapabilities) -> Unit)?,
 ) {
     val strings = LocalAppStrings.current
     val latestOnPose by rememberUpdatedState(onPose)
     val latestOnPoses by rememberUpdatedState(onPoses)
+    val latestLockedTargetFrame by rememberUpdatedState(lockedTargetFrame)
     val latestOnFrameAspectRatio by rememberUpdatedState(onFrameAspectRatio)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
     val latestUseFront by rememberUpdatedState(useFrontCamera)
+    val latestLensMode by rememberUpdatedState(lensMode)
+    val latestIsDuoFormFactor by rememberUpdatedState(isDuoFormFactor)
+    val latestOnCapabilities by rememberUpdatedState(onDualCameraCapabilitiesChanged)
 
-    val device = remember(useFrontCamera) { findIosCameraDevice(useFrontCamera) }
+    val rig = remember(useFrontCamera) { discoverIosDualCameraRig(useFrontCamera) }
 
-    if (device == null) {
+    if (rig.primaryDevice == null) {
         // iOS Simulator has no hardware camera attached -> Provide interactive simulator test mode ONLY here
         var isSimulating by remember { mutableStateOf(false) }
         var currentPhaseLabel by remember { mutableStateOf("") }
+        val simAutoSwitcher = remember { CloseRangeLensAutoSwitcher() }
+        var simActiveLens by remember { mutableStateOf(ActivePhysicalLens.WIDE) }
+
+        LaunchedEffect(lensMode, isDuoFormFactor) {
+            val decision = simAutoSwitcher.evaluate(
+                frame = null,
+                nowMs = currentTimeMillis(),
+                lensMode = lensMode,
+                supportsUltraWide = isDuoFormFactor,
+                isDuoFormFactor = isDuoFormFactor,
+            )
+            simActiveLens = decision.targetLens
+            latestOnCapabilities?.invoke(
+                DualCameraCapabilities(
+                    supportsUltraWide = isDuoFormFactor,
+                    isDuoFormFactor = isDuoFormFactor,
+                    activeLens = decision.targetLens,
+                    lensMode = lensMode,
+                    autoSwitchedCloseRange = decision.autoSwitchedCloseRange,
+                )
+            )
+        }
 
         LaunchedEffect(isSimulating) {
-            if (!isSimulating) return@LaunchedEffect
+            if (!isSimulating) {
+                simAutoSwitcher.reset()
+                return@LaunchedEffect
+            }
             val sequence = listOf(
                 "Standing Qiyam" to { makeSimulatedPoseFrame(0.50f to 0.25f, 0.50f to 0.48f, 0.50f to 0.68f, 0.50f to 0.88f, currentTimeMillis()) },
                 "Bowing Ruku" to { makeSimulatedPoseFrame(0.28f to 0.50f, 0.50f to 0.50f, 0.50f to 0.68f, 0.50f to 0.88f, currentTimeMillis()) },
@@ -443,6 +556,27 @@ actual fun CameraPoseView(
                             multiCb(listOf(simFrame))
                         } else {
                             latestOnPose(simFrame)
+                        }
+                        if (latestIsDuoFormFactor) {
+                            val decision = simAutoSwitcher.evaluate(
+                                frame = simFrame,
+                                nowMs = simFrame.timestampMs,
+                                lensMode = latestLensMode,
+                                supportsUltraWide = true,
+                                isDuoFormFactor = true,
+                            )
+                            if (decision.switched || decision.targetLens != simActiveLens) {
+                                simActiveLens = decision.targetLens
+                                latestOnCapabilities?.invoke(
+                                    DualCameraCapabilities(
+                                        supportsUltraWide = true,
+                                        isDuoFormFactor = true,
+                                        activeLens = decision.targetLens,
+                                        lensMode = latestLensMode,
+                                        autoSwitchedCloseRange = decision.autoSwitchedCloseRange,
+                                    )
+                                )
+                            }
                         }
                         delay(100)
                     }
@@ -618,8 +752,53 @@ actual fun CameraPoseView(
     }
     val orientationLock = remember { PlatformLock() }
     val cachedOrientation = remember { OrientationBox(readActiveInterfaceOrientationOnMain()) }
+    val lensAutoSwitcher = remember(rig) { CloseRangeLensAutoSwitcher() }
+    val sampleDelegateHolder = remember(rig) { arrayOfNulls<VisionPoseSampleDelegate>(1) }
+    var autoSwitchedCloseRange by remember(rig) { mutableStateOf(false) }
 
-    val sampleDelegate = remember {
+    fun applyPhysicalLensOnSessionQueue(
+        targetRig: IosDualCameraRig,
+        targetLens: ActivePhysicalLens,
+        sampleDelegateRef: VisionPoseSampleDelegate?,
+    ) {
+        dispatch_async(sessionQueue) {
+            try {
+                val virtualCam = targetRig.virtualMultiCam
+                if (virtualCam != null) {
+                    // Seamless optical switch via virtual multi-camera zoom factor (zero frame drop)
+                    applyVirtualOpticalLens(virtualCam, targetLens, targetRig.wideSwitchOverZoom)
+                    return@dispatch_async
+                }
+                val discreteTarget = targetRig.resolveTargetDevice(targetLens) ?: return@dispatch_async
+                val currentInputDevice = session.inputs
+                    .filterIsInstance<AVCaptureDeviceInput>()
+                    .firstOrNull()
+                    ?.device
+                if (currentInputDevice == discreteTarget) return@dispatch_async
+
+                session.beginConfiguration()
+                for (oldInput in session.inputs.filterIsInstance<AVCaptureInput>()) {
+                    session.removeInput(oldInput)
+                }
+                val newInput = AVCaptureDeviceInput.deviceInputWithDevice(discreteTarget, error = null)
+                if (newInput != null && session.canAddInput(newInput)) {
+                    session.addInput(newInput)
+                }
+                session.commitConfiguration()
+                if (sampleDelegateRef != null) {
+                    dispatch_async(visionQueue) {
+                        sampleDelegateRef.resetReportedAspect()
+                    }
+                }
+            } catch (_: Throwable) {
+                try {
+                    session.commitConfiguration()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    val sampleDelegate = remember(rig) {
         VisionPoseSampleDelegate(
             isFrontCamera = { latestUseFront },
             fallbackInterfaceOrientation = { orientationLock.withLock { cachedOrientation.value } },
@@ -630,10 +809,67 @@ actual fun CameraPoseView(
                 } else {
                     latestOnPose(frames.firstOrNull())
                 }
+
+                // Close-range dual-camera auto-switching specifically tuned for iPhone Duo
+                // and multi-lens iPhones; tracks ONLY the locked worshipper so bystanders never trigger flips.
+                if (rig.supportsUltraWide) {
+                    val targetFrame = when {
+                        latestOnPoses != null -> latestLockedTargetFrame ?: frames.singleOrNull()
+                        else -> frames.firstOrNull()
+                    }
+                    val decision = lensAutoSwitcher.evaluate(
+                        frame = targetFrame,
+                        nowMs = currentTimeMillis(),
+                        lensMode = latestLensMode,
+                        supportsUltraWide = true,
+                        isDuoFormFactor = latestIsDuoFormFactor,
+                    )
+                    if (decision.switched || decision.autoSwitchedCloseRange != autoSwitchedCloseRange) {
+                        autoSwitchedCloseRange = decision.autoSwitchedCloseRange
+                        if (decision.switched) {
+                            applyPhysicalLensOnSessionQueue(rig, decision.targetLens, sampleDelegateHolder[0])
+                        }
+                        latestOnCapabilities?.invoke(
+                            DualCameraCapabilities(
+                                supportsUltraWide = true,
+                                isDuoFormFactor = latestIsDuoFormFactor,
+                                activeLens = decision.targetLens,
+                                lensMode = latestLensMode,
+                                autoSwitchedCloseRange = decision.autoSwitchedCloseRange,
+                            )
+                        )
+                    }
+                }
             },
             onAspectRatioMain = { aspect ->
                 latestOnFrameAspectRatio?.invoke(aspect)
             },
+        ).also { created ->
+            sampleDelegateHolder[0] = created
+        }
+    }
+
+    // Emit initial & manual lens-mode changes cleanly to hardware and Session HUD
+    LaunchedEffect(rig, lensMode, isDuoFormFactor) {
+        val decision = lensAutoSwitcher.evaluate(
+            frame = null,
+            nowMs = currentTimeMillis(),
+            lensMode = lensMode,
+            supportsUltraWide = rig.supportsUltraWide,
+            isDuoFormFactor = isDuoFormFactor,
+        )
+        autoSwitchedCloseRange = decision.autoSwitchedCloseRange
+        if (rig.supportsUltraWide) {
+            applyPhysicalLensOnSessionQueue(rig, decision.targetLens, sampleDelegate)
+        }
+        latestOnCapabilities?.invoke(
+            DualCameraCapabilities(
+                supportsUltraWide = rig.supportsUltraWide,
+                isDuoFormFactor = isDuoFormFactor,
+                activeLens = decision.targetLens,
+                lensMode = lensMode,
+                autoSwitchedCloseRange = decision.autoSwitchedCloseRange,
+            )
         )
     }
 
@@ -647,8 +883,17 @@ actual fun CameraPoseView(
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
             val current = readActiveInterfaceOrientationOnMain()
-            orientationLock.withLock { cachedOrientation.value = current }
+            val changed = orientationLock.withLock {
+                val prev = cachedOrientation.value
+                cachedOrientation.value = current
+                prev != current
+            }
             syncPreviewLayerVideoOrientation(previewLayer, current)
+            if (changed) {
+                dispatch_async(visionQueue) {
+                    sampleDelegate.resetReportedAspect()
+                }
+            }
         }
         onDispose {
             center.removeObserver(orientObs)
@@ -681,7 +926,13 @@ actual fun CameraPoseView(
     }
 
     // Configure & switch camera input on dedicated serial sessionQueue (removes stale inputs on flip)
-    LaunchedEffect(device) {
+    LaunchedEffect(rig) {
+        val initialLens = if (latestLensMode == CameraLensMode.ULTRA_WIDE && rig.supportsUltraWide) {
+            ActivePhysicalLens.ULTRA_WIDE
+        } else {
+            ActivePhysicalLens.WIDE
+        }
+        val targetDevice = rig.resolveTargetDevice(initialLens) ?: return@LaunchedEffect
         dispatch_async(sessionQueue) {
             try {
                 session.beginConfiguration()
@@ -697,7 +948,7 @@ actual fun CameraPoseView(
                     session.removeInput(oldInput)
                 }
 
-                val newInput = AVCaptureDeviceInput.deviceInputWithDevice(device, error = null)
+                val newInput = AVCaptureDeviceInput.deviceInputWithDevice(targetDevice, error = null)
                 if (newInput != null && session.canAddInput(newInput)) {
                     session.addInput(newInput)
                 }
@@ -712,6 +963,10 @@ actual fun CameraPoseView(
                 }
 
                 session.commitConfiguration()
+                val virtualCam = rig.virtualMultiCam
+                if (virtualCam != null) {
+                    applyVirtualOpticalLens(virtualCam, initialLens, rig.wideSwitchOverZoom)
+                }
                 if (!session.isRunning()) {
                     session.startRunning()
                 }
@@ -746,7 +1001,20 @@ actual fun CameraPoseView(
     }
 
     UIKitView(
-        factory = { CameraPreviewContainerView(previewLayer) },
+        factory = {
+            CameraPreviewContainerView(previewLayer) { orientation ->
+                val changed = orientationLock.withLock {
+                    val prev = cachedOrientation.value
+                    cachedOrientation.value = orientation
+                    prev != orientation
+                }
+                if (changed) {
+                    dispatch_async(visionQueue) {
+                        sampleDelegate.resetReportedAspect()
+                    }
+                }
+            }
+        },
         modifier = modifier.fillMaxSize(),
     )
 }

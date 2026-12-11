@@ -647,21 +647,22 @@ class CameraContextGuard(
 
                 // Signal 2: Genuine screen-checking close-up torso looming in front of lens without ankles
                 // (never blocks normal ~1.1-1.4m prayer setups where torso is 0.42-0.52 or forward Ruku bends)
-                val closeUpTorso = (torso > 0.56f && !anklesVisible) ||
+                val closeUpTorso = (torso >= 0.56f && !anklesVisible) ||
                     (torso > 0.60f && (spanX > 0.88f || spanY > 0.88f))
 
                 // Signal 3: Rapid approach surge (+45% torso growth within 1500ms while crowding lens)
                 val rapidApproach = lastBaselineTorso > 0.08f &&
                     lastTorsoSampleAt >= 0L &&
-                    torso > 0.48f &&
+                    torso > 0.54f &&
                     torso > lastBaselineTorso * 1.45f &&
                     (nowMs - lastTorsoSampleAt) <= 1500L &&
                     (minY < 0.08f || !anklesVisible)
 
                 crowdingScreen = extremeSpan || closeUpTorso || rapidApproach
 
-                if (!crowdingScreen && torso in 0.08f..0.46f) {
-                    // Gently adapt baseline torso size during normal ~1.2-2.0m framing
+                if (!crowdingScreen && anklesVisible && torso in 0.14f..0.46f) {
+                    // Gently adapt baseline torso size only during standing full-body framing with ankles visible
+                    // (never adapt during compressed floor Sajda/Jalsa where ankles are hidden/tucked).
                     lastBaselineTorso = if (lastBaselineTorso <= 0f) torso else (lastBaselineTorso * 0.85f + torso * 0.15f)
                     lastTorsoSampleAt = nowMs
                 }

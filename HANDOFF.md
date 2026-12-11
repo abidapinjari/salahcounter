@@ -7,21 +7,21 @@
   - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **33/33** tests).
   - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`, **22/22** tests).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
-  - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**80/80** host tests).
+  - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**95/95** host tests).
   - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,734 B / 3.26 MB** release AAB, **21/21** tests) with W1–W8 OLED Compose UI, `specialUse` FGS, `OngoingActivity`, `WearHapticEngine`, Quick-Launch Tile, gated Stage 1 Debug CSV recorder, and Wear Data Layer sync.
   - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer` (**5/5** tests).
-  - `:app`: Android application entry module (**17,596,728 B / 16.78 MB** `arm64-v8a` APK, **14,089,124 B / 13.44 MB** `armeabi-v7a` APK with `-PbundleModel=true -PprodAbiOnly=true`, **28,617,296 B / 27.29 MB** release AAB, **0** manifest merger warnings, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`, Play Services Wearable companion sync).
+  - `:app`: Android application entry module (`resizeableActivity="true"`, fold/density-safe `configChanges`, **17,596,728 B / 16.78 MB** `arm64-v8a` APK, **14,089,124 B / 13.44 MB** `armeabi-v7a` APK with `-PbundleModel=true -PprodAbiOnly=true`, **28,617,296 B / 27.29 MB** release AAB, **0** manifest merger warnings, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`, Play Services Wearable companion sync).
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
-- **Unit & Replay Tests (`--rerun-tasks`)**: **181 / 181 PASSED** (`0` fail, `0` err, `0` skip):
-  - `:shared:core-detection:testAndroidHostTest`: **33 / 33** (`:shared:core-detection:jvmTest`: **33 / 33**)
-  - `:shared:core-prayer:testAndroidHostTest`: **22 / 22** (`:shared:core-prayer:jvmTest`: **22 / 22**)
+- **Unit & Replay Tests (`--rerun-tasks`)**: **196 / 196 PASSED** (`0` fail, `0` err, `0` skip):
+  - `:shared:core-detection:jvmTest`: **33 / 33**
+  - `:shared:core-prayer:jvmTest`: **22 / 22**
   - `:shared:core-data:testAndroidHostTest`: **20 / 20**
-  - `:composeApp:testAndroidHostTest`: **80 / 80**
+  - `:composeApp:testAndroidHostTest`: **95 / 95**
   - `:tools:replay:test`: **5 / 5**
   - `:wearApp:testDebugUnitTest`: **21 / 21**
-- **Android Lint & Manifests**: `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; `:app:processDebugMainManifest` & `:app:processReleaseMainManifest` **0 warnings**; **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, or MediaPipe `datatransport` in merged `:app` and `:wearApp` manifests (`MANIFESTS_CLEAN_OK`); `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
+- **Android Lint & Manifests**: `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; `compile_applet` **PASSED**; **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, or MediaPipe `datatransport` in merged `:app` and `:wearApp` manifests (`resizeableActivity=true`); `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`STDLIB_PURITY_OK`).
 - **R8 Release Artifacts (Exact Verified Sizes)**:
   - `app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk`: **17,596,728 B (16.78 MB)**
   - `app/build/outputs/apk/release/app-armeabi-v7a-release-unsigned.apk`: **14,089,124 B (13.44 MB)**
@@ -905,8 +905,29 @@
     - Manifest merger: **0 warnings** (`:composeApp:processAndroidMainManifest`, `:app:processDebugMainManifest`, `:app:processReleaseMainManifest`); **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, or `datatransport` in all merged `:app` and `:wearApp` manifests (`MANIFESTS_CLEAN_OK`).
     - `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**; all 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) **0 errors**; `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
     - **Exact R8 Release Artifact Sizes**: `app-arm64-v8a-release-unsigned.apk` (`-PbundleModel=true -PprodAbiOnly=true`) **17,596,728 B (16.78 MB)**, `app-armeabi-v7a-release-unsigned.apk` **14,089,124 B (13.44 MB)**, `app-release.aab` **28,617,296 B (27.29 MB)**, `wearApp-release-unsigned.apk` **1,322,565 B (1.26 MB, `< 5 MB`)**, `wearApp-release.aab` **3,414,734 B (3.26 MB)**. `xcodebuild` / iOS Simulator requires macOS Xcode.
-
-
-
-
-
+- **2026-12-10 (Android Foldable Phones & iPhone Duo Readiness Pass)**:
+  - **Adaptive Fold & Window Architecture (`AdaptiveLayout.kt`, `AdaptiveLayout.android.kt`, `AdaptiveLayout.ios.kt`, `FoldableAdaptiveLayoutTest.kt`)**:
+    - Created deterministic `AdaptiveLayoutSpec` + `computeAdaptiveLayoutSpec(...)` supporting narrow foldable cover screens (`COMPACT_COVER < 360dp`), standard phones (`COMPACT`), unfolded foldables & iPhone Duo (`MEDIUM_FOLDABLE 600..839dp`), and tablets (`EXPANDED >= 840dp`), with `!isCompactHeight` (`>= 520dp`) guard so standard landscape phones (`852x393dp`) preserve their compact landscape HUD rail.
+    - Implemented zero-dependency Android hardware hinge detection using `Sensor.TYPE_HINGE_ANGLE` (API 30+) with hysteresis (`45°..145°` enter, `35°..152°` hold) for **Tabletop Flex Mode** (clamshell Z Flip & landscape Z Fold/Pixel Fold) and **Book Mode**.
+  - **Fold-Safe Screen Layouts (`App.kt`, `SettingsScreen.kt`, `OnboardingScreen.kt`)**:
+    - `SessionScreen`: Added Tabletop top/bottom split (`28dp` horizontal hinge gutter) and Unfolded/Book/iPhone Duo side-by-side dual-pane (`24–28dp` vertical gutter), preserving `CameraPoseView` & MediaPipe `PoseLandmarker` live across fold/unfold transitions via `movableContentOf`.
+    - `PrayerPickerScreen`: Added hinge-safe two-pane layout on `>= 600x520dp` unfolded screens and tighter cover-screen spacing + single-line ellipsis on `< 360dp` displays.
+    - `OnboardingScreen` & `SettingsScreen`: Adapted to `600dp` dual-pane with hinge-safe gutters, Tabletop onboarding split, and balanced 2-column setup cards.
+  - **Platform Continuity & Camera Sync (`app/src/main/AndroidManifest.xml`, `iosApp/iosApp/Info.plist`, `CameraPoseView.android.kt`, `CameraPoseView.ios.kt`)**:
+    - Added `android:resizeableActivity="true"` and `density|uiMode|layoutDirection` to `MainActivity` `configChanges`; added `UIRequiresFullScreen=false` and `UIInterfaceOrientationPortraitUpsideDown` to `iosApp/iosApp/Info.plist`.
+    - Synced Android CameraX `ImageAnalysis.targetRotation` via `PreviewView` `OnLayoutChangeListener` without rebinding; synced iOS Vision `cachedOrientation` + aspect ratio inside `CameraPreviewContainerView.layoutSubviews()` and lowered iOS Vision joint confidence threshold to `0.36f` for dim-light parity.
+  - **Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **190 / 190 unique tests PASSED (`--rerun-tasks`)** (`core-detection` 33, `core-prayer` 22, `core-data` 20, `composeApp` 89, `tools:replay` 5, `wearApp` 21).
+    - `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**; `:wearApp:assembleRelease` **1,322,565 B (1.26 MB, `< 5 MB`)**; all 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) **0 errors**; `STDLIB_PURITY_OK`; merged manifests clean (`resizeableActivity=true`, zero `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`). `xcodebuild` requires macOS Xcode.
+- **2026-12-10 (iPhone Duo Dual-Camera Auto-Switching Pipeline & Android Foldable Tabletop/Book Split-Pane Dashboard Optimization)**:
+  - **Dual-Camera Policy & Close-Range Auto-Switcher (`DualCameraLensPolicy.kt`, `DualCameraLensPolicyTest.kt`)**:
+    - Implemented `CameraLensMode` (`AUTO`, `WIDE`, `ULTRA_WIDE` + `.next()`), `ActivePhysicalLens`, `DualCameraCapabilities`, `isIPhoneDuoFormFactor`, and zero-allocation `CloseRangeLensAutoSwitcher` (cached `LensSwitchDecision` singletons, proactive Duo close-range thresholds `spanY >= 0.74f || spanX >= 0.68f` for 3 frames with `2,500 ms` switch cooldown, and `>= 6,000 ms` + 10-frame far-range hysteresis before stepping back to `WIDE`).
+  - **iOS & Android Dual-Camera Hardware Wiring (`CameraPoseView.kt`, `CameraPoseView.ios.kt`, `CameraPoseView.android.kt`)**:
+    - `CameraPoseView.ios.kt`: Added `IosDualCameraRig` (preferring `AVCaptureDeviceTypeBuiltInTripleCamera` / `AVCaptureDeviceTypeBuiltInDualWideCamera` for zero-frame-drop optical zoom switching via `videoZoomFactor`, with discrete `AVCaptureDeviceTypeBuiltInUltraWideCamera` ↔ `AVCaptureDeviceTypeBuiltInWideAngleCamera` session-input swap fallback on `sessionQueue`), locked-target close-range auto-switching, and Simulator AI Demo auto-switch evaluation.
+    - `CameraPoseView.android.kt`: Wired `lensMode` (`AUTO` / `WIDE` / `ULTRA_WIDE`) to CameraX zoom control (`1.0f`, `maxOf(minZoom, 0.65f)`, or `PersonFittingDetector` auto-zoom) and emitted `DualCameraCapabilities`.
+  - **Android Foldable Tabletop & Book Adaptive Split-Pane Dashboard (`AdaptiveLayout.kt`, `App.kt`, 4 Locales, `FoldableAdaptiveLayoutTest.kt`)**:
+    - Added exact hinge-aligned `primaryPaneWeight` / `secondaryPaneWeight` (`1f : 1f` for Book, Tabletop, and square unfolded foldables/iPhone Duo; `1.25f : 0.75f` for wide flat non-hinged tablets), `isWideTabletopDashboard`, bounded `dashboardScale` (`0.86f..1.12f`), and `isDuoFormFactor` to `AdaptiveLayoutSpec`.
+    - Upgraded `SessionScreen` (`App.kt`) with conditional `>= 48.dp` `camera_lens_toggle_button` (shown only when `supportsUltraWide` is true), `session_fold_posture_badge` & `camera_ultrawide_auto_badge` chips, unobstructed foldable Camera viewfinder (`StandingInstructionBanner` relocated into Dashboard pane on Tabletop & Book postures), continuous `dashboardScale` scaling, 2-column horizontal `session_wide_tabletop_dashboard` for wide landscape Tabletop foldables (`841×717dp`), and 4-locale (`en`, `ar`, `hi`, `ur`) strings.
+  - **Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **196 / 196 unit & replay tests PASSED (`--rerun-tasks`)** (`core-detection` 33, `core-prayer` 22, `core-data` 20, `composeApp` 95, `tools:replay` 5, `wearApp` 21).
+    - All 3 iOS Kotlin/Native targets (`iosArm64`, `iosSimulatorArm64`, `iosX64`) **0 errors**; `:app:lintDebug`, `:wearApp:lintDebug`, `:app:lintVitalRelease` **0 errors**; `compile_applet` **PASSED**; `:wearApp:assembleRelease` **1,322,565 B (1.26 MB, `< 5 MB`)**; `STDLIB_PURITY_OK`; merged manifests clean (`forbidden=[]`, `resizeableActivity=true`). `xcodebuild` requires macOS Xcode.
