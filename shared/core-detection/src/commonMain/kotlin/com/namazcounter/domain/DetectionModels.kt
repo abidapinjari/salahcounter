@@ -12,6 +12,7 @@ data class Landmark(
 class PoseFrame(
     val landmarks: List<Landmark>,
     val timestampMs: Long,
+    val worldLandmarks: List<Landmark>? = null,
 ) {
     operator fun get(index: Int): Landmark? = landmarks.getOrNull(index)
 }

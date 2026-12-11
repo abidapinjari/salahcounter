@@ -53,6 +53,11 @@ import com.namazcounter.domain.SensorEngineStatus
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
 import com.namazcounter.domain.TrackingMode
+import com.namazcounter.domain.fusion.ActivityState
+import com.namazcounter.domain.fusion.DetectionEngineVersion
+import com.namazcounter.domain.fusion.FusionStatus
+import com.namazcounter.domain.fusion.PostureObservedMask
+import com.namazcounter.platform.PhoneDebugRecorder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -144,6 +149,14 @@ fun SensorDebugOverlay(
     onClearLogs: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    engineVersion: DetectionEngineVersion = DetectionEngineVersion.V3,
+    onEngineVersionChange: ((DetectionEngineVersion) -> Unit)? = null,
+    fusionStatus: FusionStatus? = null,
+    isRecordingCsv: Boolean = false,
+    hasRecordedCsv: Boolean = false,
+    onToggleRecordCsv: (() -> Unit)? = null,
+    onMarkGroundTruth: ((String) -> Unit)? = null,
+    onShareRecordedCsv: (() -> Unit)? = null,
 ) {
     BackHandler { onClose() }
 
@@ -271,6 +284,260 @@ fun SensorDebugOverlay(
                             color = Color.White,
                             lineHeight = 16.sp
                         )
+                    }
+                }
+
+                // 0. Detection Engine Switch (V3 Fusion / Legacy) & Live V3 Telemetry
+                if (onEngineVersionChange != null || fusionStatus != null) {
+                    DebugSectionCard(title = strings.debugSectionV3Engine) {
+                        if (onEngineVersionChange != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val isV3Selected = engineVersion == DetectionEngineVersion.V3
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("debug_engine_v3")
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isV3Selected) AppTheme.AccentEmerald.copy(alpha = 0.20f)
+                                            else Color.White.copy(alpha = 0.05f)
+                                        )
+                                        .border(
+                                            1.2.dp,
+                                            if (isV3Selected) AppTheme.AccentEmerald else Color.White.copy(alpha = 0.14f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable { onEngineVersionChange(DetectionEngineVersion.V3) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.debugEngineToggleV3,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isV3Selected) AppTheme.AccentEmerald else Color(0xFF94A3B8),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("debug_engine_legacy")
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (!isV3Selected) AppTheme.ElectricBlueTop.copy(alpha = 0.20f)
+                                            else Color.White.copy(alpha = 0.05f)
+                                        )
+                                        .border(
+                                            1.2.dp,
+                                            if (!isV3Selected) AppTheme.ElectricBlueTop else Color.White.copy(alpha = 0.14f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable { onEngineVersionChange(DetectionEngineVersion.LEGACY) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.debugEngineToggleLegacy,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (!isV3Selected) AppTheme.ElectricBlueTop else Color(0xFF94A3B8),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (fusionStatus != null) {
+                            Spacer(Modifier.height(4.dp))
+                            val observedSummary = buildString {
+                                if ((fusionStatus.observedMask and PostureObservedMask.QIYAM) != 0) append("Q ")
+                                if ((fusionStatus.observedMask and PostureObservedMask.RUKU) != 0) append("R ")
+                                if ((fusionStatus.observedMask and PostureObservedMask.SAJDA) != 0) append("S ")
+                                if ((fusionStatus.observedMask and PostureObservedMask.JALSA) != 0) append("J ")
+                            }.trim().ifEmpty { "-" }
+                            val actHolding = fusionStatus.activityState == ActivityState.WALKING ||
+                                fusionStatus.activityState == ActivityState.HANDLING ||
+                                fusionStatus.activityState == ActivityState.NOT_IN_PLACE
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                DebugMetricChip(
+                                    title = strings.debugV3State,
+                                    value = fusionStatus.currentState.name,
+                                    valueColor = AppTheme.ElectricBlueTop,
+                                )
+                                DebugMetricChip(
+                                    title = strings.debugV3Activity,
+                                    value = fusionStatus.activityState.name,
+                                    valueColor = if (actHolding) AppTheme.AccentAmber else AppTheme.AccentEmerald,
+                                )
+                                DebugMetricChip(
+                                    title = strings.debugV3Angles,
+                                    value = "F ${fusionStatus.flexionDeg.roundToInt()}° L ${fusionStatus.lateralDeg.roundToInt()}° T ${fusionStatus.twistDeg.roundToInt()}°",
+                                    valueColor = AppTheme.SanctuaryGold,
+                                )
+                                DebugMetricChip(
+                                    title = strings.debugV3Height,
+                                    value = "h ${fmt2(fusionStatus.heightRelQiyamM)}m Δ ${fmt2(fusionStatus.lastTransitionDeltaM)}m",
+                                    valueColor = Color(0xFFBAE6FD),
+                                )
+                                DebugMetricChip(
+                                    title = strings.debugV3Observed,
+                                    value = observedSummary,
+                                    valueColor = Color.White,
+                                )
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                            TelemetryMeterRow(
+                                label = "pQiyam",
+                                reading = "${(fusionStatus.pQiyam * 100f).roundToInt()}%",
+                                fraction = fusionStatus.pQiyam,
+                                accent = AppTheme.ElectricBlueTop,
+                            )
+                            TelemetryMeterRow(
+                                label = "pRuku",
+                                reading = "${(fusionStatus.pRuku * 100f).roundToInt()}%",
+                                fraction = fusionStatus.pRuku,
+                                accent = AppTheme.SanctuaryGold,
+                            )
+                            TelemetryMeterRow(
+                                label = "pSajda",
+                                reading = "${(fusionStatus.pSajda * 100f).roundToInt()}%",
+                                fraction = fusionStatus.pSajda,
+                                accent = AppTheme.AccentEmerald,
+                            )
+                            TelemetryMeterRow(
+                                label = "pJalsa",
+                                reading = "${(fusionStatus.pJalsa * 100f).roundToInt()}%",
+                                fraction = fusionStatus.pJalsa,
+                                accent = Color(0xFFA78BFA),
+                            )
+                            TelemetryMeterRow(
+                                label = "pTransition",
+                                reading = "${(fusionStatus.pTransition * 100f).roundToInt()}%",
+                                fraction = fusionStatus.pTransition,
+                                accent = AppTheme.AccentAmber,
+                            )
+                            TelemetryMeterRow(
+                                label = "pUnknown",
+                                reading = "${(fusionStatus.pUnknown * 100f).roundToInt()}%",
+                                fraction = fusionStatus.pUnknown,
+                                accent = Color(0xFF94A3B8),
+                            )
+                        }
+                    }
+                }
+
+                // Debug-only raw sensor CSV recorder & ground-truth label buttons
+                if (PhoneDebugRecorder.isDebugBuild && onToggleRecordCsv != null) {
+                    DebugSectionCard(title = strings.debugRecorderSection) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("debug_record_toggle_button")
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isRecordingCsv) AppTheme.AccentRose.copy(alpha = 0.24f)
+                                        else AppTheme.AccentEmerald.copy(alpha = 0.20f)
+                                    )
+                                    .border(
+                                        1.2.dp,
+                                        if (isRecordingCsv) AppTheme.AccentRose else AppTheme.AccentEmerald,
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable(onClick = onToggleRecordCsv)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (isRecordingCsv) strings.debugRecordStop else strings.debugRecordStart,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isRecordingCsv) AppTheme.AccentRose else AppTheme.AccentEmerald,
+                                )
+                            }
+
+                            if (onShareRecordedCsv != null) {
+                                val canShare = !isRecordingCsv && hasRecordedCsv
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("debug_record_share_button")
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (canShare) AppTheme.ElectricBlueTop.copy(alpha = 0.20f)
+                                            else Color.White.copy(alpha = 0.04f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (canShare) AppTheme.ElectricBlueTop else Color.White.copy(alpha = 0.12f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .then(if (canShare) Modifier.clickable(onClick = onShareRecordedCsv) else Modifier)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.debugRecordShare,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (canShare) AppTheme.ElectricBlueTop else Color(0xFF64748B),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (onMarkGroundTruth != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf("Q", "R", "S", "J").forEach { code ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("debug_gt_$code")
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (isRecordingCsv) AppTheme.SanctuaryGold.copy(alpha = 0.22f)
+                                                else Color.White.copy(alpha = 0.04f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isRecordingCsv) AppTheme.SanctuaryGold else Color.White.copy(alpha = 0.12f),
+                                                RoundedCornerShape(10.dp),
+                                            )
+                                            .then(if (isRecordingCsv) Modifier.clickable { onMarkGroundTruth(code) } else Modifier)
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = code,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isRecordingCsv) AppTheme.SanctuaryGold else Color(0xFF64748B),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = strings.debugRecordGtHint,
+                                fontSize = 10.sp,
+                                color = Color(0xFF94A3B8),
+                            )
+                        }
                     }
                 }
 

@@ -1,0 +1,194 @@
+package com.namazcounter.replay
+
+import com.namazcounter.domain.Posture
+import com.namazcounter.domain.TrackingMode
+import com.namazcounter.domain.fusion.CalibrationProfile
+import com.namazcounter.domain.fusion.RawSensorType
+import java.io.File
+
+/**
+ * Single parsed row from a recorded Detection V3 phone CSV (`t_ns,type,v0,v1,v2,v3,accuracy`).
+ *
+ * Units: [timestampNanos] in monotonic `ns`; values in SI units (`m/s²`, `rad/s`, `hPa`, `lux`, unit quat).
+ * Frame: device hardware sensor frame.
+ */
+data class PhoneReplayRawRow(
+    val timestampNanos: Long,
+    val type: RawSensorType,
+    val v0: Float,
+    val v1: Float,
+    val v2: Float,
+    val v3: Float,
+    val accuracy: Int = 3,
+)
+
+/** Ground-truth posture marker row (`t_ns,gt,<Q|R|S|J|M>,0,0,0,3`). */
+data class PhoneGroundTruthMarker(
+    val timestampMs: Long,
+    val label: String,
+    val posture: Posture?,
+)
+
+/** Parsed metadata from `<sessionId>.meta.json` accompanying a recorded phone CSV. */
+data class PhoneReplayMetadata(
+    val sessionId: String,
+    val mode: TrackingMode = TrackingMode.POCKET_CHEST,
+    val prayer: String = "Fajr",
+    val expectedRakats: Int = 2,
+    val isNegative: Boolean = false,
+    val deviceModel: String = "unknown",
+    val calibrationProfile: CalibrationProfile? = null,
+)
+
+/** Complete recorded phone session (metadata + raw sensor events + optional ground-truth markers). */
+data class RecordedPhoneSession(
+    val metadata: PhoneReplayMetadata,
+    val events: List<PhoneReplayRawRow>,
+    val groundTruth: List<PhoneGroundTruthMarker>,
+)
+
+/**
+ * Pure Kotlin stdlib loader for Detection V3 phone debug recordings (`<sessionId>.csv` + `<sessionId>.meta.json`).
+ *
+ * Units: `t_ns` in monotonic `ns`, sensor values in SI units.
+ * Frame: device hardware sensor frame.
+ */
+object PhoneReplayLoader {
+
+    fun loadDirectory(directory: File): List<RecordedPhoneSession> {
+        if (!directory.isDirectory) return emptyList()
+        val csvFiles = directory.listFiles { f -> f.isFile && f.name.endsWith(".csv") }
+            ?.sortedBy { it.name }
+            ?: return emptyList()
+        return csvFiles.map { csvFile ->
+            val baseName = csvFile.name.removeSuffix(".csv")
+            val metaFile = File(directory, "$baseName.meta.json")
+            loadFromFiles(csvFile, metaFile)
+        }
+    }
+
+    fun loadFromFiles(csvFile: File, metaFile: File): RecordedPhoneSession {
+        val fallbackId = csvFile.name.removeSuffix(".csv")
+        val metadata = if (metaFile.isFile) {
+            parseMetaJson(metaFile.readText(), fallbackSessionId = fallbackId)
+        } else {
+            PhoneReplayMetadata(sessionId = fallbackId)
+        }
+        val (events, gt) = parseCsv(csvFile.readText())
+        return RecordedPhoneSession(
+            metadata = metadata,
+            events = events,
+            groundTruth = gt,
+        )
+    }
+
+    /**
+     * Parses CSV content with header `t_ns,type,v0,v1,v2,v3,accuracy` (including `gt` rows).
+     * Returns `(rawEvents, groundTruthMarkers)` sorted by timestamp.
+     */
+    fun parseCsv(content: String): Pair<List<PhoneReplayRawRow>, List<PhoneGroundTruthMarker>> {
+        val events = ArrayList<PhoneReplayRawRow>()
+        val markers = ArrayList<PhoneGroundTruthMarker>()
+
+        for (rawLine in content.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val cols = line.split(",")
+            if (cols.size < 3) continue
+            val tsNs = cols[0].trim().toLongOrNull() ?: continue
+            val typeStr = cols[1].trim()
+
+            if (typeStr.equals("gt", ignoreCase = true)) {
+                val label = cols[2].trim().uppercase()
+                val posture = when (label) {
+                    "Q", "QIYAM" -> Posture.QIYAM
+                    "R", "RUKU" -> Posture.RUKU
+                    "S", "SAJDA" -> Posture.SAJDA
+                    "J", "JALSA" -> Posture.JALSA
+                    else -> null
+                }
+                markers.add(
+                    PhoneGroundTruthMarker(
+                        timestampMs = tsNs / 1_000_000L,
+                        label = label,
+                        posture = posture,
+                    )
+                )
+                continue
+            }
+
+            val sensorType = parseRawSensorType(typeStr) ?: continue
+            val v0 = cols.getOrNull(2)?.trim()?.toFloatOrNull() ?: 0f
+            val v1 = cols.getOrNull(3)?.trim()?.toFloatOrNull() ?: 0f
+            val v2 = cols.getOrNull(4)?.trim()?.toFloatOrNull() ?: 0f
+            val v3 = cols.getOrNull(5)?.trim()?.toFloatOrNull() ?: 0f
+            val acc = cols.getOrNull(6)?.trim()?.toIntOrNull() ?: 3
+            events.add(
+                PhoneReplayRawRow(
+                    timestampNanos = tsNs,
+                    type = sensorType,
+                    v0 = v0,
+                    v1 = v1,
+                    v2 = v2,
+                    v3 = v3,
+                    accuracy = acc,
+                )
+            )
+        }
+
+        return events to markers
+    }
+
+    fun parseMetaJson(content: String, fallbackSessionId: String = "phone_session"): PhoneReplayMetadata {
+        val sessionId = extractString(content, "sessionId")
+            ?: extractString(content, "session_id")
+            ?: fallbackSessionId
+        val modeRaw = extractString(content, "mode") ?: "POCKET_CHEST"
+        val mode = TrackingMode.entries.firstOrNull {
+            it.name.equals(modeRaw, ignoreCase = true) || it.storageKey.equals(modeRaw, ignoreCase = true)
+        } ?: TrackingMode.POCKET_CHEST
+        val prayer = extractString(content, "prayer") ?: "Fajr"
+        val expectedRakats = extractInt(content, "expectedRakats")
+            ?: extractInt(content, "expected_rakats")
+            ?: 2
+        val isNegative = extractBoolean(content, "isNegative")
+            ?: extractBoolean(content, "is_negative")
+            ?: (expectedRakats == 0)
+        val deviceModel = extractString(content, "deviceModel")
+            ?: extractString(content, "device_model")
+            ?: "unknown"
+        val profileEncoded = extractString(content, "calibrationProfile")
+            ?: extractString(content, "calibration_profile")
+        val profile = profileEncoded?.takeIf { it.isNotBlank() }?.let { CalibrationProfile.decodeFromString(it) }
+
+        return PhoneReplayMetadata(
+            sessionId = sessionId,
+            mode = mode,
+            prayer = prayer,
+            expectedRakats = expectedRakats,
+            isNegative = isNegative,
+            deviceModel = deviceModel,
+            calibrationProfile = profile,
+        )
+    }
+
+    private fun parseRawSensorType(raw: String): RawSensorType? {
+        val norm = raw.uppercase()
+        return RawSensorType.entries.firstOrNull { it.name == norm }
+    }
+
+    private fun extractString(json: String, key: String): String? {
+        val regex = Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"")
+        return regex.find(json)?.groupValues?.getOrNull(1)
+    }
+
+    private fun extractInt(json: String, key: String): Int? {
+        val regex = Regex("\"$key\"\\s*:\\s*(-?\\d+)")
+        return regex.find(json)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    private fun extractBoolean(json: String, key: String): Boolean? {
+        val regex = Regex("\"$key\"\\s*:\\s*(true|false)")
+        return regex.find(json)?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
+    }
+}

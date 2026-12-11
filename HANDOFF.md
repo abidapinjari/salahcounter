@@ -4,22 +4,22 @@
 - **Repository / Git**: Branch `main`, remote `origin` (`git@github.com:abidapinjari/salahcounter.git`) configured with `~/.ssh/salahcounter`.
 - **Working Tree State**: Clean after initial commit and push to `origin/main`.
 - **Architecture Summary**:
-  - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **33/33** tests).
-  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, and `PrayerRecognitionEngine` (`com.namazcounter.core.prayer`, **22/22** tests).
+  - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **38/38** tests) including Detection V3 (`FusionConfig`, `RawSensorEvent`, `FrameAligner`, `OrientationEstimator`, `VerticalKinematics`, `ActivityGate`, `CalibrationProfile`, `PostureEvidence`, `CameraPoseV3`).
+  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, `PrayerRecognitionEngine`, and Detection V3 `PrayerStateMachine` + `FusionEngine` (`com.namazcounter.core.prayer`, **32/32** tests).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
   - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**100/100** host tests).
-  - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,736 B / 3.26 MB** release AAB, **21/21** tests) with W1–W8 OLED Compose UI, `specialUse` FGS, `OngoingActivity`, `WearHapticEngine`, Quick-Launch Tile, gated Stage 1 Debug CSV recorder, and Wear Data Layer sync.
-  - `:tools:replay`: Pure Kotlin JVM offline replay & 50Hz→25Hz ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer` (**5/5** tests).
-  - `:app`: Android application entry module (`resizeableActivity="true"`, fold/density-safe `configChanges`, **0** lint errors, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`datatransport`/`screenOrientation`, Play Services Wearable companion sync; **17,629,512 B / 16.81 MB** `arm64-v8a` release APK, **14,121,908 B / 13.47 MB** `armeabi-v7a` release APK, **28,722,899 B / 27.39 MB** release AAB).
+  - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,736 B / 3.26 MB** release AAB, **21/21** tests; untouched by Detection V3).
+  - `:tools:replay`: Pure Kotlin JVM offline replay & phone/watch ablation harness depending ONLY on `:shared:core-detection` and `:shared:core-prayer` (**7/7** tests).
+  - `:app`: Android application entry module (`resizeableActivity="true"`, fold/density-safe `configChanges`, **ZERO** `INTERNET`/`ACCESS_NETWORK_STATE`/`HIGH_SAMPLING_RATE_SENSORS`, optional opt-in `ACTIVITY_RECOGNITION` for Pocket Walking Guard).
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
-- **Unit & Replay Tests (`--rerun-tasks`)**: **201 / 201 PASSED** (`0` fail, `0` err, `0` skip):
-  - `:shared:core-detection:jvmTest`: **33 / 33**
-  - `:shared:core-prayer:jvmTest`: **22 / 22**
+- **Unit & Replay Tests (`--rerun-tasks`)**: **218 / 218 PASSED** (`0` fail, `0` err, `0` skip):
+  - `:shared:core-detection:jvmTest`: **38 / 38** (33 legacy + 5 V3 unit test suites/cases)
+  - `:shared:core-prayer:jvmTest`: **32 / 32** (22 legacy + 10 V3 acceptance/benchmark tests)
   - `:shared:core-data:testAndroidHostTest`: **20 / 20**
   - `:composeApp:testAndroidHostTest`: **100 / 100**
-  - `:tools:replay:test`: **5 / 5**
+  - `:tools:replay:test`: **7 / 7** (5 watch + 2 phone replay suites)
   - `:wearApp:testDebugUnitTest`: **21 / 21**
 - **Android Lint & Manifests**: `:app:lintDebug`, `:wearApp:lintDebug`, and `:app:lintVitalRelease` **0 errors**; **ZERO** `INTERNET`, `ACCESS_NETWORK_STATE`, `datatransport`, or `screenOrientation` locks in merged `:app` (`arm64-v8a`, `armeabi-v7a`, `resizeableActivity="true"`) and `:wearApp` release manifests (`RELEASE_MANIFESTS_CLEAN_OK`); `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
 - **Verified R8 Release Artifacts (`ed51ef6`)**:
@@ -974,3 +974,19 @@
     - `:shared:core-detection` & `:shared:core-prayer` **100% pure Kotlin stdlib ONLY** (`PURE_STDLIB_OK`).
     - Merged release manifests (`:app` `arm64-v8a` & `armeabi-v7a`, `:wearApp`) contain **zero** `INTERNET`, `ACCESS_NETWORK_STATE`, `datatransport`, or `screenOrientation` locks (`RELEASE_MANIFESTS_CLEAN_OK`, `resizeableActivity="true"` on `:app`).
     - **macOS `xcodebuild`**: Not available in this Linux container (`Linux-4.19.0-gvisor-x86_64`, `which xcodebuild` = empty); Simulator Debug (`CODE_SIGNING_ALLOWED=NO`) remains pending on macOS Xcode.
+- **2026-12-11 (Detection V3 Multi-Sensor Fusion Across All 4 Phone Modes — Pocket Chest, Pocket Trouser, Prayer Mat, Camera)**:
+  - **Pure-Kotlin Stdlib Fusion Core (`:shared:core-detection` & `:shared:core-prayer`)**:
+    - Added `FusionConfig.kt` (`DetectionEngineVersion { LEGACY, V3 }` defaulting to `V3`, plus all centralized thresholds), `RawSensorEvent.kt` (lock-free SPSC `RawSensorEventRingBuffer`, zero-allocation `FusedFrame`), `FrameAligner.kt` (50 Hz monotonic timeline, gap freeze `> 1,000 ms`, `< 10 Hz` low-rate guard, per-channel accuracy attenuation), `OrientationEstimator.kt` (4-tier quaternion hierarchy `GAME_ROTATION_VECTOR` → `ROTATION_VECTOR` → complementary `gyro+gravity` → `accel` LPF; pitch-yaw-roll body-segment decomposition; online hinge learning on first `> 40°` bow), `VerticalKinematics.kt` (world Z-axis projection, ZUPT stillness detection, trapezoidal double-integration with linear-drift removal & transition segmentation, optional noise-gated `<= 10%` barometer blend), `ActivityGate.kt` (hardware `STEP_DETECTOR` + zero-permission 1.4–2.4 Hz cadence ACF fallback, pocket/mat handling & not-in-place guards, `1,500 ms` cycle contamination), `CalibrationProfile.kt` (per-mode persistent string encoding, guided `CalibrationWizardController` with stillness & pairwise separation gates, bounded `OnlineAnchorAdapter`), `PostureEvidence.kt` (probabilistic `PostureBelief` with explicit `observedMask` honoring trouser low-observability Ruku and prayer-mat optical/proximity + floor-impulse hysteresis), and `CameraPoseV3.kt` (3D `worldLandmarks` + 2D gravity-aligned fallback, One-Euro filter, explicit `0.55` confidence restoration, camera-mode `PostureBelief`).
+    - Added `PrayerStateMachine.kt` and `FusionEngine.kt` in `:shared:core-prayer` implementing strict edges, hysteresis (`0.70 / 0.40`), `180 s` dwell guard, observed-rise `SAJDA_1 -> JALSA` rule, stand-up detection, weighted B9 rakat score (`>= 0.60` count, `>= 0.80` HIGH, `< 0.60` `UncertainRakat`), missed-sujood vs Sujood al-Tilawah separation, and non-promoting `stopSession()`.
+    - Wired `PrayerSession.onFusionResult(FusionStepResult)` (bypassing legacy `PostureStabilizer` and `inferredBridgePosture`) and `SessionEvent.UncertainRakat` in `:shared:core-data`.
+  - **Platform Capture, Guided Calibration Wizard, HUD Polish, Debug Recorder & Phone Replay**:
+    - Android (`PrayerSensorForegroundService.kt`, `PlatformSensors.android.kt`, `PhoneDebugRecorder.android.kt`, `MainActivity.kt`, `CameraPoseView.android.kt`): lock-free SPSC ring buffer at 50 Hz, screen-off-only `100 ms` FIFO batching, always-registered `ACCELEROMETER`, opt-in `STEP_DETECTOR` (`ACTIVITY_RECOGNITION` requested only when user enables `"Walking guard (recommended)"`), re-arming `SIGNIFICANT_MOTION`, monotonic `SensorEvent.timestamp` aligned to `elapsedRealtimeNanos()`, dedicated fusion consumer thread, restored `0.55f` MediaPipe confidence + `worldLandmarks` forwarding, debug-only CSV recorder + Volume-Up GT marker + `FileProvider` share sheet.
+    - iOS (`PlatformSensors.ios.kt`, `PhoneDebugRecorder.ios.kt`): 50 Hz `CMAttitudeReferenceFrameXArbitraryZVertical` on serial `NSOperationQueue`, `CMAltimeter`, `UIDevice` proximity, opt-in `CMPedometer`, `motion.timestamp` monotonic alignment.
+    - Compose UI (`FusionUiComponents.kt`, `SensorDebugOverlay.kt`, `SensorModeComponents.kt`, `SessionConfigWidgets.kt`, `App.kt`, 4 Locales): guided `CalibrationWizardOverlay`, small green/amber/grey `FusionConfidenceDot` beside HUD posture label, `ActivityGateHoldBanner`, 6 s `UncertainRakatToast`, `"Walking guard (recommended)"` pocket toggle, lock-screen `HIGH`/`MEDIUM` confidence labels, hidden `V3 / Legacy` toggle + live V3 telemetry + debug CSV recorder controls in `SensorDebugOverlay`, all localized across EN/UR/HI/AR (42 V3 keys).
+    - Offline Replay (`:tools:replay`: `PhoneReplayLoader.kt`, `PhoneReplayRunner.kt`, `PhoneReplayRunnerTest.kt`): loads `.csv` + `.meta.json` phone recordings, reports exact-rakat rate, Sajda precision/recall, false rakats, and runs synthetic end-to-end acceptance checks.
+  - **Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **218 / 218 unit & replay tests PASSED (`--rerun-tasks`)**: `:shared:core-detection:jvmTest` 38/38, `:shared:core-prayer:jvmTest` 32/32 (including all 10 Part D scenarios + 180,000-frame benchmark `< 2 s`), `:shared:core-data:testAndroidHostTest` 20/20, `:composeApp:testAndroidHostTest` 100/100, `:tools:replay:test` 7/7, `:wearApp:testDebugUnitTest` 21/21 (`0` fail, `0` err, `0` skip).
+    - `:app:assembleDebug -PbundleModel=true` **PASSED**; `:composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64` **PASSED**.
+    - Pure stdlib invariant (`:shared:core-detection`, `:shared:core-prayer`): **100% pure stdlib**; zero `!!`, zero hot-path allocations, `:wearApp` & `gradle/libs.versions.toml` untouched, merged `:app` debug manifest clean (`INTERNET=false`, `ACCESS_NETWORK_STATE=false`, `HIGH_SAMPLING_RATE_SENSORS=false`, optional `ACTIVITY_RECOGNITION=true`).
+    - Pending on physical hardware/macOS: `xcodebuild` Simulator/device build on macOS and physical phone recordings in `tools/replay/recordings/phone/`.
+

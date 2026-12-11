@@ -1,5 +1,8 @@
 package com.namazcounter.domain
 
+import com.namazcounter.domain.fusion.FusionEventType
+import com.namazcounter.domain.fusion.FusionStepResult
+import com.namazcounter.domain.fusion.UncertainRakatReason
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface SessionEvent {
     data class PostureChanged(val previous: Posture, val current: Posture, val nowMs: Long) : SessionEvent
     data class RakatCompleted(val completed: Int, val target: Int, val reachedTarget: Boolean, val nowMs: Long) : SessionEvent
+    data class UncertainRakat(val score: Float, val reason: String, val nowMs: Long) : SessionEvent
 }
 
 data class SessionState(
@@ -161,6 +165,96 @@ class PrayerSession(
             personVisible = true,
         )
         emitTransitions(prevPosture, stable, prevCompleted, c, nowMs)
+    }
+
+    /**
+     * Feeds a validated Detection V3 [FusionStepResult] directly into [RakatCounter] without
+     * running [PostureStabilizer] or legacy [PostureMovementGraph.inferredBridgePosture] bridging.
+     */
+    fun onFusionResult(result: FusionStepResult) {
+        val cur = _state.value
+        if (!cur.running || cur.paused) return
+
+        val nowMs = result.timestampMs
+        val prevPosture = cur.posture
+        val prevCompleted = cur.counter.completed
+        val nextPosture = result.uiPosture
+        val visible = if (result.mode == TrackingMode.CAMERA) {
+            nextPosture != Posture.UNKNOWN || result.beliefConfidence >= 0.45f
+        } else {
+            true
+        }
+        if (visible && nextPosture != Posture.UNKNOWN) {
+            lastSeenAt = nowMs
+        }
+
+        val c = when (result.eventType) {
+            FusionEventType.GAP_FROZEN -> counter.applyFusionUpdate(
+                sajdasInCurrent = 0,
+                rukuSeenInCurrent = false,
+                qiyamSeenInCurrent = false,
+                jalsaSeenInCurrent = false,
+                inTashahhudLock = false,
+                gapFrozen = true,
+            )
+            FusionEventType.MISSED_SUJOOD_WARNING -> counter.applyFusionUpdate(
+                sajdasInCurrent = 0,
+                rukuSeenInCurrent = false,
+                qiyamSeenInCurrent = result.qiyamSeenInCurrent,
+                jalsaSeenInCurrent = false,
+                inTashahhudLock = false,
+                missedSujoodWarningAtMs = nowMs,
+            )
+            FusionEventType.RAKAT_COUNTED -> counter.applyFusionUpdate(
+                sajdasInCurrent = result.sajdasInCurrent,
+                rukuSeenInCurrent = result.rukuSeenInCurrent,
+                qiyamSeenInCurrent = result.qiyamSeenInCurrent,
+                jalsaSeenInCurrent = result.jalsaSeenInCurrent,
+                inTashahhudLock = result.inTashahhudLock,
+                rakatCompletedDelta = 1,
+                rakatWithoutRuku = result.rakatWithoutRuku,
+                confidence = result.lastRakatConfidence,
+            )
+            FusionEventType.UNCERTAIN_RAKAT -> counter.applyFusionUpdate(
+                sajdasInCurrent = result.sajdasInCurrent,
+                rukuSeenInCurrent = result.rukuSeenInCurrent,
+                qiyamSeenInCurrent = result.qiyamSeenInCurrent,
+                jalsaSeenInCurrent = result.jalsaSeenInCurrent,
+                inTashahhudLock = result.inTashahhudLock,
+                confidence = CounterConfidence.UNCERTAIN,
+            )
+            FusionEventType.NONE -> counter.applyFusionUpdate(
+                sajdasInCurrent = result.sajdasInCurrent,
+                rukuSeenInCurrent = result.rukuSeenInCurrent,
+                qiyamSeenInCurrent = result.qiyamSeenInCurrent,
+                jalsaSeenInCurrent = result.jalsaSeenInCurrent,
+                inTashahhudLock = result.inTashahhudLock,
+                confidence = result.lastRakatConfidence,
+            )
+        }
+
+        _state.value = cur.copy(
+            counter = c,
+            posture = nextPosture,
+            personVisible = visible,
+        )
+
+        if (result.eventType == FusionEventType.UNCERTAIN_RAKAT) {
+            onEvent?.invoke(
+                SessionEvent.UncertainRakat(
+                    score = result.lastRakatScore,
+                    reason = UncertainRakatReason.describe(result.uncertainReasonBits),
+                    nowMs = nowMs,
+                )
+            )
+        } else {
+            emitTransitions(prevPosture, nextPosture, prevCompleted, c, nowMs)
+        }
+    }
+
+    /** Finalizes the session explicitly via [RakatCounter.stopSession] without fabricating extra rakats. */
+    fun stopSession() {
+        publish(counter.stopSession())
     }
 
     private fun advanceWithGraphBridge(

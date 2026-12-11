@@ -98,6 +98,8 @@ fun TrackingModeSelectorBar(
     onInspectSensors: (() -> Unit)? = null,
     isWatchSelected: Boolean = false,
     onSelectWatch: (() -> Unit)? = null,
+    walkingGuardEnabled: Boolean = false,
+    onWalkingGuardChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -271,6 +273,12 @@ fun TrackingModeSelectorBar(
                     warning = modeWarning,
                     isBlocked = sensorHealth.isModeBlocked(selectedMode),
                     onInspectSensors = onInspectSensors
+                )
+            }
+            if (selectedMode.isPocket && onWalkingGuardChange != null) {
+                WalkingGuardOptInRow(
+                    enabled = walkingGuardEnabled,
+                    onToggle = onWalkingGuardChange,
                 )
             }
             if (!selectedMode.usesCamera) {

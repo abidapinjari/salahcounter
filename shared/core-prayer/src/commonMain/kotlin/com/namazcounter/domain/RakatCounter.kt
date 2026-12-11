@@ -436,6 +436,67 @@ class RakatCounter(
         return state
     }
 
+    /**
+     * Applies a validated state-machine update from Detection V3 directly onto [RakatCounter.state]
+     * without running legacy posture bridging. Preserves [target], manual [adjust]/[startFrom],
+     * [stopSession], [freezeOnGap], Tashahhud lock, and [onMissedSujoodWarning] callbacks.
+     */
+    fun applyFusionUpdate(
+        sajdasInCurrent: Int,
+        rukuSeenInCurrent: Boolean,
+        qiyamSeenInCurrent: Boolean,
+        jalsaSeenInCurrent: Boolean,
+        inTashahhudLock: Boolean,
+        rakatCompletedDelta: Int = 0,
+        rakatWithoutRuku: Boolean = false,
+        confidence: CounterConfidence = state.confidence,
+        missedSujoodWarningAtMs: Long? = null,
+        gapFrozen: Boolean = false,
+    ): CounterState {
+        if (state.sessionStopped) return state
+        if (gapFrozen) {
+            return freezeOnGap()
+        }
+
+        var s = state
+        if (missedSujoodWarningAtMs != null) {
+            val warning = MissedSujoodWarning(
+                completedRakats = s.completed,
+                timestampMs = missedSujoodWarningAtMs,
+            )
+            s = s.copy(
+                sajdasInCurrent = 0,
+                rukuSeenInCurrent = false,
+                qiyamSeenInCurrent = qiyamSeenInCurrent,
+                jalsaSeenInCurrent = false,
+                inTashahhudLock = false,
+                confidence = CounterConfidence.UNCERTAIN,
+                missedSujoodWarnings = s.missedSujoodWarnings + 1,
+                lastWarning = warning,
+            )
+            s = s.copy(phase = phaseOf(s))
+            state = s
+            onMissedSujoodWarning?.invoke(warning)
+            return state
+        }
+
+        val nextCompleted = (s.completed + rakatCompletedDelta).coerceAtLeast(0)
+        val nextNoRuku = s.rakatsWithoutRuku + if (rakatCompletedDelta > 0 && rakatWithoutRuku) rakatCompletedDelta else 0
+        s = s.copy(
+            completed = nextCompleted,
+            sajdasInCurrent = sajdasInCurrent.coerceIn(0, 2),
+            rukuSeenInCurrent = rukuSeenInCurrent,
+            qiyamSeenInCurrent = qiyamSeenInCurrent,
+            jalsaSeenInCurrent = jalsaSeenInCurrent,
+            inTashahhudLock = inTashahhudLock,
+            rakatsWithoutRuku = nextNoRuku,
+            confidence = confidence,
+        )
+        s = s.copy(phase = phaseOf(s))
+        state = s
+        return state
+    }
+
     fun clearLastPosture() {
         last = Posture.UNKNOWN
     }

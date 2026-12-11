@@ -1,17 +1,23 @@
 package com.namazcounter.platform
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.TriggerEvent
+import android.hardware.TriggerEventListener
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -19,31 +25,208 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import com.namazcounter.domain.SensorAvailabilityState
 import com.namazcounter.domain.SensorCapabilities
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
 import com.namazcounter.domain.Vec3
+import com.namazcounter.domain.fusion.ActivityState
+import com.namazcounter.domain.fusion.CalibrationWizardProgress
+import com.namazcounter.domain.fusion.FusionEngine
+import com.namazcounter.domain.fusion.FusionEventType
+import com.namazcounter.domain.fusion.FusionStatus
+import com.namazcounter.domain.fusion.PrayerPhaseState
+import com.namazcounter.domain.fusion.RawSensorEvent
+import com.namazcounter.domain.fusion.RawSensorType
 import com.namazcounter.shared.R
 import com.namazcounter.ui.AppLocale
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
+import kotlin.math.abs
 
 /**
- * Shared Android sensor monitor managing all motion, orientation, proximity, light, and barometer
- * sensors on a dedicated worker thread, computing real-time per-sensor health diagnostics.
+ * Lock-free single-producer / single-consumer (SPSC) ring buffer of pre-allocated [RawSensorEvent]
+ * slots bridging the Android sensor callback thread to the V3 fusion consumer worker thread with
+ * zero per-event heap allocations.
+ *
+ * Units: delegates to [RawSensorEvent] (`ns`, SI sensor units).
+ * Frame: device hardware sensor frame.
+ */
+internal class RawSensorEventRingBuffer(
+    capacityPowerOfTwo: Int = 1024,
+) {
+    init {
+        require(capacityPowerOfTwo > 0 && (capacityPowerOfTwo and (capacityPowerOfTwo - 1)) == 0) {
+            "capacityPowerOfTwo must be a power of 2"
+        }
+    }
+
+    private val mask: Long = (capacityPowerOfTwo - 1).toLong()
+    private val capacity: Long = capacityPowerOfTwo.toLong()
+    private val slots: Array<RawSensorEvent> = Array(capacityPowerOfTwo) { RawSensorEvent() }
+    private val head = AtomicLong(0L)
+    private val tail = AtomicLong(0L)
+
+    /** Producer-only write (never blocks; drops newest on extreme saturation). */
+    fun offer(
+        type: RawSensorType,
+        v0: Float,
+        v1: Float,
+        v2: Float,
+        v3: Float,
+        timestampNanos: Long,
+        accuracy: Int,
+    ): Boolean {
+        val t = tail.get()
+        val h = head.get()
+        if (t - h >= capacity) return false
+        val slot = slots[(t and mask).toInt()]
+        slot.set(type, v0, v1, v2, v3, timestampNanos, accuracy)
+        tail.set(t + 1L)
+        return true
+    }
+
+    /** Consumer-only drain invoking [onEvent] for each queued slot without allocations. */
+    inline fun drain(onEvent: (RawSensorEvent) -> Unit): Int {
+        var h = head.get()
+        val t = tail.get()
+        var count = 0
+        while (h < t) {
+            onEvent(slots[(h and mask).toInt()])
+            h += 1L
+            count += 1
+        }
+        if (count > 0) {
+            head.set(h)
+        }
+        return count
+    }
+
+    fun clear() {
+        val t = tail.get()
+        head.set(t)
+    }
+}
+
+/**
+ * Callback sink invoked from the V3 fusion consumer worker thread when a throttled UI status
+ * snapshot (~10 Hz) or immediate discrete prayer / calibration event is ready.
+ */
+internal interface FusionResultSink {
+    fun onFusionStatus(status: FusionStatus)
+    fun onWizardProgress(progress: CalibrationWizardProgress)
+}
+
+/**
+ * Shared Android multi-sensor engine managing all motion, orientation, proximity, light,
+ * barometer, optional opt-in `STEP_DETECTOR`, and one-shot `SIGNIFICANT_MOTION` sensors.
+ *
+ * - Motion sensors run at `20_000 us` (50 Hz, safely below Android 12+'s 200 Hz cap so zero
+ *   `HIGH_SAMPLING_RATE_SENSORS` permission is required) with `maxReportLatencyUs = 100_000`
+ *   batching ONLY when the screen is off.
+ * - Preserves monotonic `SensorEvent.timestamp` aligned against `SystemClock.elapsedRealtimeNanos()`
+ *   (never using wall-clock time for detection timing).
+ * - Delivers unthrottled raw events through a lock-free SPSC [RawSensorEventRingBuffer] to a
+ *   dedicated consumer worker thread running [FusionEngine], posting only throttled (~10 Hz) UI
+ *   snapshots and immediate discrete prayer events onto the caller's callback.
+ * - Also continues deriving legacy [SensorSnapshot] + [SensorHealthReport] + 1.5 s accelerometer
+ *   stall fallback so `LEGACY` mode and `CameraContextGuard` remain 100% functional.
+ *
+ * Units: timestamps in `ns`/`ms`, accel in `m/s²`, gyro in `rad/s`, pressure in `hPa`, light in `lux`.
+ * Frame: Android device sensor frame -> V3 world/body fusion pipeline.
  */
 internal class AndroidMultiSensorEngine(
     private val context: Context,
     private val onSnapshot: (SensorSnapshot) -> Unit,
+    private val fusionHostProvider: () -> FusionPipelineHost? = { null },
+    private val fusionSinkProvider: () -> FusionResultSink? = { null },
+    private val walkingGuardProvider: () -> Boolean = { false },
 ) {
+    private val appContext = context.applicationContext
     private val sensorManager =
-        context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
-    private var workerThread: HandlerThread? = null
-    private var workerHandler: Handler? = null
+    private val ringBuffer = RawSensorEventRingBuffer(1024)
+    private val drainScheduled = AtomicBoolean(false)
+
+    private var sensorThread: HandlerThread? = null
+    private var sensorHandler: Handler? = null
+    private var consumerThread: HandlerThread? = null
+    private var consumerHandler: Handler? = null
     private var listener: SensorEventListener? = null
+    private var screenReceiver: BroadcastReceiver? = null
+    private var sigMotionSensorRef: Sensor? = null
+    private var sigMotionTriggerListener: TriggerEventListener? = null
+    private var stepSensorRef: Sensor? = null
+    @Volatile private var stepSensorRegistered = false
+    @Volatile private var screenOffBatching = false
     @Volatile private var running = false
+
+    // Monotonic timestamp alignment offset for rogue OEMs whose SensorEvent.timestamp is not elapsedRealtimeNanos
+    private var tsOffsetInitialized = false
+    private var tsOffsetNs = 0L
+
+    // Consumer-thread throttling state for ~10 Hz UI telemetry + immediate discrete events
+    private var lastUiPostMs: Long = Long.MIN_VALUE / 4
+    private var lastPostedState: PrayerPhaseState = PrayerPhaseState.IDLE
+    private var lastPostedActivity: ActivityState = ActivityState.STILL
+    private var lastPostedGap: Boolean = false
+    private var lastWizardPostMs: Long = Long.MIN_VALUE / 4
+    private var lastPostedWizardRef: CalibrationWizardProgress? = null
+
+    private fun alignEventTimestampNanos(rawEventTsNs: Long): Long {
+        if (!tsOffsetInitialized) {
+            val nowElapsedNs = SystemClock.elapsedRealtimeNanos()
+            tsOffsetNs = if (abs(rawEventTsNs - nowElapsedNs) > 10_000_000_000L) {
+                nowElapsedNs - rawEventTsNs
+            } else {
+                0L
+            }
+            tsOffsetInitialized = true
+        }
+        return rawEventTsNs + tsOffsetNs
+    }
+
+    private fun hasActivityRecognitionGrant(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACTIVITY_RECOGNITION,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun isScreenOffNow(): Boolean {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return !pm.isInteractive
+    }
+
+    /** Dynamically updates optional STEP_DETECTOR registration when user toggles Walking guard. */
+    fun refreshWalkingGuardRegistration() {
+        val h = sensorHandler ?: return
+        h.post {
+            if (!running) return@post
+            val sm = sensorManager ?: return@post
+            val l = listener ?: return@post
+            val stepSensor = stepSensorRef ?: return@post
+            val shouldRegister = walkingGuardProvider() && hasActivityRecognitionGrant()
+            if (shouldRegister && !stepSensorRegistered) {
+                try {
+                    sm.registerListener(l, stepSensor, SensorManager.SENSOR_DELAY_NORMAL, 0, h)
+                    stepSensorRegistered = true
+                } catch (_: Throwable) {
+                }
+            } else if (!shouldRegister && stepSensorRegistered) {
+                try {
+                    sm.unregisterListener(l, stepSensor)
+                } catch (_: Throwable) {
+                }
+                stepSensorRegistered = false
+            }
+        }
+    }
 
     fun start() {
         if (running) return
@@ -52,28 +235,47 @@ internal class AndroidMultiSensorEngine(
                 SensorSnapshot(
                     gravity = Vec3(),
                     capabilities = SensorCapabilities(),
-                    timestampMs = System.currentTimeMillis(),
+                    timestampMs = SystemClock.elapsedRealtime(),
                     health = SensorHealthReport(),
                 )
             )
             return
         }
         running = true
+        tsOffsetInitialized = false
+        tsOffsetNs = 0L
+        ringBuffer.clear()
+        drainScheduled.set(false)
+        lastUiPostMs = Long.MIN_VALUE / 4
+        lastPostedState = PrayerPhaseState.IDLE
+        lastPostedActivity = ActivityState.STILL
+        lastPostedGap = false
+        lastWizardPostMs = Long.MIN_VALUE / 4
+        lastPostedWizardRef = null
 
-        val thread = HandlerThread("NamazSensorWorker").apply { start() }
-        val handler = Handler(thread.looper)
-        workerThread = thread
-        workerHandler = handler
+        val sThread = HandlerThread("NamazSensorProducer").apply { start() }
+        val sHandler = Handler(sThread.looper)
+        sensorThread = sThread
+        sensorHandler = sHandler
+
+        val cThread = HandlerThread("NamazFusionConsumer").apply { start() }
+        val cHandler = Handler(cThread.looper)
+        consumerThread = cThread
+        consumerHandler = cHandler
 
         val gravitySensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
         val accelSensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val linAccelSensor = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
         val gyroSensor = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        val rotSensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val gameRotSensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        val rotSensor = gameRotSensor ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         val pressureSensor = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
         val proximitySensor = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
         val lightSensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+        val stepSensor = sm.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+        val sigMotionSensor = sm.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
+        stepSensorRef = stepSensor
+        sigMotionSensorRef = sigMotionSensor
 
         val capabilities = SensorCapabilities(
             hasGravity = gravitySensor != null || accelSensor != null,
@@ -86,7 +288,7 @@ internal class AndroidMultiSensorEngine(
         )
 
         val proxThresholdCm = proximitySensor?.maximumRange?.coerceAtMost(5.0f) ?: 5.0f
-        val startedAtMs = System.currentTimeMillis()
+        val startedAtMs = SystemClock.elapsedRealtime()
 
         var curGravity = Vec3()
         var synthGravityInitialized = false
@@ -111,6 +313,87 @@ internal class AndroidMultiSensorEngine(
         val rotMatrix = FloatArray(9)
         val orientationAngles = FloatArray(3)
         var lastEmitMs = 0L
+
+        var activeEngineForStep: FusionEngine? = null
+        var activeSinkForStep: FusionResultSink? = null
+        val reusableStepListener = FusionEngine.StepListener { output ->
+            val engine = activeEngineForStep ?: return@StepListener
+            val sink = activeSinkForStep ?: return@StepListener
+            val activeWizardProg = engine.lastWizardProgress
+            if (engine.activeWizard != null || activeWizardProg !== lastPostedWizardRef) {
+                if (activeWizardProg != null) {
+                    val nowMs = engine.lastFrameTimestampMs
+                    val immediateWizard = activeWizardProg.stepJustCompleted ||
+                        activeWizardProg.needsRedoStep != null ||
+                        activeWizardProg.completedProfile != null
+                    if (immediateWizard || nowMs - lastWizardPostMs >= 80L) {
+                        lastWizardPostMs = nowMs
+                        lastPostedWizardRef = activeWizardProg
+                        sink.onWizardProgress(activeWizardProg)
+                    }
+                }
+            }
+
+            if (engine.activeWizard == null) {
+                val nowMs = engine.lastFrameTimestampMs
+                val actState = engine.activityGate.status.state
+                val gapNow = output.eventType == FusionEventType.GAP_FROZEN
+                val isDiscrete = output.eventType != FusionEventType.NONE ||
+                    output.state != lastPostedState ||
+                    actState != lastPostedActivity ||
+                    gapNow != lastPostedGap
+                if (isDiscrete || nowMs - lastUiPostMs >= UI_STATUS_THROTTLE_MS) {
+                    lastUiPostMs = nowMs
+                    lastPostedState = output.state
+                    lastPostedActivity = actState
+                    lastPostedGap = gapNow
+                    sink.onFusionStatus(engine.snapshotStatus())
+                }
+            }
+        }
+
+        val drainRunnable = Runnable {
+            drainScheduled.set(false)
+            if (!running) return@Runnable
+            val host = fusionHostProvider()
+            val sink = fusionSinkProvider()
+            val recording = PhoneDebugRecorder.isRecording
+
+            if (host == null && !recording) {
+                ringBuffer.drain { }
+                return@Runnable
+            }
+
+            if (host != null) {
+                host.withEngine { engine ->
+                    activeEngineForStep = engine
+                    activeSinkForStep = sink
+                    try {
+                        ringBuffer.drain { ev ->
+                            if (recording) {
+                                PhoneDebugRecorder.recordRawEvent(ev)
+                            }
+                            engine.onRawEvent(ev, reusableStepListener)
+                        }
+                    } finally {
+                        activeEngineForStep = null
+                        activeSinkForStep = null
+                    }
+                }
+            } else {
+                ringBuffer.drain { ev ->
+                    if (recording) {
+                        PhoneDebugRecorder.recordRawEvent(ev)
+                    }
+                }
+            }
+        }
+
+        fun scheduleConsumerDrain() {
+            if (drainScheduled.compareAndSet(false, true)) {
+                consumerHandler?.post(drainRunnable)
+            }
+        }
 
         fun buildHealth(nowMs: Long): SensorHealthReport {
             val motionElapsed = nowMs - startedAtMs
@@ -174,22 +457,39 @@ internal class AndroidMultiSensorEngine(
         }
 
         val sensorListener = object : SensorEventListener {
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+                if (!running || sensor == null) return
+                val rawType = mapAndroidTypeToRaw(sensor.type) ?: return
+                consumerHandler?.post {
+                    if (!running) return@post
+                    fusionHostProvider()?.withEngine { engine ->
+                        engine.frameAligner.onAccuracyChanged(rawType, accuracy)
+                    }
+                }
+            }
 
             override fun onSensorChanged(event: SensorEvent) {
                 if (!running) return
-                val nowMs = System.currentTimeMillis()
-                var immediate = false
+                val alignedNs = alignEventTimestampNanos(event.timestamp)
+                val nowMs = alignedNs / 1_000_000L
+                val acc = event.accuracy
+                var immediateSnapshot = false
+
                 when (event.sensor.type) {
                     Sensor.TYPE_GRAVITY -> {
                         seenGravity = true
-                        curGravity = Vec3(event.values[0], event.values[1], event.values[2])
+                        val gx = event.values[0]
+                        val gy = event.values[1]
+                        val gz = event.values[2]
+                        curGravity = Vec3(gx, gy, gz)
+                        ringBuffer.offer(RawSensorType.GRAVITY, gx, gy, gz, 0f, alignedNs, acc)
                     }
                     Sensor.TYPE_ACCELEROMETER -> {
                         seenAccel = true
                         val ax = event.values[0]
                         val ay = event.values[1]
                         val az = event.values[2]
+                        ringBuffer.offer(RawSensorType.ACCEL, ax, ay, az, 0f, alignedNs, acc)
                         if (gravitySensor == null || !seenGravity) {
                             curGravity = if (!synthGravityInitialized) {
                                 synthGravityInitialized = true
@@ -208,14 +508,37 @@ internal class AndroidMultiSensorEngine(
                     }
                     Sensor.TYPE_LINEAR_ACCELERATION -> {
                         seenLinAccel = true
-                        curLinAccel = Vec3(event.values[0], event.values[1], event.values[2])
+                        val lx = event.values[0]
+                        val ly = event.values[1]
+                        val lz = event.values[2]
+                        curLinAccel = Vec3(lx, ly, lz)
+                        ringBuffer.offer(RawSensorType.LINEAR_ACCEL, lx, ly, lz, 0f, alignedNs, acc)
                     }
                     Sensor.TYPE_GYROSCOPE -> {
                         seenGyro = true
-                        curGyro = Vec3(event.values[0], event.values[1], event.values[2])
+                        val wx = event.values[0]
+                        val wy = event.values[1]
+                        val wz = event.values[2]
+                        curGyro = Vec3(wx, wy, wz)
+                        ringBuffer.offer(RawSensorType.GYRO, wx, wy, wz, 0f, alignedNs, acc)
                     }
                     Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_ROTATION_VECTOR -> {
                         seenRot = true
+                        val qx = event.values.getOrElse(0) { 0f }
+                        val qy = event.values.getOrElse(1) { 0f }
+                        val qz = event.values.getOrElse(2) { 0f }
+                        val qw = if (event.values.size >= 4) {
+                            event.values[3]
+                        } else {
+                            val sq = (1f - (qx * qx + qy * qy + qz * qz)).coerceAtLeast(0f)
+                            kotlin.math.sqrt(sq)
+                        }
+                        val rawType = if (event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR) {
+                            RawSensorType.GAME_ROTATION_VECTOR
+                        } else {
+                            RawSensorType.ROTATION_VECTOR
+                        }
+                        ringBuffer.offer(rawType, qx, qy, qz, qw, alignedNs, acc)
                         try {
                             SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
                             SensorManager.getOrientation(rotMatrix, orientationAngles)
@@ -225,69 +548,155 @@ internal class AndroidMultiSensorEngine(
                     }
                     Sensor.TYPE_PRESSURE -> {
                         seenPressure = true
-                        curPressure = event.values[0]
+                        val hpa = event.values[0]
+                        curPressure = hpa
+                        ringBuffer.offer(RawSensorType.PRESSURE, hpa, 0f, 0f, 0f, alignedNs, acc)
                     }
                     Sensor.TYPE_PROXIMITY -> {
                         seenProx = true
                         val near = event.values[0] < proxThresholdCm
-                        if (curProximityNear != near) immediate = true
+                        if (curProximityNear != near) immediateSnapshot = true
                         curProximityNear = near
+                        ringBuffer.offer(
+                            RawSensorType.PROXIMITY,
+                            if (near) 1f else 0f,
+                            event.values[0],
+                            0f,
+                            0f,
+                            alignedNs,
+                            acc,
+                        )
                     }
                     Sensor.TYPE_LIGHT -> {
                         seenLight = true
                         val newLux = event.values[0]
                         val prevLux = curLightLux
                         if (prevLux != null) {
-                            val delta = kotlin.math.abs(newLux - prevLux)
+                            val delta = abs(newLux - prevLux)
                             if (delta >= 8f && delta >= prevLux.coerceAtLeast(10f) * 0.20f) {
-                                immediate = true
+                                immediateSnapshot = true
                             }
                         }
                         curLightLux = newLux
+                        ringBuffer.offer(RawSensorType.LIGHT, newLux, 0f, 0f, 0f, alignedNs, acc)
+                    }
+                    Sensor.TYPE_STEP_DETECTOR -> {
+                        ringBuffer.offer(RawSensorType.STEP, 1f, 0f, 0f, 0f, alignedNs, acc)
                     }
                 }
-                emitSnapshot(nowMs, force = immediate)
+
+                scheduleConsumerDrain()
+                emitSnapshot(nowMs, force = immediateSnapshot)
             }
         }
         listener = sensorListener
 
-        // SENSOR_DELAY_GAME (~50Hz) stays safely below Android 12+'s 200Hz cap (zero restricted permissions)
-        val motionDelay = SensorManager.SENSOR_DELAY_GAME
-        val envDelay = SensorManager.SENSOR_DELAY_NORMAL
-        val matEnvDelay = SensorManager.SENSOR_DELAY_UI
-
-        gravitySensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
-        if (gravitySensor == null || linAccelSensor == null) {
+        fun registerMotionSensors(batchWhenScreenOff: Boolean) {
+            val latencyUs = if (batchWhenScreenOff) SCREEN_OFF_BATCH_LATENCY_US else 0
+            gravitySensor?.let { sm.registerListener(sensorListener, it, MOTION_SAMPLING_PERIOD_US, latencyUs, sHandler) }
+            // Always register ACCELEROMETER for fallback & impact/cadence detection
             accelSensor?.let {
-                sm.registerListener(sensorListener, it, motionDelay, handler)
+                sm.registerListener(sensorListener, it, MOTION_SAMPLING_PERIOD_US, latencyUs, sHandler)
                 accelRegistered = true
             }
+            linAccelSensor?.let { sm.registerListener(sensorListener, it, MOTION_SAMPLING_PERIOD_US, latencyUs, sHandler) }
+            gyroSensor?.let { sm.registerListener(sensorListener, it, MOTION_SAMPLING_PERIOD_US, latencyUs, sHandler) }
+            rotSensor?.let { sm.registerListener(sensorListener, it, MOTION_SAMPLING_PERIOD_US, latencyUs, sHandler) }
+            pressureSensor?.let { sm.registerListener(sensorListener, it, MOTION_SAMPLING_PERIOD_US, latencyUs, sHandler) }
         }
-        linAccelSensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
-        gyroSensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
-        rotSensor?.let { sm.registerListener(sensorListener, it, motionDelay, handler) }
-        pressureSensor?.let { sm.registerListener(sensorListener, it, envDelay, handler) }
-        proximitySensor?.let { sm.registerListener(sensorListener, it, matEnvDelay, handler) }
-        lightSensor?.let { sm.registerListener(sensorListener, it, matEnvDelay, handler) }
 
-        // Publish initial health capabilities immediately, then run a 1.5s stall-fallback check
-        // (for budget OEMs whose virtual TYPE_GRAVITY/TYPE_LINEAR_ACCELERATION never fires) and a 3s health check.
+        fun reRegisterMotionBatching(newScreenOff: Boolean) {
+            if (!running || newScreenOff == screenOffBatching) return
+            screenOffBatching = newScreenOff
+            val motionList = listOfNotNull(gravitySensor, accelSensor, linAccelSensor, gyroSensor, rotSensor, pressureSensor)
+            for (s in motionList) {
+                try {
+                    sm.unregisterListener(sensorListener, s)
+                } catch (_: Throwable) {
+                }
+            }
+            registerMotionSensors(newScreenOff)
+        }
+
+        screenOffBatching = isScreenOffNow()
+        registerMotionSensors(screenOffBatching)
+
+        // Proximity & light always registered with maxReportLatencyUs = 0 (never batched)
+        proximitySensor?.let { sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI, 0, sHandler) }
+        lightSensor?.let { sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI, 0, sHandler) }
+
+        // Optional STEP_DETECTOR (only when Walking guard enabled + ACTIVITY_RECOGNITION granted)
+        if (stepSensor != null && walkingGuardProvider() && hasActivityRecognitionGrant()) {
+            try {
+                sm.registerListener(sensorListener, stepSensor, SensorManager.SENSOR_DELAY_NORMAL, 0, sHandler)
+                stepSensorRegistered = true
+            } catch (_: Throwable) {
+                stepSensorRegistered = false
+            }
+        }
+
+        // One-shot SIGNIFICANT_MOTION trigger (no permission required; re-armed after each trigger)
+        if (sigMotionSensor != null) {
+            val trigger = object : TriggerEventListener() {
+                override fun onTrigger(event: TriggerEvent?) {
+                    if (!running) return
+                    val rawTs = event?.timestamp ?: SystemClock.elapsedRealtimeNanos()
+                    sHandler.post {
+                        if (!running) return@post
+                        val alignedNs = alignEventTimestampNanos(rawTs)
+                        ringBuffer.offer(RawSensorType.SIGNIFICANT_MOTION, 1f, 0f, 0f, 0f, alignedNs, 3)
+                        scheduleConsumerDrain()
+                        try {
+                            sm.requestTriggerSensor(this, sigMotionSensor)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+            sigMotionTriggerListener = trigger
+            try {
+                sm.requestTriggerSensor(trigger, sigMotionSensor)
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Observe screen on/off so hardware FIFO batching (100 ms) engages ONLY while screen is off
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val action = intent?.action ?: return
+                val isOff = action == Intent.ACTION_SCREEN_OFF
+                sHandler.post { reRegisterMotionBatching(isOff) }
+            }
+        }
+        screenReceiver = receiver
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (_: Throwable) {
+            screenReceiver = null
+        }
+
+        // Publish initial health capabilities immediately, plus 1.5 s accel stall-fallback & 3 s health check
         emitSnapshot(startedAtMs, force = true)
-        handler.postDelayed(
+        sHandler.postDelayed(
             {
                 if (running && !accelRegistered && (!seenGravity || !seenLinAccel)) {
                     accelSensor?.let {
-                        sm.registerListener(sensorListener, it, motionDelay, handler)
+                        val latencyUs = if (screenOffBatching) SCREEN_OFF_BATCH_LATENCY_US else 0
+                        sm.registerListener(sensorListener, it, MOTION_SAMPLING_PERIOD_US, latencyUs, sHandler)
                         accelRegistered = true
                     }
                 }
             },
             1500L
         )
-        handler.postDelayed(
+        sHandler.postDelayed(
             {
                 if (running) {
-                    emitSnapshot(System.currentTimeMillis(), force = true)
+                    emitSnapshot(SystemClock.elapsedRealtime(), force = true)
                 }
             },
             3000L
@@ -297,13 +706,61 @@ internal class AndroidMultiSensorEngine(
     fun stop() {
         running = false
         try {
+            screenReceiver?.let { appContext.unregisterReceiver(it) }
+        } catch (_: Throwable) {
+        }
+        screenReceiver = null
+        try {
+            val trigger = sigMotionTriggerListener
+            val sigSensor = sigMotionSensorRef
+            if (trigger != null && sigSensor != null) {
+                sensorManager?.cancelTriggerSensor(trigger, sigSensor)
+            }
+        } catch (_: Throwable) {
+        }
+        sigMotionTriggerListener = null
+        sigMotionSensorRef = null
+        stepSensorRegistered = false
+        stepSensorRef = null
+        try {
             listener?.let { sensorManager?.unregisterListener(it) }
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
         listener = null
-        workerHandler?.removeCallbacksAndMessages(null)
-        workerHandler = null
-        workerThread?.quitSafely()
-        workerThread = null
+        sensorHandler?.removeCallbacksAndMessages(null)
+        sensorHandler = null
+        sensorThread?.quitSafely()
+        sensorThread = null
+        consumerHandler?.removeCallbacksAndMessages(null)
+        consumerHandler = null
+        consumerThread?.quitSafely()
+        consumerThread = null
+        ringBuffer.clear()
+        drainScheduled.set(false)
+    }
+
+    private fun mapAndroidTypeToRaw(androidType: Int): RawSensorType? = when (androidType) {
+        Sensor.TYPE_ACCELEROMETER -> RawSensorType.ACCEL
+        Sensor.TYPE_GRAVITY -> RawSensorType.GRAVITY
+        Sensor.TYPE_LINEAR_ACCELERATION -> RawSensorType.LINEAR_ACCEL
+        Sensor.TYPE_GYROSCOPE -> RawSensorType.GYRO
+        Sensor.TYPE_GAME_ROTATION_VECTOR -> RawSensorType.GAME_ROTATION_VECTOR
+        Sensor.TYPE_ROTATION_VECTOR -> RawSensorType.ROTATION_VECTOR
+        Sensor.TYPE_PRESSURE -> RawSensorType.PRESSURE
+        Sensor.TYPE_PROXIMITY -> RawSensorType.PROXIMITY
+        Sensor.TYPE_LIGHT -> RawSensorType.LIGHT
+        Sensor.TYPE_STEP_DETECTOR -> RawSensorType.STEP
+        Sensor.TYPE_SIGNIFICANT_MOTION -> RawSensorType.SIGNIFICANT_MOTION
+        else -> null
+    }
+
+    companion object {
+        /** 50 Hz = 20_000 us; strictly < 200 Hz so zero HIGH_SAMPLING_RATE_SENSORS permission is needed. */
+        private const val MOTION_SAMPLING_PERIOD_US = 20_000
+        /** 100 ms hardware FIFO batching used ONLY while the screen is off. */
+        private const val SCREEN_OFF_BATCH_LATENCY_US = 100_000
+        /** Max ~10 Hz cadence for steady-state UI status updates (discrete events post immediately). */
+        private const val UI_STATUS_THROTTLE_MS = 100L
     }
 }
 
@@ -320,6 +777,9 @@ object AndroidSensorServiceBus {
         private set
     @Volatile private var appContext: Context? = null
     @Volatile internal var activeService: PrayerSensorForegroundService? = null
+    @Volatile internal var activeFusionHost: FusionPipelineHost? = null
+    @Volatile internal var activeFusionSink: FusionResultSink? = null
+    @Volatile internal var walkingGuardEnabled: Boolean = false
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -332,6 +792,23 @@ object AndroidSensorServiceBus {
 
     fun removeListener(listener: (SensorSnapshot) -> Unit) {
         listeners.remove(listener)
+    }
+
+    internal fun attachFusion(host: FusionPipelineHost?, sink: FusionResultSink?, walkingGuard: Boolean) {
+        activeFusionHost = host
+        activeFusionSink = sink
+        walkingGuardEnabled = walkingGuard
+        activeService?.refreshWalkingGuard()
+    }
+
+    internal fun detachFusion(host: FusionPipelineHost?, sink: FusionResultSink?) {
+        if (activeFusionHost === host) activeFusionHost = null
+        if (activeFusionSink === sink) activeFusionSink = null
+    }
+
+    internal fun setWalkingGuard(enabled: Boolean) {
+        walkingGuardEnabled = enabled
+        activeService?.refreshWalkingGuard()
     }
 
     internal fun dispatch(snapshot: SensorSnapshot) {
@@ -523,9 +1000,13 @@ class PrayerSensorForegroundService : Service() {
                 notifyCoalescer.submit(title, detail, SystemClock.elapsedRealtime(), immediate = true)
             }
             acquireWakeLock()
-            val engine = AndroidMultiSensorEngine(applicationContext) { snapshot ->
-                AndroidSensorServiceBus.dispatch(snapshot)
-            }
+            val engine = AndroidMultiSensorEngine(
+                context = applicationContext,
+                onSnapshot = { snapshot -> AndroidSensorServiceBus.dispatch(snapshot) },
+                fusionHostProvider = { AndroidSensorServiceBus.activeFusionHost },
+                fusionSinkProvider = { AndroidSensorServiceBus.activeFusionSink },
+                walkingGuardProvider = { AndroidSensorServiceBus.walkingGuardEnabled },
+            )
             sensorEngine = engine
             AndroidSensorServiceBus.activeService = this
             AndroidSensorServiceBus.isRunning = true
@@ -536,6 +1017,10 @@ class PrayerSensorForegroundService : Service() {
         }
 
         return START_STICKY
+    }
+
+    internal fun refreshWalkingGuard() {
+        sensorEngine?.refreshWalkingGuardRegistration()
     }
 
     internal fun updateLiveNotification(title: String, detail: String, immediate: Boolean = false) {

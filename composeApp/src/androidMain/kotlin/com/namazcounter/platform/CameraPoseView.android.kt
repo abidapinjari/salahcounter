@@ -640,21 +640,37 @@ private fun createLandmarker(
     inferenceInFlight: AtomicBoolean,
     onResult: (List<PoseFrame>) -> Unit,
 ): PoseLandmarker {
+    val minConf = com.namazcounter.domain.fusion.FusionConfig.DEFAULT.cameraMinConfidence
     val options = PoseLandmarker.PoseLandmarkerOptions.builder()
         .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(model).build())
         .setRunningMode(RunningMode.LIVE_STREAM)
         .setNumPoses(MAX_DETECTED_POSES)
-        .setMinPoseDetectionConfidence(0.42f)
-        .setMinPosePresenceConfidence(0.42f)
-        .setMinTrackingConfidence(0.42f)
+        .setMinPoseDetectionConfidence(minConf)
+        .setMinPosePresenceConfidence(minConf)
+        .setMinTrackingConfidence(minConf)
         .setResultListener { result, _ ->
             inferenceInFlight.set(false)
             val landmarksList = result.landmarks()
+            val worldList = result.worldLandmarks()
             if (landmarksList.isEmpty()) {
                 onResult(emptyList())
             } else {
                 val nowMs = System.currentTimeMillis()
-                val frames = landmarksList.map { pose ->
+                val frames = landmarksList.mapIndexed { idx, pose ->
+                    val rawWorld = worldList.getOrNull(idx)
+                    val mappedWorld = if (rawWorld != null && rawWorld.isNotEmpty()) {
+                        rawWorld.map { wl ->
+                            val wx = wl.x()
+                            Landmark(
+                                x = if (mirrorX) -wx else wx,
+                                y = wl.y(),
+                                z = wl.z(),
+                                visibility = wl.visibility().orElse(0f),
+                            )
+                        }
+                    } else {
+                        null
+                    }
                     PoseFrame(
                         landmarks = pose.map {
                             val rawX = it.x().coerceIn(0f, 1f)
@@ -666,6 +682,7 @@ private fun createLandmarker(
                             )
                         },
                         timestampMs = nowMs,
+                        worldLandmarks = mappedWorld,
                     )
                 }
                 onResult(frames)

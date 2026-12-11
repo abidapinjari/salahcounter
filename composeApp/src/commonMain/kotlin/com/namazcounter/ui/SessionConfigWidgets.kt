@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.Posture
 import kotlinx.coroutines.launch
 
@@ -323,6 +324,7 @@ fun ActivePostureDisplayCard(
     personVisible: Boolean,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    confidence: CounterConfidence? = null,
 ) {
     val strings = LocalAppStrings.current
     val postureLabel = strings.getPostureName(posture)
@@ -432,6 +434,10 @@ fun ActivePostureDisplayCard(
                     color = AppTheme.TextPrimary,
                     maxLines = 1,
                 )
+            }
+            if (confidence != null) {
+                Spacer(Modifier.width(if (compact) 4.dp else 5.dp))
+                FusionConfidenceDot(confidence = confidence)
             }
         }
     }

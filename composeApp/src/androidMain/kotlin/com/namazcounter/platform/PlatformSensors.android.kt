@@ -11,6 +11,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
+import com.namazcounter.domain.fusion.CalibrationWizardProgress
+import com.namazcounter.domain.fusion.FusionStatus
 import com.namazcounter.ui.AppLocale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -19,10 +21,17 @@ actual fun SensorStreamEffect(
     enabled: Boolean,
     keepAliveWhenLocked: Boolean,
     sessionLabel: String,
+    walkingGuardEnabled: Boolean,
+    fusionHost: FusionPipelineHost?,
+    onFusionStatus: ((FusionStatus) -> Unit)?,
+    onWizardProgress: ((CalibrationWizardProgress) -> Unit)?,
     onSample: (SensorSnapshot) -> Unit,
 ) {
     val context = LocalContext.current
     val latestOnSample by rememberUpdatedState(onSample)
+    val latestOnFusionStatus by rememberUpdatedState(onFusionStatus)
+    val latestOnWizardProgress by rememberUpdatedState(onWizardProgress)
+    val latestWalkingGuard by rememberUpdatedState(walkingGuardEnabled)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     LaunchedEffect(enabled, keepAliveWhenLocked, sessionLabel) {
@@ -40,7 +49,13 @@ actual fun SensorStreamEffect(
         }
     }
 
-    DisposableEffect(enabled, keepAliveWhenLocked, context) {
+    LaunchedEffect(enabled, walkingGuardEnabled) {
+        if (enabled) {
+            AndroidSensorServiceBus.setWalkingGuard(walkingGuardEnabled)
+        }
+    }
+
+    DisposableEffect(enabled, keepAliveWhenLocked, fusionHost, context) {
         if (!enabled) return@DisposableEffect onDispose { }
 
         AndroidSensorServiceBus.init(context)
@@ -58,7 +73,34 @@ actual fun SensorStreamEffect(
             }
         }
 
+        val fusionSink = if (fusionHost != null) {
+            object : FusionResultSink {
+                override fun onFusionStatus(status: FusionStatus) {
+                    if (active.get()) {
+                        mainHandler.post {
+                            if (active.get()) {
+                                latestOnFusionStatus?.invoke(status)
+                            }
+                        }
+                    }
+                }
+
+                override fun onWizardProgress(progress: CalibrationWizardProgress) {
+                    if (active.get()) {
+                        mainHandler.post {
+                            if (active.get()) {
+                                latestOnWizardProgress?.invoke(progress)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
         if (keepAliveWhenLocked) {
+            AndroidSensorServiceBus.attachFusion(fusionHost, fusionSink, latestWalkingGuard)
             AndroidSensorServiceBus.addListener(mainThreadCallback)
             val strings = AppLocale.strings
             val title = if (sessionLabel.isNotBlank()) {
@@ -72,18 +114,31 @@ actual fun SensorStreamEffect(
                 detail = strings.sensorNotifDefaultDetail,
             )
             val fallbackEngine = if (!started) {
-                AndroidMultiSensorEngine(context.applicationContext, mainThreadCallback).apply { start() }
+                AndroidMultiSensorEngine(
+                    context = context.applicationContext,
+                    onSnapshot = mainThreadCallback,
+                    fusionHostProvider = { fusionHost },
+                    fusionSinkProvider = { fusionSink },
+                    walkingGuardProvider = { latestWalkingGuard },
+                ).apply { start() }
             } else {
                 null
             }
             onDispose {
                 active.set(false)
                 AndroidSensorServiceBus.removeListener(mainThreadCallback)
+                AndroidSensorServiceBus.detachFusion(fusionHost, fusionSink)
                 fallbackEngine?.stop()
                 AndroidSensorServiceBus.stopService(context)
             }
         } else {
-            val engine = AndroidMultiSensorEngine(context.applicationContext, mainThreadCallback)
+            val engine = AndroidMultiSensorEngine(
+                context = context.applicationContext,
+                onSnapshot = mainThreadCallback,
+                fusionHostProvider = { fusionHost },
+                fusionSinkProvider = { fusionSink },
+                walkingGuardProvider = { latestWalkingGuard },
+            )
             engine.start()
             onDispose {
                 active.set(false)

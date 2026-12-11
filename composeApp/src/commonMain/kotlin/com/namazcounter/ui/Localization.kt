@@ -483,6 +483,46 @@ interface AppStrings {
     val calibrationWristRight: String
     val calibrationHandFolded: String
     val calibrationHandSides: String
+
+    // Detection V3 HUD, Activity Gate, Calibration Wizard & Debug Overlay
+    val fusionConfidenceHigh: String
+    val fusionConfidenceMedium: String
+    val fusionConfidenceUncertain: String
+    val fusionHoldWalking: String
+    val fusionHoldPhoneMoved: String
+    val fusionHoldNotInPlace: String
+    val fusionUncertainRakatToast: String
+    val walkingGuardTitle: String
+    val walkingGuardSubtitle: String
+    val calibWizardTitle: String
+    val calibWizardQuickTitle: String
+    val calibStepStand: String
+    val calibStepRuku: String
+    val calibStepSajda: String
+    val calibStepJalsa: String
+    val calibStepMatFlat: String
+    val calibStepMatProstrate: String
+    val calibStepMatSitBack: String
+    val calibStepCameraStand: String
+    val calibStepQuickReanchor: String
+    val calibHoldStill: String
+    val calibMoveIntoPosition: String
+    val calibRedoPrompt: String
+    val calibFullRecalibrate: String
+    val calibSkip: String
+    val debugSectionV3Engine: String
+    val debugEngineToggleV3: String
+    val debugEngineToggleLegacy: String
+    val debugRecorderSection: String
+    val debugRecordStart: String
+    val debugRecordStop: String
+    val debugRecordShare: String
+    val debugRecordGtHint: String
+    val debugV3State: String
+    val debugV3Activity: String
+    val debugV3Angles: String
+    val debugV3Height: String
+    val debugV3Observed: String
 }
 
 /**

@@ -9,26 +9,49 @@ import com.namazcounter.domain.SensorCapabilities
 import com.namazcounter.domain.SensorHealthReport
 import com.namazcounter.domain.SensorSnapshot
 import com.namazcounter.domain.Vec3
+import com.namazcounter.domain.fusion.ActivityState
+import com.namazcounter.domain.fusion.CalibrationWizardProgress
+import com.namazcounter.domain.fusion.FusionEngine
+import com.namazcounter.domain.fusion.FusionEventType
+import com.namazcounter.domain.fusion.FusionStatus
+import com.namazcounter.domain.fusion.PrayerPhaseState
+import com.namazcounter.domain.fusion.RawSensorEvent
+import com.namazcounter.domain.fusion.RawSensorType
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import platform.CoreMotion.CMAltimeter
+import platform.CoreMotion.CMAttitudeReferenceFrameXArbitraryZVertical
+import platform.CoreMotion.CMAuthorizationStatusAuthorized
 import platform.CoreMotion.CMAuthorizationStatusDenied
 import platform.CoreMotion.CMAuthorizationStatusRestricted
 import platform.CoreMotion.CMMotionManager
+import platform.CoreMotion.CMPedometer
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSThread
 import platform.UIKit.UIDevice
+import platform.UIKit.UIDeviceProximityStateDidChangeNotification
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import kotlin.math.PI
 
 private const val IOS_REFERENCE_SEA_LEVEL_HPA = 1013.25f
-private const val IOS_HPA_PER_METER = 0.12f
+private const val IOS_METERS_PER_HPA = 8.3f
+private const val IOS_GRAVITY_MPS2 = 9.80665
+private const val IOS_UI_THROTTLE_MS = 100L
+private const val IOS_LEGACY_SNAPSHOT_INTERVAL_MS = 45L
 
 private fun isIosAltimeterPermitted(): Boolean {
     if (!CMAltimeter.isRelativeAltitudeAvailable()) return false
     val status = CMAltimeter.authorizationStatus()
     return status != CMAuthorizationStatusDenied && status != CMAuthorizationStatusRestricted
+}
+
+private fun isIosPedometerPermitted(userOptedIn: Boolean): Boolean {
+    if (!CMPedometer.isPedometerEventTrackingAvailable()) return false
+    val status = CMPedometer.authorizationStatus()
+    return status == CMAuthorizationStatusAuthorized ||
+        (userOptedIn && status != CMAuthorizationStatusDenied && status != CMAuthorizationStatusRestricted)
 }
 
 /**
@@ -91,7 +114,6 @@ private object IosProximityMonitor {
             return@withLock active
         }
         if (!NSThread.isMainThread) {
-            // Avoid mutating UIKit UIDevice off the main thread; return conservative fallback
             return@withLock false
         }
         val previous = device.proximityMonitoringEnabled
@@ -109,11 +131,17 @@ actual fun SensorStreamEffect(
     enabled: Boolean,
     keepAliveWhenLocked: Boolean,
     sessionLabel: String,
+    walkingGuardEnabled: Boolean,
+    fusionHost: FusionPipelineHost?,
+    onFusionStatus: ((FusionStatus) -> Unit)?,
+    onWizardProgress: ((CalibrationWizardProgress) -> Unit)?,
     onSample: (SensorSnapshot) -> Unit,
 ) {
     val latestOnSample by rememberUpdatedState(onSample)
+    val latestOnFusionStatus by rememberUpdatedState(onFusionStatus)
+    val latestOnWizardProgress by rememberUpdatedState(onWizardProgress)
 
-    DisposableEffect(enabled, keepAliveWhenLocked) {
+    DisposableEffect(enabled, keepAliveWhenLocked, walkingGuardEnabled, fusionHost) {
         if (!enabled) return@DisposableEffect onDispose { }
 
         val motionManager = CMMotionManager()
@@ -124,11 +152,22 @@ actual fun SensorStreamEffect(
             false
         }
 
+        // Serial background queue for 50 Hz CoreMotion + Detection V3 fusion
+        val sensorQueue = NSOperationQueue().apply {
+            maxConcurrentOperationCount = 1
+        }
+
         val hasMotion = motionManager.deviceMotionAvailable
         val hasRawAccel = motionManager.accelerometerAvailable
         var altimeterActive = isIosAltimeterPermitted()
         var curPressureHpa: Float? = null
+        var curProximityNear: Boolean? = if (proximityActive && NSThread.isMainThread) {
+            device.proximityState
+        } else {
+            null
+        }
         val altimeter: CMAltimeter? = if (altimeterActive) CMAltimeter() else null
+        val pedometer: CMPedometer? = if (isIosPedometerPermitted(walkingGuardEnabled)) CMPedometer() else null
 
         fun currentCapabilities(): SensorCapabilities = SensorCapabilities(
             hasGravity = hasMotion || hasRawAccel,
@@ -160,10 +199,102 @@ actual fun SensorStreamEffect(
 
         var capabilities = currentCapabilities()
         var health = currentHealth()
-
         var disposed = false
+
+        // Reusable RawSensorEvent on serial sensorQueue (zero per-sample allocations)
+        val rawEv = RawSensorEvent()
+        var lastMotionNs = 0L
+        var lastUiPostMs = Long.MIN_VALUE / 4
+        var lastWizardPostMs = Long.MIN_VALUE / 4
+        var lastLegacyPostMs = Long.MIN_VALUE / 4
+        var lastPostedState = PrayerPhaseState.IDLE
+        var lastPostedActivity = ActivityState.STILL
+        var lastPostedGap = false
+        var lastPostedWizardRef: CalibrationWizardProgress? = null
+
+        var activeEngineForStep: FusionEngine? = null
+        val reusableStepListener = FusionEngine.StepListener { output ->
+            val engine = activeEngineForStep ?: return@StepListener
+            val wizProg = engine.lastWizardProgress
+            if (engine.activeWizard != null || wizProg !== lastPostedWizardRef) {
+                if (wizProg != null) {
+                    val nowMs = engine.lastFrameTimestampMs
+                    val immediateWiz = wizProg.stepJustCompleted ||
+                        wizProg.needsRedoStep != null ||
+                        wizProg.completedProfile != null
+                    if (immediateWiz || nowMs - lastWizardPostMs >= 80L) {
+                        lastWizardPostMs = nowMs
+                        lastPostedWizardRef = wizProg
+                        dispatch_async(dispatch_get_main_queue()) {
+                            if (!disposed) latestOnWizardProgress?.invoke(wizProg)
+                        }
+                    }
+                }
+            }
+
+            if (engine.activeWizard == null) {
+                val nowMs = engine.lastFrameTimestampMs
+                val actState = engine.activityGate.status.state
+                val gapNow = output.eventType == FusionEventType.GAP_FROZEN
+                val isDiscrete = output.eventType != FusionEventType.NONE ||
+                    output.state != lastPostedState ||
+                    actState != lastPostedActivity ||
+                    gapNow != lastPostedGap
+                if (isDiscrete || nowMs - lastUiPostMs >= IOS_UI_THROTTLE_MS) {
+                    lastUiPostMs = nowMs
+                    lastPostedState = output.state
+                    lastPostedActivity = actState
+                    lastPostedGap = gapNow
+                    val snap = engine.snapshotStatus()
+                    dispatch_async(dispatch_get_main_queue()) {
+                        if (!disposed) latestOnFusionStatus?.invoke(snap)
+                    }
+                }
+            }
+        }
+
+        fun dispatchFusionEvent(
+            type: RawSensorType,
+            v0: Float,
+            v1: Float,
+            v2: Float,
+            v3: Float,
+            tsNs: Long,
+        ) {
+            val host = fusionHost ?: return
+            rawEv.set(type, v0, v1, v2, v3, tsNs, 3)
+            host.withEngine { engine ->
+                activeEngineForStep = engine
+                try {
+                    engine.onRawEvent(rawEv, reusableStepListener)
+                } finally {
+                    activeEngineForStep = null
+                }
+            }
+        }
+
+        // Observe proximity changes on Main thread so sensorQueue never touches UIKit off-main
+        val proxObserver = if (proximityActive) {
+            NSNotificationCenter.defaultCenter.addObserverForName(
+                name = UIDeviceProximityStateDidChangeNotification,
+                `object` = device,
+                queue = NSOperationQueue.mainQueue,
+            ) { _ ->
+                if (disposed) return@addObserverForName
+                val near = device.proximityState
+                curProximityNear = near
+                sensorQueue.addOperationWithBlock {
+                    if (disposed) return@addOperationWithBlock
+                    val tsNs = if (lastMotionNs > 0L) lastMotionNs else currentTimeMillis() * 1_000_000L
+                    dispatchFusionEvent(RawSensorType.PROXIMITY, if (near) 1f else 0f, 0f, 0f, 0f, tsNs)
+                }
+            }
+        } else {
+            null
+        }
+
         if (altimeter != null) {
-            altimeter.startRelativeAltitudeUpdatesToQueue(NSOperationQueue.mainQueue) { data, error ->
+            altimeter.startRelativeAltitudeUpdatesToQueue(sensorQueue) { data, error ->
                 if (disposed) return@startRelativeAltitudeUpdatesToQueue
                 if (error != null) {
                     altimeterActive = false
@@ -174,60 +305,118 @@ actual fun SensorStreamEffect(
                     return@startRelativeAltitudeUpdatesToQueue
                 }
                 val altitudeMeters = data?.relativeAltitude?.doubleValue?.toFloat() ?: return@startRelativeAltitudeUpdatesToQueue
-                // Decreasing altitude (descending into Sajda) raises synthetic hPa relative to 1013.25
-                // to match SensorFusion's positive downward drop convention ((pressure - baseline) / 0.12f).
-                curPressureHpa = IOS_REFERENCE_SEA_LEVEL_HPA - (altitudeMeters * IOS_HPA_PER_METER)
+                val hpa = IOS_REFERENCE_SEA_LEVEL_HPA - (altitudeMeters / IOS_METERS_PER_HPA)
+                curPressureHpa = hpa
+                val tsNs = ((data.timestamp) * 1_000_000_000.0).toLong().takeIf { it > 0L }
+                    ?: lastMotionNs.takeIf { it > 0L }
+                    ?: (currentTimeMillis() * 1_000_000L)
+                dispatchFusionEvent(RawSensorType.PRESSURE, hpa, 0f, 0f, 0f, tsNs)
+            }
+        }
+
+        // Optional CMPedometer step events (only if already authorized or user opted in)
+        if (pedometer != null) {
+            pedometer.startPedometerEventUpdatesWithHandler { pedEvent, error ->
+                if (disposed || error != null || pedEvent == null) return@startPedometerEventUpdatesWithHandler
+                // CMPedometerEventPause = 0, CMPedometerEventResume = 1 in CoreMotion CMPedometerEventType
+                if (pedEvent.type.value == 1L) {
+                    sensorQueue.addOperationWithBlock {
+                        if (disposed) return@addOperationWithBlock
+                        val tsNs = lastMotionNs.takeIf { it > 0L } ?: (currentTimeMillis() * 1_000_000L)
+                        dispatchFusionEvent(RawSensorType.STEP, 1f, 0f, 0f, 0f, tsNs)
+                    }
+                }
             }
         }
 
         if (hasMotion) {
-            motionManager.deviceMotionUpdateInterval = 0.045 // ~22 Hz
-            motionManager.startDeviceMotionUpdatesToQueue(NSOperationQueue.mainQueue) { motion, _ ->
-                if (disposed || motion == null) return@startDeviceMotionUpdatesToQueue
-                val g = motion.gravity.useContents {
-                    // Convert Apple G units to m/s^2 aligned with Android TYPE_GRAVITY sign convention
-                    Vec3((-x * 9.81).toFloat(), (-y * 9.81).toFloat(), (-z * 9.81).toFloat())
+            motionManager.deviceMotionUpdateInterval = 0.02 // 50 Hz
+            motionManager.startDeviceMotionUpdatesUsingReferenceFrame(
+                referenceFrame = CMAttitudeReferenceFrameXArbitraryZVertical,
+                toQueue = sensorQueue,
+            ) { motion, _ ->
+                if (disposed || motion == null) return@startDeviceMotionUpdatesUsingReferenceFrame
+                val tsNs = (motion.timestamp * 1_000_000_000.0).toLong()
+                lastMotionNs = tsNs
+                val tsMs = tsNs / 1_000_000L
+
+                val gx: Float
+                val gy: Float
+                val gz: Float
+                motion.gravity.useContents {
+                    gx = (-x * IOS_GRAVITY_MPS2).toFloat()
+                    gy = (-y * IOS_GRAVITY_MPS2).toFloat()
+                    gz = (-z * IOS_GRAVITY_MPS2).toFloat()
                 }
-                val lin = motion.userAcceleration.useContents {
-                    // Negate Apple userAcceleration to match Android TYPE_LINEAR_ACCELERATION
-                    // and watchosSpike/NamazSpikeWatchApp.swift
-                    Vec3((-x * 9.81).toFloat(), (-y * 9.81).toFloat(), (-z * 9.81).toFloat())
+                val lx: Float
+                val ly: Float
+                val lz: Float
+                motion.userAcceleration.useContents {
+                    lx = (-x * IOS_GRAVITY_MPS2).toFloat()
+                    ly = (-y * IOS_GRAVITY_MPS2).toFloat()
+                    lz = (-z * IOS_GRAVITY_MPS2).toFloat()
                 }
-                val gyro = motion.rotationRate.useContents {
-                    Vec3(x.toFloat(), y.toFloat(), z.toFloat())
+                val wx: Float
+                val wy: Float
+                val wz: Float
+                motion.rotationRate.useContents {
+                    wx = x.toFloat()
+                    wy = y.toFloat()
+                    wz = z.toFloat()
                 }
-                val pitchDeg = (motion.attitude.pitch * 180.0 / PI).toFloat()
-                val rollDeg = (motion.attitude.roll * 180.0 / PI).toFloat()
-                val near = if (proximityActive && device.proximityMonitoringEnabled) {
-                    device.proximityState
-                } else {
-                    null
+                val qx: Float
+                val qy: Float
+                val qz: Float
+                val qw: Float
+                motion.attitude.quaternion.useContents {
+                    qx = x.toFloat()
+                    qy = y.toFloat()
+                    qz = z.toFloat()
+                    qw = w.toFloat()
                 }
 
-                latestOnSample(
-                    SensorSnapshot(
-                        gravity = g,
-                        linearAccel = lin,
-                        gyroscope = gyro,
+                // Feed Detection V3 pipeline at full 50 Hz
+                dispatchFusionEvent(RawSensorType.GAME_ROTATION_VECTOR, qx, qy, qz, qw, tsNs)
+                dispatchFusionEvent(RawSensorType.GRAVITY, gx, gy, gz, 0f, tsNs)
+                dispatchFusionEvent(RawSensorType.LINEAR_ACCEL, lx, ly, lz, 0f, tsNs)
+                dispatchFusionEvent(RawSensorType.ACCEL, gx + lx, gy + ly, gz + lz, 0f, tsNs)
+                dispatchFusionEvent(RawSensorType.GYRO, wx, wy, wz, 0f, tsNs)
+
+                // Derive legacy SensorSnapshot at ~22 Hz for LEGACY / CameraContextGuard / debug UI
+                if (tsMs - lastLegacyPostMs >= IOS_LEGACY_SNAPSHOT_INTERVAL_MS) {
+                    lastLegacyPostMs = tsMs
+                    val pitchDeg = (motion.attitude.pitch * 180.0 / PI).toFloat()
+                    val rollDeg = (motion.attitude.roll * 180.0 / PI).toFloat()
+                    val snap = SensorSnapshot(
+                        gravity = Vec3(gx, gy, gz),
+                        linearAccel = Vec3(lx, ly, lz),
+                        gyroscope = Vec3(wx, wy, wz),
                         rotationPitchDeg = pitchDeg,
                         rotationRollDeg = rollDeg,
                         pressureHpa = curPressureHpa,
-                        proximityNear = near,
+                        proximityNear = curProximityNear,
                         lightLux = null,
                         capabilities = capabilities,
-                        timestampMs = currentTimeMillis(),
+                        timestampMs = tsMs,
                         health = health,
                     )
-                )
+                    dispatch_async(dispatch_get_main_queue()) {
+                        if (!disposed) latestOnSample(snap)
+                    }
+                }
             }
         } else if (hasRawAccel) {
             var synthGravity = Vec3()
             var synthInit = false
-            motionManager.accelerometerUpdateInterval = 0.045 // ~22 Hz
-            motionManager.startAccelerometerUpdatesToQueue(NSOperationQueue.mainQueue) { accelData, _ ->
+            motionManager.accelerometerUpdateInterval = 0.02 // 50 Hz
+            motionManager.startAccelerometerUpdatesToQueue(sensorQueue) { accelData, _ ->
                 if (disposed || accelData == null) return@startAccelerometerUpdatesToQueue
+                val tsNs = (accelData.timestamp * 1_000_000_000.0).toLong()
+                lastMotionNs = tsNs
+                val tsMs = tsNs / 1_000_000L
+
                 val total = accelData.acceleration.useContents {
-                    Vec3((-x * 9.81).toFloat(), (-y * 9.81).toFloat(), (-z * 9.81).toFloat())
+                    Vec3((-x * IOS_GRAVITY_MPS2).toFloat(), (-y * IOS_GRAVITY_MPS2).toFloat(), (-z * IOS_GRAVITY_MPS2).toFloat())
                 }
                 synthGravity = if (!synthInit) {
                     synthInit = true
@@ -244,37 +433,37 @@ actual fun SensorStreamEffect(
                     total.y - synthGravity.y,
                     total.z - synthGravity.z,
                 )
-                val near = if (proximityActive && device.proximityMonitoringEnabled) {
-                    device.proximityState
-                } else {
-                    null
-                }
-                latestOnSample(
-                    SensorSnapshot(
+                dispatchFusionEvent(RawSensorType.ACCEL, total.x, total.y, total.z, 0f, tsNs)
+
+                if (tsMs - lastLegacyPostMs >= IOS_LEGACY_SNAPSHOT_INTERVAL_MS) {
+                    lastLegacyPostMs = tsMs
+                    val snap = SensorSnapshot(
                         gravity = synthGravity,
                         linearAccel = lin,
                         gyroscope = Vec3(),
                         rotationPitchDeg = null,
                         rotationRollDeg = null,
                         pressureHpa = curPressureHpa,
-                        proximityNear = near,
+                        proximityNear = curProximityNear,
                         lightLux = null,
                         capabilities = capabilities,
-                        timestampMs = currentTimeMillis(),
+                        timestampMs = tsMs,
                         health = health,
                     )
-                )
+                    dispatch_async(dispatch_get_main_queue()) {
+                        if (!disposed) latestOnSample(snap)
+                    }
+                }
             }
         } else {
-            latestOnSample(
-                SensorSnapshot(
-                    gravity = Vec3(),
-                    pressureHpa = curPressureHpa,
-                    capabilities = capabilities,
-                    timestampMs = currentTimeMillis(),
-                    health = health,
-                )
+            val snap = SensorSnapshot(
+                gravity = Vec3(),
+                pressureHpa = curPressureHpa,
+                capabilities = capabilities,
+                timestampMs = currentTimeMillis(),
+                health = health,
             )
+            latestOnSample(snap)
         }
 
         onDispose {
@@ -282,6 +471,10 @@ actual fun SensorStreamEffect(
             motionManager.stopDeviceMotionUpdates()
             motionManager.stopAccelerometerUpdates()
             altimeter?.stopRelativeAltitudeUpdates()
+            pedometer?.stopPedometerEventUpdates()
+            if (proxObserver != null) {
+                NSNotificationCenter.defaultCenter.removeObserver(proxObserver)
+            }
             if (keepAliveWhenLocked) {
                 IosProximityMonitor.release()
             }

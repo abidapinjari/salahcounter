@@ -1,0 +1,159 @@
+You are working on "Namaz Counter", a Kotlin Multiplatform + Compose Multiplatform app (Android + iOS, plus a Wear OS app) in package `com.namazcounter`. It counts salah rakats in four phone modes (`TrackingMode`: CAMERA, POCKET_CHEST, POCKET_TROUSER, PRAYER_MAT). Pure detection logic lives in `:shared:core-detection` and `:shared:core-prayer` (pure Kotlin stdlib, targets android, jvm, iosX64/iosArm64/iosSimulatorArm64; NO coroutines/serialization/Compose/platform libs allowed there). Platform sensor code is in `composeApp/src/androidMain` and `composeApp/src/iosMain`. Session wiring is in `shared/core-data/src/commonMain/kotlin/com/namazcounter/domain/PrayerSession.kt` and `composeApp/src/commonMain/kotlin/com/namazcounter/ui/App.kt` (around lines 1495–1990).
+
+GOAL: Replace the phone's posture/rakat detection with a real multi-sensor fusion engine ("Detection V3") that MEASURES each step of salah (Qiyam, Ruku, I'tidal, Sajda 1, Jalsa, Sajda 2, Tashahhud) from all available Android sensors, scores its confidence, and only counts a rakat when the required steps were actually observed. This must fix false positives (rakats counted from hand waves over the mat, bending to pick something up, tying shoes, walking, sitting on a chair, shadows) and improve accuracy. CODE CHANGES ONLY. Do not redesign UI screens; only add the small UI pieces listed below. Do not touch the Wear OS app (`:wearApp`) or `WatchAngularClassifier` / `WatchPrayerRecognitionEngine` behaviour.
+
+====================================================================
+PART A — WHAT IS WRONG TODAY (read and confirm in code before changing)
+====================================================================
+1. Postures are inferred, not observed. In `shared/core-detection/src/commonMain/kotlin/com/namazcounter/domain/SensorFusion.kt`:
+   - `processPrayerMat` returns QIYAM when `matSajdaCount == 0` and JALSA when `== 1` — these are invented from a counter; RUKU is never emitted.
+   - `classifyChestPocket` returns JALSA when upright only because `sajdasObservedInCycle == 1`; chest tilt cannot distinguish sitting from standing.
+   So `RakatCounter`'s "Qiyam + Jalsa between sajdas" check is circular: any two sajda-like events ~2.4 s apart = 1 rakat.
+2. `PrayerSession.advanceWithGraphBridge` feeds `PostureMovementGraph.inferredBridgePosture(...)` synthetic postures into the counter, fabricating missing steps.
+3. Pocket modes reduce the body to ONE unsigned angle (`smoothedG.angleDegreesTo(baselineG)`); forward bend, side lean, twist and the phone rotating in the pocket look identical. `rotationPitchDeg/rotationRollDeg` are collected but never used for classification. Gyro is only used as a magnitude.
+4. `accelAlongGravity = linearAccel.dot(baselineGravity)` uses the standing-phone axis, which is horizontal once the phone tilts in sajda; drop/stand-up cues are single-sample thresholds, not integrated motion.
+5. `AndroidMultiSensorEngine` (`composeApp/src/androidMain/kotlin/com/namazcounter/platform/PrayerSensorForegroundService.kt`) throttles to one sample-and-hold snapshot per 45 ms, stamps with `System.currentTimeMillis()` instead of `SensorEvent.timestamp`, ignores `onAccuracyChanged`, and does not use STEP_DETECTOR or SIGNIFICANT_MOTION. iOS (`PlatformSensors.ios.kt`) also runs at 0.045 s.
+6. Barometer deltas (~0.05–0.1 hPa for posture changes, at noise level) are used as hard gates (`baroStillLowOnMat`, `baroRecoveredOrAbsent`).
+7. Walking rejection is only `smoothedLinMag > 2.35 || smoothedGyroMag > 2.55` for 500 ms; slow walking passes; trouser walking stride crosses the Ruku/Sajda bands; a chair sit reads as Jalsa.
+8. Calibration is a 2 s Qiyam baseline with very loose stillness; thresholds are hard-coded and disagree with `CalibrationTemplates` in `DetectionV2Contracts.kt`.
+9. `signalQuality` is clamped to >= 0.45 and `validateTransitionConfidence` never gates counting.
+10. The phone path never uses `SensorGapDetector` / `RakatCounter.freezeOnGap`.
+11. Camera (`Posture.kt` `PostureClassifier`, `CameraPoseView.android.kt`): uses image-space landmarks only (not `result.worldLandmarks()`), does not de-rotate by the phone's gravity tilt, no landmark smoothing, detection/presence/tracking confidence is 0.42 although `MEMORY.md` says 0.55.
+12. No phone sensor recorder or phone replay exists; `:tools:replay` only reads watch CSVs.
+
+====================================================================
+PART B — ARCHITECTURE TO BUILD
+====================================================================
+Keep the legacy engine compilable and selectable so existing tests keep passing. Add an enum `DetectionEngineVersion { LEGACY, V3 }` (persist in `AppPreferences`, default V3 for new installs and for existing users; add a hidden toggle in the Sensor Debug overlay `SensorDebugOverlay.kt` to switch back). All new pure logic goes in a new package `com.namazcounter.domain.fusion` inside `:shared:core-detection` (detection) and `:shared:core-prayer` (state machine/counter), pure stdlib, allocation-light on the hot path (reuse arrays/objects, no per-sample lists/strings).
+
+B1. Raw sensor contract (commonMain, `:shared:core-detection`, file `fusion/RawSensorEvent.kt`)
+   - `enum class RawSensorType { ACCEL, GRAVITY, LINEAR_ACCEL, GYRO, GAME_ROTATION_VECTOR, ROTATION_VECTOR, PRESSURE, PROXIMITY, LIGHT, STEP, SIGNIFICANT_MOTION }`
+   - `class RawSensorEvent(type, v0, v1, v2, v3, timestampNanos: Long, accuracy: Int)` (mutable/reusable is fine; document ownership).
+   - `data class SensorAccuracyState` per channel (UNRELIABLE/LOW/MEDIUM/HIGH).
+   - Keep producing the legacy `SensorSnapshot` too (derived) so LEGACY and `CameraContextGuard` keep working.
+
+B2. Android capture (`PrayerSensorForegroundService.kt` → refactor `AndroidMultiSensorEngine`)
+   - Register with event timestamps preserved: GAME_ROTATION_VECTOR (fallback ROTATION_VECTOR), GRAVITY, LINEAR_ACCELERATION, GYROSCOPE, ACCELEROMETER (always, used for fallback and impact detection), PRESSURE, PROXIMITY, LIGHT at `samplingPeriodUs = 20_000` (50 Hz) for motion; proximity/light on-change. Stay below 200 Hz so no HIGH_SAMPLING_RATE_SENSORS permission is needed.
+   - Use `registerListener(listener, sensor, 20_000, maxReportLatencyUs, handler)` with `maxReportLatencyUs = 100_000` for motion sensors only when the screen is off (batching saves battery); proximity/light/step use 0.
+   - STEP_DETECTOR: OPTIONAL and opt-in. Requires `android.permission.ACTIVITY_RECOGNITION` at runtime on API 29+. Add the permission to `composeApp/src/androidMain/AndroidManifest.xml`, request it only when the user enables "Walking guard (recommended)" in the pocket-mode setup sheet; if denied/missing, fall back to the cadence detector in B6. Never block a mode on it.
+   - SIGNIFICANT_MOTION: use `requestTriggerSensor` (one-shot TriggerEventListener; re-arm after each trigger). No permission.
+   - Implement `onAccuracyChanged` → forward accuracy per channel.
+   - Deliver events (not throttled) to a lock-free single-producer ring buffer consumed on the worker thread by the V3 pipeline; only the RESULT (belief/state/counter events) is posted to the main thread, at most ~10 Hz for UI, but rakat/posture events immediately.
+   - Convert `SensorEvent.timestamp` (elapsedRealtimeNanos base) to ms with `SystemClock.elapsedRealtimeNanos()` alignment; never use wall-clock for detection timing.
+   - Keep the existing health report (`SensorHealthReport`) and the 1.5 s accelerometer stall fallback.
+
+B3. Time alignment (`fusion/FrameAligner.kt`)
+   - Consume `RawSensorEvent`s and emit a uniform 50 Hz `FusedFrame` (timestampMs, quaternion, gravity, linAccelWorld, gyro, pressure?, proximityNear?, lux?, per-channel ageMs, accuracy). Linear-interpolate motion channels; hold-last for env channels with age.
+   - Wire `SensorGapDetector` (from `DetectionV2Contracts.kt`): motion gap > 1000 ms, or < 10 Hz for > 2000 ms → emit GAP → `RakatCounter.freezeOnGap()` and reset in-progress state (never invent steps across a gap).
+
+B4. Orientation estimator (`fusion/OrientationEstimator.kt`)
+   - Primary: quaternion from GAME_ROTATION_VECTOR (no magnetometer). Fallback when missing: complementary filter integrating gyro and correcting with gravity (alpha 0.98 at 50 Hz). Fallback when no gyro: gravity-only tilt (flag `orientationQuality = LOW`).
+   - Calibrated body-segment frame: from the calibration anchors (B8) compute the hinge axis (the rotation axis between the QIYAM anchor and the RUKU/SAJDA anchor). Express the current orientation relative to the QIYAM anchor as signed angles: `flexionDeg` (rotation about the hinge axis; forward positive), `lateralDeg` (about the axis perpendicular to hinge and vertical), `twistDeg` (about vertical). If no bow anchor yet, learn the hinge axis online from the principal gyro axis during the first large (> 40°) forward rotation.
+   - Output each frame: `BodyAngles(flexionDeg, lateralDeg, twistDeg, flexionRateDps)`.
+
+B5. Vertical kinematics (`fusion/VerticalKinematics.kt`)
+   - Rotate linear acceleration into the world frame with the quaternion; take the vertical component `az` (up positive).
+   - Segment transitions: a transition window opens when stillness breaks (see thresholds) and closes when stillness resumes for >= 400 ms (max 4 s). Integrate velocity and height inside the window; apply zero-velocity update at both ends and linear de-drift of velocity across the window. Output `deltaHeightM` per transition and a running `heightRelQiyamM` (reset to 0 at each confirmed Qiyam hold).
+   - Barometer (optional): low-pass pressure (time constant 2 s) → height (8.3 m/hPa); blend into `heightRelQiyamM` with a complementary filter weight <= 0.1; NEVER use it as a hard gate. If pressure noise std over 2 s > 0.04 hPa, ignore it for that window.
+   - Expected magnitudes (for tests and sanity): chest pocket Qiyam→Sajda ≈ −0.8..−1.1 m, Qiyam→Jalsa ≈ −0.35..−0.6 m, Jalsa/Sajda→Qiyam ≈ +0.35..+1.1 m; trouser pocket roughly half.
+
+B6. Activity gate (`fusion/ActivityGate.kt`)
+   - States: STILL, PRAYER_MOVE, WALKING, HANDLING, NOT_IN_PLACE.
+   - WALKING if (>= 3 STEP events within 4 s) OR (cadence detector: autocorrelation of |accel| − g over a 4 s window has a peak > 0.5 at a lag matching 1.4–2.4 Hz); stays WALKING until 3 s after the last step/peak.
+   - HANDLING if |lateralDeg| or |twistDeg| > 35°, or (pocket mode and `PocketEnclosureDetector` says not in pocket while proximity far and lux > 3× baseline and gyro‖ > 1.5 rad/s), or SIGNIFICANT_MOTION fired in the last 3 s together with gyro‖ > 1.5 rad/s.
+   - NOT_IN_PLACE: pocket modes not enclosed for > 5 s; mat mode not flat (gravity.z < 8.2) or moved; camera mode → existing `CameraContextGuard` reasons.
+   - Only STILL and PRAYER_MOVE may advance the prayer state machine; any other state holds it (no posture changes recorded, no counting) and marks the current rakat cycle "contaminated" if it lasts > 1.5 s.
+
+B7. Per-mode evidence models (`fusion/PostureEvidence.kt`)
+   Output for each frame: `PostureBelief(pQiyam, pRuku, pSajda, pJalsa, pTransition, pUnknown, observedMask, confidence, reasonBits)`. Use Gaussian membership around calibrated anchors: `exp(-0.5*((x-mu)/sigma)^2)` per feature, multiply features, then normalize; sigma from calibration spread with sensible floors. Multiply by sensor-health weights (missing channel → feature skipped, not zero). `observedMask` says which postures this mode can truly observe:
+   - POCKET_CHEST: features `flexionDeg`, `heightRelQiyamM`, stillness. Qiyam ≈ anchorQ (flex ~0°, h ~0), Ruku ≈ anchorR (flex ~70–95°, h ~ −0.1..−0.3), Sajda ≈ anchorS (flex ~100–150°, h ~ −0.8..−1.1), Jalsa ≈ (flex ~0–25°, h ~ −0.35..−0.6). Jalsa vs Qiyam is decided by height + the path (coming from Sajda with a flexion return but no full height gain). Observes all four.
+   - POCKET_TROUSER: thigh `flexionDeg` + height + cadence veto. Qiyam (flex ~0°), Sajda (flex per anchor, typically 40–75°), Jalsa/Tashahhud (thigh ~ horizontal 75–115°). Ruku is LOW observability: emit pRuku only from a small, still flex (10–30°) held >= 600 ms with height ~ 0; it never gates counting in this mode.
+   - PRAYER_MAT: observes only Sajda: (proximity near) OR (lux < 0.38× calibrated room lux with stable shadow, existing hysteresis) PLUS phone flat & still; add a "floor impulse" cue (accel spike 0.08–0.6 m/s² within 1.5 s before onset from knees/hands landing) that raises confidence. DO NOT emit QIYAM/JALSA from counts anymore. Between sajdas emit pUnknown/pTransition with `observedMask` lacking Qiyam/Jalsa.
+   - CAMERA: (a) in `CameraPoseView.android.kt` also read `result.worldLandmarks()` (metric, hip-centred) and pass them through `PoseFrame` (add optional `worldLandmarks: List<Landmark>?`); (b) de-rotate landmarks by the phone's camera-roll/pitch computed from the gravity vector of the latest `SensorSnapshot` so "vertical" means true vertical; (c) One-Euro filter per landmark (minCutoff 1.0 Hz, beta 0.007, dCutoff 1.0); (d) features: torso inclination vs true vertical, hip flexion angle (shoulder-hip-knee), knee angle (hip-knee-ankle), hip height relative to standing-calibrated hip height, head-below-hip flag; (e) restore MediaPipe detection/presence/tracking confidence to 0.55 (constant in `CameraPoseView.android.kt`). Observes all four. Keep `CameraContextGuard` and `WorshipperTracker` as-is in front.
+
+B8. Calibration (`fusion/CalibrationProfile.kt` + small UI)
+   - Guided wizard per mode, reachable from the existing "Recalibrate" action and shown automatically the first time a pocket/mat mode is used: chest/trouser = Stand 3 s → Bow (Ruku) 3 s → Prostrate (Sajda) 3 s → Sit (Jalsa) 3 s; mat = Place flat → Prostrate over the phone 3 s → Sit back 3 s; camera = stand facing the mat 3 s. Each hold requires stillness (gyro‖ < 0.15 rad/s and lin‖ < 0.35 m/s² for 1.0 s); show a progress ring and haptic tick per step. Reuse styling from `SensorModeComponents.kt`; add strings to all four locales (`LocaleEnglish.kt`, `LocaleUrdu.kt`, `LocaleHindi.kt`, `LocaleArabic.kt`).
+   - Save `CalibrationProfile(mode, anchorsQuaternion per posture, heights per posture, flexion per posture, spreads, roomLux, createdAt, version)` via `AppPreferences` (simple string encoding, no serialization library in shared modules).
+   - Validate: every pair of anchors used by the mode must differ by >= 25° flexion OR >= 0.25 m height, else ask to redo that step.
+   - Quick start: if a profile exists, do a 2 s Qiyam re-anchor only (re-align yaw/pocket rotation) instead of the full wizard. The existing in-pocket re-anchor logic may be reused for this.
+   - Online adaptation: blend anchor = anchor*0.98 + observed*0.02 only during holds with confidence >= 0.85, clamped to ±10° / ±0.15 m from the calibrated value.
+   - Remove the conflicting numbers: make `CalibrationTemplates.defaultFor` the single source of default anchors/sigmas used when no profile exists, and update its values to match B7.
+
+B9. Prayer state machine and counter (`:shared:core-prayer`, `fusion/PrayerStateMachine.kt`)
+   - States: IDLE, QIYAM, RUKU, ITIDAL, SAJDA_1, JALSA, SAJDA_2, TASHAHHUD, plus a TRANSITION flag. Allowed edges only: IDLE→QIYAM; QIYAM→RUKU|SAJDA_1 (SAJDA_1 directly only if mode cannot observe Ruku); RUKU→ITIDAL|QIYAM; ITIDAL→SAJDA_1; SAJDA_1→JALSA; JALSA→SAJDA_2; SAJDA_2→QIYAM|TASHAHHUD; TASHAHHUD→QIYAM|IDLE(stop). Anything else is ignored (logged), never bridged.
+   - Entry needs p(target) >= 0.70 continuously for hold (Qiyam 500 ms, Ruku 600 ms, Sajda 700 ms, Jalsa 400 ms); exit needs p(current) <= 0.40 for 250 ms. Max dwell guard: a state held > 180 s (except Qiyam/Tashahhud) marks the cycle uncertain.
+   - Rise rule between sajdas (SAJDA_1→JALSA) must be OBSERVED: flexion decrease >= 40° OR deltaHeight >= +0.25 m, lasting >= 300 ms. In PRAYER_MAT mode: sajda "near" released for 0.5–20 s, with a lux recovery >= 0.55× baseline or proximity far.
+   - Count a rakat on SAJDA_2 exit only if: both sajdas observed, rise observed, cycle not contaminated (B6), cycle duration >= 8 s (or >= 0.35× learned rakat tempo from `PostureMovementGraph`, whichever is larger), and the score below >= 0.60.
+   - Rakat score = weighted mean of: sajda1 conf 0.25, sajda2 conf 0.25, rise conf 0.15, Qiyam conf 0.15 (weight moved to sajdas when mode cannot observe Qiyam), Ruku conf 0.10 (moved likewise), timing plausibility vs tempo 0.10. Map to `CounterConfidence`: >= 0.80 HIGH, 0.60–0.80 MEDIUM, < 0.60 → NOT counted, emit `SessionEvent.UncertainRakat` (new) so the UI can show "Possible rakat not counted — tap +1 if you prayed it" for 6 s.
+   - Mat mode rakat = an observed sajda pair (gap 0.5–20 s) separated from the previous pair by >= 4 s (learned min standing gap, adapt with tempo). Ruku/Qiyam are not required in mat mode.
+   - Keep `RakatCounter` public API used by UI (`state.completed`, `target`, `phase`, `match`, `adjust`, `startFrom`, `setTarget`, `stopSession`, Tashahhud lock, missed-sujood warning) — implement V3 by feeding `RakatCounter` ONLY observed, state-machine-validated postures, or wrap it; but remove bridging for V3 (`advanceWithGraphBridge` must skip `inferredBridgePosture` when V3 is active).
+   - Session wiring: add `PrayerSession.onFusionResult(result: FusionStepResult)` used by V3; keep `onFrame`/`onSensorPosture` for LEGACY. `PostureStabilizer` is not used in V3 (hysteresis lives in the state machine).
+
+B10. Confidence and UI (minimal)
+   - Expose `FusionStatus(currentState, belief, activityState, calibrationQuality, sensorQuality, lastRakatConfidence, reasons)` and show in the existing HUD a small confidence dot (green HIGH / amber MEDIUM / grey uncertain) next to the posture label, and the activity-gate reason when holding ("Walking — paused", "Phone moved — paused"). Sensor Debug overlay: add live flexion/lateral/twist, height, activity state, p-vector bars, observed mask, last transition Δh.
+   - Lock-screen notification text (`updateLockScreenSensorStatus`) shows HIGH/MEDIUM only on counted rakats.
+
+B11. Recording + replay (debug builds only)
+   - Android debug-only recorder (behind the Sensor Debug overlay toggle): writes `files/recordings/<sessionId>.csv` with columns `t_ns,type,v0,v1,v2,v3,accuracy` for every raw event, plus `gt` rows when the user taps a large "label" button (Q/R/S/J) or uses volume-up as a marker, plus `<sessionId>.meta.json` (mode, prayer, expectedRakats, device model, calibration profile). Share via the system share sheet.
+   - Extend `:tools:replay` with `PhoneReplayLoader` + `PhoneReplayRunner` that feed recorded raw events through the exact V3 pipeline (FrameAligner → … → state machine) on JVM, and report: exact-session rakat accuracy, false rakats, missed rakats, per-step precision/recall vs `gt`, and false rakats per hour on negative recordings.
+   - Add synthetic generators in tests (see Part D) so CI does not depend on real recordings.
+
+B12. iOS parity (shared code stays shared)
+   - `composeApp/src/iosMain/kotlin/com/namazcounter/platform/PlatformSensors.ios.kt`: switch to `startDeviceMotionUpdatesUsingReferenceFrame(CMAttitudeReferenceFrameXArbitraryZVertical, ...)` at `deviceMotionUpdateInterval = 0.02`; emit `RawSensorEvent`s: GAME_ROTATION_VECTOR from `attitude.quaternion`, GRAVITY and LINEAR_ACCEL from `gravity`/`userAcceleration` (multiply g by 9.80665), GYRO from `rotationRate`; PRESSURE from `CMAltimeter` relative altitude (convert to equivalent hPa or add a HEIGHT channel); PROXIMITY from `UIDevice` proximity state; no LIGHT on iOS (mat mode on iOS = proximity only; show the existing health warning). STEP from `CMPedometer.startPedometerEventUpdates` only if Motion & Fitness permission is already granted or the user opts in; otherwise cadence fallback. Use `motion.timestamp` (seconds since boot) for timing.
+   - Do NOT implement iOS camera pose in this task.
+
+====================================================================
+PART C — THRESHOLDS (put ALL in one `FusionConfig` data class with these defaults; no magic numbers elsewhere)
+====================================================================
+- motionRateHz 50; frameGapFreezeMs 1000; lowRateHz 10 for 2000 ms
+- stillGyro 0.15 rad/s; stillLin 0.35 m/s²; stillWindowMs 1000
+- transitionMaxMs 4000; transitionCloseStillMs 400
+- enterP 0.70; exitP 0.40; exitHoldMs 250; hold Qiyam 500 / Ruku 600 / Sajda 700 / Jalsa 400 ms
+- riseMinFlexDeg 40; riseMinHeightM 0.25; riseMinMs 300
+- standUpMinHeightChestM 0.30; standUpMaxThighFlexDeg 30; standUpHoldMs 500
+- walkSteps 3 in 4000 ms; cadenceBandHz 1.4..2.4; cadenceAcfMin 0.5; walkReleaseMs 3000
+- handlingLeanDeg 35; handlingGyro 1.5 rad/s; contaminateMs 1500
+- anchorMinSepDeg 25; anchorMinSepM 0.25; adaptAlpha 0.02; adaptMaxDeg 10; adaptMaxM 0.15
+- minRakatMs 8000; tempoFactor 0.35; rakatScoreCount 0.60; rakatScoreHigh 0.80
+- matPairGapMs 500..20000; matMinBetweenPairsMs 4000; matShadowEnter 0.38; matShadowExit 0.62
+- baroBlendMax 0.10; baroNoiseMaxHpa 0.04
+- cameraMinConfidence 0.55; oneEuro minCutoff 1.0 / beta 0.007 / dCutoff 1.0
+
+====================================================================
+PART D — TESTS AND ACCEPTANCE CRITERIA
+====================================================================
+Write tests in `shared/core-detection/src/commonTest/.../fusion/` and `shared/core-prayer/src/commonTest/.../fusion/` using a deterministic synthetic signal generator `SyntheticPrayerGenerator` (commonTest) that produces raw 50 Hz events for a scripted sequence (posture, durationMs) with realistic quaternion rotation about a hinge axis, vertical displacement profile (minimum-jerk), gaussian noise (seeded), and optional artefacts (walking at 1.8 Hz, phone handling spikes, gaps, proximity/lux for mat).
+
+Must-pass scenario tests (each for CHEST, TROUSER, MAT where meaningful, and CAMERA via synthetic landmarks):
+1. 2, 3 and 4 rakat prayers at fast (20 s/rakat), normal (35 s) and slow Taraweeh (70 s) tempo → exact count, every rakat HIGH (MEDIUM allowed for trouser Ruku).
+2. Final Tashahhud of 60 s then stop → no extra rakat; Tashahhud state held.
+3. Negatives → ZERO rakats: 10 min walking with phone in pocket; sitting down on a chair and standing up 10×; bending to pick up an object 10× (single bend); tying shoes (crouch 20 s); waving a hand over the mat 20×; room light switched off/on 5×; phone taken out of pocket, used, put back 5×; lying down on a sofa.
+4. Two quick bends < 8 s apart → 0 rakats. Single sajda (Sujood al-Tilawah) then stand → 0 rakats, no missed-sujood warning.
+5. Ruku → only 1 sajda → stand → 0 rakats + missed-sujood warning (existing behaviour preserved).
+6. Sensor gap of 1.5 s mid-Jalsa → freezeOnGap, confidence UNCERTAIN, no rakat invented across the gap.
+7. No gyroscope / no rotation vector → still counts the 4-rakat normal-tempo prayer (chest + trouser) with MEDIUM or better; no barometer → same results as with barometer (barometer must never be required).
+8. Pocket rotated 90° about the thigh/chest axis after calibration → quick re-anchor recovers, counts correctly.
+9. Phone propped with 15° roll in camera mode → Ruku/Sajda still classified (de-rotation works).
+10. Hot path: processing one 50 Hz frame allocates no new objects after warm-up (assert by reusing instances; at least verify no list/string creation in `FusionEngine.step` by code review comment + a micro benchmark test that 1 hour of frames runs in < 2 s on JVM).
+
+Replay acceptance (tools/replay, run when recordings exist in `tools/replay/recordings/phone/`; skip gracefully if none): exact-session accuracy >= 95%, false rakats = 0 on negative recordings, Sajda recall >= 98%, Sajda precision >= 98%.
+
+Regression: all existing tests must keep passing with `DetectionEngineVersion.LEGACY` (currently: core-detection 33, core-prayer 22, core-data 20, composeApp 100, tools/replay 5, wearApp 21). If a legacy test conflicts with V3 by design (e.g. it asserts JALSA is produced from a sajda count in mat mode), keep it running against LEGACY and add the V3 counterpart instead of deleting it.
+
+Run and report results of:
+- `./gradlew :shared:core-detection:jvmTest :shared:core-prayer:jvmTest`
+- `./gradlew test` (covers `:shared:core-data`, which has no jvm target, through its Android host tests)
+- `./gradlew :composeApp:testDebugUnitTest`
+- `./gradlew :tools:replay:test`
+- `./gradlew :wearApp:testDebugUnitTest`
+- `./gradlew :app:assembleDebug -PbundleModel=true`
+- `./gradlew :composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64` (state clearly if you cannot run this on Linux)
+
+====================================================================
+PART E — DELIVERY RULES
+====================================================================
+- Do the work in this order and keep the app building after each: (1) B1–B3 + gap wiring, (2) B4–B6, (3) B7 pocket + mat, (4) B8 calibration, (5) B9 state machine + session wiring, (6) B7 camera, (7) B10 UI, (8) B11 recorder/replay, (9) B12 iOS.
+- `:shared:*` modules stay pure Kotlin stdlib. No new third-party dependencies anywhere except what is already in `gradle/libs.versions.toml`.
+- Every new public class gets a short KDoc stating units (deg, m, m/s², rad/s, ms) and frame (device / world / body).
+- Do not change prayer catalog, history storage format (except adding optional confidence fields with defaults), Wear OS code, or onboarding.
+- At the end: list every file added/changed with one line each, the final `FusionConfig` values, the test results with counts, and anything you could not verify. Add a dated entry to `HANDOFF.md` ("Detection V3 multi-sensor fusion") and update `MEMORY.md` with the new architecture and the camera confidence value.
