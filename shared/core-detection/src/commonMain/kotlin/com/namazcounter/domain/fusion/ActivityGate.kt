@@ -100,6 +100,7 @@ class ActivityGate(
 
     // Latched walking hold & blocking timers
     private var lastWalkTriggerMs: Long = Long.MIN_VALUE
+    private var lastWalkReasonBit: Int = ActivityGateReason.WALK_CADENCE_ACF
     private var notEnclosedSinceMs: Long = Long.MIN_VALUE
     private var blockingSinceMs: Long = Long.MIN_VALUE
     private var pocketBaselineLux: Float = 8f
@@ -154,6 +155,7 @@ class ActivityGate(
         status.stepsInWindow = recentSteps
         if (recentSteps >= config.walkSteps) {
             lastWalkTriggerMs = nowMs
+            lastWalkReasonBit = ActivityGateReason.WALK_STEP_DETECTOR
             reasons = reasons or ActivityGateReason.WALK_STEP_DETECTOR
         }
 
@@ -177,6 +179,7 @@ class ActivityGate(
             status.cadencePeakAcf = peakAcf
             if (peakAcf > config.cadenceAcfMin) {
                 lastWalkTriggerMs = nowMs
+                lastWalkReasonBit = ActivityGateReason.WALK_CADENCE_ACF
                 reasons = reasons or ActivityGateReason.WALK_CADENCE_ACF
             }
         }
@@ -185,7 +188,7 @@ class ActivityGate(
             lastWalkTriggerMs != Long.MIN_VALUE &&
             (nowMs - lastWalkTriggerMs) < config.walkReleaseMs
         if (isWalking && (reasons and (ActivityGateReason.WALK_STEP_DETECTOR or ActivityGateReason.WALK_CADENCE_ACF)) == 0) {
-            reasons = reasons or ActivityGateReason.WALK_CADENCE_ACF
+            reasons = reasons or lastWalkReasonBit
         }
 
         // 2. Pocket enclosure evaluation (only when prox or light hardware is actually present)
@@ -358,6 +361,7 @@ class ActivityGate(
         stepHead = 0
         stepCount = 0
         lastWalkTriggerMs = Long.MIN_VALUE
+        lastWalkReasonBit = ActivityGateReason.WALK_CADENCE_ACF
         notEnclosedSinceMs = Long.MIN_VALUE
         blockingSinceMs = Long.MIN_VALUE
         status.reset()

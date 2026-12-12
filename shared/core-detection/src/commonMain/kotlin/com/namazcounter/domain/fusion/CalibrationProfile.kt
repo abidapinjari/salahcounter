@@ -192,21 +192,21 @@ data class CalibrationProfile(
                     "rq" -> rQuat = decodeQuat(value)
                     "sq" -> sQuat = decodeQuat(value)
                     "jq" -> jQuat = decodeQuat(value)
-                    "qf" -> qf = value.toFloatOrNull()
-                    "rf" -> rf = value.toFloatOrNull()
-                    "sf" -> sf = value.toFloatOrNull()
-                    "jf" -> jf = value.toFloatOrNull()
-                    "qh" -> qh = value.toFloatOrNull()
-                    "rh" -> rh = value.toFloatOrNull()
-                    "sh" -> sh = value.toFloatOrNull()
-                    "jh" -> jh = value.toFloatOrNull()
-                    "qfs" -> qfs = value.toFloatOrNull()
-                    "rfs" -> rfs = value.toFloatOrNull()
-                    "sfs" -> sfs = value.toFloatOrNull()
-                    "jfs" -> jfs = value.toFloatOrNull()
-                    "hs" -> hs = value.toFloatOrNull()
-                    "lux" -> lux = value.toFloatOrNull()
-                    "hip" -> hip = value.toFloatOrNull()
+                    "qf" -> qf = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "rf" -> rf = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "sf" -> sf = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "jf" -> jf = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "qh" -> qh = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "rh" -> rh = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "sh" -> sh = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "jh" -> jh = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "qfs" -> qfs = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "rfs" -> rfs = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "sfs" -> sfs = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "jfs" -> jfs = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "hs" -> hs = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "lux" -> lux = value.toFloatOrNull()?.takeIf { it.isFinite() }
+                    "hip" -> hip = value.toFloatOrNull()?.takeIf { it.isFinite() }
                 }
             }
             val resolvedMode = mode ?: return null
@@ -245,10 +245,10 @@ data class CalibrationProfile(
             if (s.isBlank()) return null
             val p = s.split(',')
             if (p.size != 4) return null
-            val x = p[0].toFloatOrNull() ?: return null
-            val y = p[1].toFloatOrNull() ?: return null
-            val z = p[2].toFloatOrNull() ?: return null
-            val w = p[3].toFloatOrNull() ?: return null
+            val x = p[0].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+            val y = p[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+            val z = p[2].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+            val w = p[3].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
             return Quat(x, y, z, w).normalized()
         }
 
@@ -468,7 +468,8 @@ class CalibrationWizardController(
 
         val flatOk = currentStep != CalibrationStep.PLACE_FLAT ||
             !frame.hasGravity || frame.gz >= config.matFlatMinGravityZ
-        val isStill = flatOk && gyroMag < config.stillGyro && linMag < config.stillLin
+        val cameraPoseOk = currentStep != CalibrationStep.CAMERA_STAND || cameraStandingHipY != null
+        val isStill = flatOk && cameraPoseOk && gyroMag < config.stillGyro && linMag < config.stillLin
 
         if (!isStill) {
             // Require continuous stillness for hold
@@ -645,9 +646,7 @@ class CalibrationWizardController(
                 if (mode == TrackingMode.POCKET_CHEST) {
                     orientation.setHingeFromBowAnchor(avgQuat)
                 }
-                capturedRukuFlex = abs(avgFlex).coerceAtLeast(
-                    if (mode == TrackingMode.POCKET_CHEST) 45f else 10f
-                )
+                capturedRukuFlex = abs(avgFlex)
                 capturedRukuH = avgHeight
                 capturedRukuSigma = flexSigma
             }

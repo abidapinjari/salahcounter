@@ -1694,7 +1694,7 @@ private fun SessionScreen(
 
     // Immediate non-visual haptic confirmation, lock-screen notification updates, and history saving.
     // Wired directly to PrayerSession.onEvent so everything fires synchronously even while screen is locked!
-    DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp, taraweehSetNumber) {
+    DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp, taraweehSetNumber, isV3) {
         session.onEvent = { event ->
             when (event) {
                 is SessionEvent.PostureChanged -> {
@@ -1907,7 +1907,7 @@ private fun SessionScreen(
         val isWalking = fs.activityState == ActivityState.WALKING
         val isNotInPlace = fs.activityState == ActivityState.NOT_IN_PLACE
         val enclosed = if (trackingMode.isPocket) {
-            !isNotInPlace && (pocketDet.isInPocket || fs.sensorQuality >= 0.55f)
+            !isNotInPlace && pocketDet.isInPocket
         } else {
             false
         }
@@ -1945,7 +1945,7 @@ private fun SessionScreen(
             }
             if (projected.isPhoneEnclosed != lastLoggedPocketIn) {
                 lastLoggedPocketIn = projected.isPhoneEnclosed
-                debugLogs = debugLogBuffer.add("POCKET", projected.pocketDetection.summary, fs.timestampMs)
+                debugLogs = debugLogBuffer.add("POCKET", projected.pocketDetection.summary, currentTimeMillis())
             }
             if (!wizardActive) {
                 session.onFusionResult(fs)
@@ -1957,7 +1957,7 @@ private fun SessionScreen(
                 !showSensorDebug &&
                 projected.isCalibrated &&
                 projected.isPhoneEnclosed &&
-                (fs.timestampMs - manuallyUnlockedAt > 8000L)
+                (currentTimeMillis() - manuallyUnlockedAt > 8000L)
             ) {
                 pocketShieldActive = true
             }
@@ -2157,11 +2157,15 @@ private fun SessionScreen(
                 val targetFrame = updatedTrack.lockedFrame
                 if (isV3) {
                     val g = latestSnapshotRef[0]?.gravity
-                    val gx = g?.x ?: 0f
+                    // Mirror gravity X on front camera so de-rotation matches horizontally mirrored landmarks
+                    val rawGx = g?.x ?: 0f
+                    val gx = if (front) -rawGx else rawGx
                     val gy = g?.y ?: 9.81f
                     val gz = g?.z ?: 0f
-                    if (wizardActive && targetFrame != null) {
-                        val prog = fusionHost.withEngine { it.stepCameraCalibration(targetFrame, gx, gy, gz) }
+                    if (wizardActive) {
+                        val prog = fusionHost.withEngine {
+                            it.stepCameraCalibration(targetFrame, gx, gy, gz, timestampMs = now)
+                        }
                         if (prog != null) {
                             wizardProgress = prog
                             val done = prog.completedProfile

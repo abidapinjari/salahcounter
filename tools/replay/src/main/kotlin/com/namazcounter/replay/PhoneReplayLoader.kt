@@ -118,10 +118,10 @@ object PhoneReplayLoader {
             }
 
             val sensorType = parseRawSensorType(typeStr) ?: continue
-            val v0 = cols.getOrNull(2)?.trim()?.toFloatOrNull() ?: 0f
-            val v1 = cols.getOrNull(3)?.trim()?.toFloatOrNull() ?: 0f
-            val v2 = cols.getOrNull(4)?.trim()?.toFloatOrNull() ?: 0f
-            val v3 = cols.getOrNull(5)?.trim()?.toFloatOrNull() ?: 0f
+            val v0 = cols.getOrNull(2)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+            val v1 = cols.getOrNull(3)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+            val v2 = cols.getOrNull(4)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+            val v3 = cols.getOrNull(5)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
             val acc = cols.getOrNull(6)?.trim()?.toIntOrNull() ?: 3
             events.add(
                 PhoneReplayRawRow(
@@ -134,6 +134,20 @@ object PhoneReplayLoader {
                     accuracy = acc,
                 )
             )
+        }
+
+        if (events.size > 1) {
+            var sorted = true
+            for (i in 1 until events.size) {
+                if (events[i].timestampNanos < events[i - 1].timestampNanos) {
+                    sorted = false
+                    break
+                }
+            }
+            if (!sorted) events.sortBy { it.timestampNanos }
+        }
+        if (markers.size > 1) {
+            markers.sortBy { it.timestampMs }
         }
 
         return events to markers

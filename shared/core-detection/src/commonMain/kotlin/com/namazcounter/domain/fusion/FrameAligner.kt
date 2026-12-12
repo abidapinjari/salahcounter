@@ -440,8 +440,14 @@ class FrameAligner(
             val isPaceEvent = if (paceSource == null) {
                 primaryClockSource = event.type
                 true
+            } else if (event.type == paceSource) {
+                true
+            } else if (lastMotionTickNs != Long.MIN_VALUE && (tsNs - lastMotionTickNs) > config.frameGapFreezeMs * 1_000_000L) {
+                // Primary motion channel stalled permanently — fail over to this active motion channel
+                primaryClockSource = event.type
+                true
             } else {
-                event.type == paceSource || (lastMotionTickNs != Long.MIN_VALUE && (tsNs - lastMotionTickNs) > config.frameGapFreezeMs * 1_000_000L)
+                false
             }
             if (isPaceEvent) {
                 val gapStatus = gapDetector.onSample(tsMs)

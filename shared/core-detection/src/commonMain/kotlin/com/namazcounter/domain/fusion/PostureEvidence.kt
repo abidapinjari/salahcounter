@@ -114,6 +114,7 @@ class PostureEvidenceEvaluator(
 
     // Prayer mat optical shadow hysteresis & floor impulse tracking
     private var matShadowActive: Boolean = false
+    private var matShadowConfirmedByImpulse: Boolean = false
     private var lastFloorImpulseMs: Long = Long.MIN_VALUE
     private var prevMatLux: Float = -1f
     private var matStepDropSuspected: Boolean = false
@@ -186,13 +187,15 @@ class PostureEvidenceEvaluator(
         // Disambiguate Jalsa vs Qiyam by height + path context:
         // Upright torso (flex < 35 deg) after Sajda stays Jalsa until standing height is actually recovered.
         if (comingFromSajda) {
-            val stoodUpHeightOk = !useHeight || h >= -0.22f
-            if (!stoodUpHeightOk) {
-                lQiyam *= 0.10f
-                lJalsa *= 1.35f
-            } else if (h >= -0.18f) {
-                lJalsa *= 0.18f
-                lQiyam *= 1.25f
+            if (useHeight) {
+                val stoodUpHeightOk = h >= -0.22f
+                if (!stoodUpHeightOk) {
+                    lQiyam *= 0.10f
+                    lJalsa *= 1.35f
+                } else if (h >= -0.18f) {
+                    lJalsa *= 0.18f
+                    lQiyam *= 1.25f
+                }
             }
         } else {
             // Standing/before Sajda: upright at near-zero height is Qiyam, not Jalsa
@@ -316,20 +319,33 @@ class PostureEvidenceEvaluator(
             val enterThresh = roomLux * config.matShadowEnter
             val exitThresh = roomLux * config.matShadowExit
             val singleStepDrop = prevMatLux > exitThresh && lux < (roomLux * 0.12f)
-            if (singleStepDrop && !proxNear) {
+            if (singleStepDrop && !proxNear && !recentFloorImpulse) {
                 matStepDropSuspected = true
             }
             if (lux >= exitThresh) {
                 matShadowActive = false
+                matShadowConfirmedByImpulse = false
                 matStepDropSuspected = false
-            } else if (!matShadowActive && lux < enterThresh) {
-                if (!matStepDropSuspected || proxNear) {
+            } else {
+                if (recentFloorImpulse && lux < enterThresh) {
+                    // A genuine floor impulse right alongside a rapid lux drop disproves a wall light switch
+                    // (head shadow often precedes the knee/forehead mat impact by 20-400 ms).
+                    matStepDropSuspected = false
                     matShadowActive = true
+                    matShadowConfirmedByImpulse = true
+                } else if (!matShadowActive && lux < enterThresh) {
+                    if (!matStepDropSuspected || proxNear) {
+                        matShadowActive = true
+                        if (recentFloorImpulse) {
+                            matShadowConfirmedByImpulse = true
+                        }
+                    }
                 }
             }
             prevMatLux = lux
         } else {
             matShadowActive = false
+            matShadowConfirmedByImpulse = false
             matStepDropSuspected = false
         }
 
@@ -355,15 +371,17 @@ class PostureEvidenceEvaluator(
             pSajda = 0.90f
             conf = if (recentFloorImpulse) 0.94f else 0.85f
         } else if (matShadowActive && !matStepDropSuspected) {
-            // Optical shadow without proximity: require floor impulse when proximity exists and reads far,
-            // so turning off a room light cannot fabricate Sajda!
-            if (frame.hasProximity && !recentFloorImpulse) {
+            // Optical shadow without proximity: require floor impulse corroboration on entry
+            // (latched while the shadow stays active so 3-5 s Sajda holds never drop out at 1.2 s)
+            // when proximity exists and reads far, so turning off a room light cannot fabricate Sajda!
+            val floorCorroborated = recentFloorImpulse || matShadowConfirmedByImpulse
+            if (frame.hasProximity && !floorCorroborated) {
                 pSajda = 0.40f
                 conf = 0.35f
                 reasons = reasons or EvidenceReason.MAT_LIGHT_SWITCH_REJECTED
             } else {
-                pSajda = if (recentFloorImpulse) 0.88f else 0.80f
-                conf = if (recentFloorImpulse) 0.88f else 0.76f
+                pSajda = if (floorCorroborated) 0.88f else 0.80f
+                conf = if (floorCorroborated) 0.88f else 0.76f
             }
         } else {
             pSajda = 0f
@@ -405,7 +423,7 @@ class PostureEvidenceEvaluator(
         reasons: Int,
     ) {
         val sum = lQiyam + lRuku + lSajda + lJalsa + lTransition + lUnknown
-        if (sum <= 1e-6f) {
+        if (!sum.isFinite() || sum <= 1e-6f) {
             belief.reset()
             belief.observedMask = observedMask
             belief.reasonBits = reasons
@@ -462,6 +480,7 @@ class PostureEvidenceEvaluator(
     fun reset() {
         trouserRukuHoldMs = 0L
         matShadowActive = false
+        matShadowConfirmedByImpulse = false
         lastFloorImpulseMs = Long.MIN_VALUE
         prevMatLux = -1f
         matStepDropSuspected = false

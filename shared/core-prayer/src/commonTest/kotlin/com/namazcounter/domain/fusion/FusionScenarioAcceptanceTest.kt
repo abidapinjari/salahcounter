@@ -404,6 +404,70 @@ class FusionScenarioAcceptanceTest {
         )
     }
 
+    // Regression: Zuhr/Asr/Isha where Rakats 1-2 have long Qiyam recitation (90s) and Rakats 3-4 are Fatiha-only (20s)
+    @Test
+    fun regression_longQiyamFirstTwoRakatsFollowedByShortFatihaRakatsCountsAllFour() {
+        for (mode in listOf(TrackingMode.POCKET_CHEST, TrackingMode.POCKET_TROUSER)) {
+            val gen = SyntheticPrayerGenerator(seed = 1101L)
+            val engine = FusionEngine(mode)
+            val wps = mutableListOf(gen.waypointFor(mode, "QIYAM", 2_000L, 200L))
+            // Rakats 1-2: 90s each (long Surah recitation in Qiyam)
+            repeat(2) {
+                wps.add(gen.waypointFor(mode, "QIYAM", 65_000L, 1_000L))
+                wps.add(gen.waypointFor(mode, "RUKU", 4_000L, 1_100L))
+                wps.add(gen.waypointFor(mode, "ITIDAL", 2_500L, 1_100L))
+                wps.add(gen.waypointFor(mode, "SAJDA", 4_500L, 1_200L))
+                wps.add(gen.waypointFor(mode, "JALSA", 2_500L, 1_000L))
+                wps.add(gen.waypointFor(mode, "SAJDA", 4_500L, 1_000L))
+                wps.add(gen.waypointFor(mode, "QIYAM", 2_000L, 1_200L))
+            }
+            // Rakats 3-4: 20s each (Fatiha only)
+            repeat(2) { idx ->
+                wps.add(gen.waypointFor(mode, "QIYAM", 5_500L, 800L))
+                wps.add(gen.waypointFor(mode, "RUKU", 2_200L, 900L))
+                wps.add(gen.waypointFor(mode, "ITIDAL", 1_500L, 900L))
+                wps.add(gen.waypointFor(mode, "SAJDA", 2_400L, 900L))
+                wps.add(gen.waypointFor(mode, "JALSA", 1_500L, 800L))
+                wps.add(gen.waypointFor(mode, "SAJDA", 2_400L, 800L))
+                if (idx == 0) {
+                    wps.add(gen.waypointFor(mode, "QIYAM", 1_500L, 900L))
+                } else {
+                    wps.add(gen.waypointFor(mode, "JALSA", 6_000L, 800L))
+                }
+            }
+            gen.streamWaypoints(mode, wps, engine)
+            assertEquals(
+                4,
+                engine.stateMachine.completedRakats,
+                "Mode=$mode must count all 4 rakats when Rakats 1-2 are 90s and Rakats 3-4 are 20s",
+            )
+        }
+    }
+
+    // Regression: Prayer mat 1-2 Hz light sensor (instant lux drop) WITH real floor impulse must still count Sajda
+    @Test
+    fun regression_prayerMatInstantLuxDropWithFloorImpulseCountsRakats() {
+        val gen = SyntheticPrayerGenerator(seed = 1102L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        val wps = mutableListOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 200L, proxNear = false, lightLux = 150f)
+        )
+        repeat(2) {
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 8_000L, 200L, proxNear = false, lightLux = 150f))
+            // Instant 20ms lux drop (simulating slow 1-2 Hz light sensor) paired with real floor impulse (0.35 m/s^2)
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 3_000L, 20L, proxNear = false, lightLux = 10f, floorImpulseMps2 = 0.35f))
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_200L, 20L, proxNear = false, lightLux = 150f))
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 3_000L, 20L, proxNear = false, lightLux = 10f, floorImpulseMps2 = 0.35f))
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 4_000L, 20L, proxNear = false, lightLux = 150f))
+        }
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine)
+        assertEquals(
+            2,
+            engine.stateMachine.completedRakats,
+            "Slow-sampled lux drop accompanied by floor impulse must count both rakats on Prayer Mat",
+        )
+    }
+
     private fun runSyntheticCameraPrayer(
         gen: SyntheticPrayerGenerator,
         engine: FusionEngine,

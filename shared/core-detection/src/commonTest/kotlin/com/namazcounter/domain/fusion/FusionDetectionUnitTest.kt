@@ -244,6 +244,196 @@ class FusionDetectionUnitTest {
         assertTrue(belief.pSajda >= 0.70f, "Rolled Sajda should have pSajda >= 0.70, got ${belief.pSajda}")
     }
 
+    @Test
+    fun frameAlignerFailsOverWhenPrimaryChannelStallsPermanently() {
+        val aligner = FrameAligner(FusionConfig.DEFAULT)
+        val ev = RawSensorEvent()
+        val postFailoverTs = mutableListOf<Long>()
+        var postFailoverGaps = 0
+
+        // Start with GAME_ROTATION_VECTOR + ACCEL both at 50 Hz for 400 ms
+        for (i in 0..20) {
+            val tNs = (1_000L + i * 20L) * 1_000_000L
+            ev.set(RawSensorType.ACCEL, 0f, 9.80665f, 0f, 0f, tNs, 3)
+            aligner.onEvent(ev) {}
+            ev.set(RawSensorType.GAME_ROTATION_VECTOR, 0f, 0f, 0f, 1f, tNs, 3)
+            aligner.onEvent(ev) {}
+        }
+
+        // Now GAME_ROTATION_VECTOR stalls permanently; only ACCEL continues at 50 Hz for 3 seconds
+        for (i in 21..170) {
+            val tMs = 1_000L + i * 20L
+            ev.set(RawSensorType.ACCEL, 0f, 9.80665f, 0f, 0f, tMs * 1_000_000L, 3)
+            aligner.onEvent(ev) { f ->
+                if (f.timestampMs >= 2_600L) {
+                    postFailoverTs.add(f.timestampMs)
+                    if (f.gapDetected) postFailoverGaps += 1
+                }
+            }
+        }
+        assertTrue(postFailoverTs.size >= 80, "Expected 50 Hz failover after primary stall, got ${postFailoverTs.size}")
+        assertEquals(0, postFailoverGaps, "Must not keep thrashing gapDetected after primary failover")
+    }
+
+    @Test
+    fun verticalKinematicsCapsBarometerInfluenceAndIgnoresClosingFrameJitter() {
+        val kin = VerticalKinematics(FusionConfig.DEFAULT)
+        val orient = OrientationEstimator(FusionConfig.DEFAULT)
+        val frame = FusedFrame().apply {
+            hasRotationVector = true; isGameRotationVector = true; rotVecAgeMs = 0L
+            qx = 0f; qy = 0f; qz = 0f; qw = 1f
+            hasGravity = true; gx = 0f; gy = 0f; gz = 9.80665f; gravityAgeMs = 0L
+            hasLinearAccel = true; linAccelAgeMs = 0L
+            hasGyro = true; gyroAgeMs = 0L
+            hasPressure = true; pressureHpa = 1013.25f; pressureAgeMs = 0L
+        }
+
+        // Hold completely still for 25 seconds while barometer drifts +0.18 hPa (~ -1.5 m pressure drop)
+        var tMs = 1_000L
+        repeat(1_250) { idx ->
+            frame.timestampMs = tMs
+            // Fresh 1 Hz barometer reading drifts gently by 0.000144 hPa/frame (std stays low)
+            if (idx % 50 == 0) {
+                frame.pressureHpa = 1013.25f + (idx / 50) * 0.0072f
+                frame.pressureAgeMs = 0L
+            } else {
+                frame.pressureAgeMs = (idx % 50) * 20L
+            }
+            orient.step(frame)
+            kin.step(frame, orient)
+            tMs += 20L
+        }
+        // Pure ZUPT height is 0.0 m; with baroBlendMax = 0.10 and baroHeightM ~ -1.5 m, height must stay >= -0.20 m
+        assertTrue(
+            kin.state.heightRelQiyamM >= -0.22f,
+            "Barometer weight must stay <= baroBlendMax (0.10), got height=${kin.state.heightRelQiyamM}"
+        )
+
+        // Reset and verify closing-frame timestamp jitter (80 ms gap on closing frame) does not blow up deltaH
+        kin.reset()
+        frame.hasPressure = false
+        val durationSec = 1.2f
+        val targetDisp = -0.85f
+        tMs = 1_000L
+        repeat(10) {
+            frame.timestampMs = tMs; frame.linDevZ = 0f; frame.linWorldZ = 0f
+            orient.step(frame); kin.step(frame, orient); tMs += 20L
+        }
+        for (i in 0..60) {
+            val u = (i * 0.02f / durationSec).coerceIn(0f, 1f)
+            val a = targetDisp * (60f * u - 180f * u * u + 120f * u * u * u) / (durationSec * durationSec)
+            frame.timestampMs = tMs; frame.linDevZ = a; frame.linWorldZ = a
+            orient.step(frame); kin.step(frame, orient); tMs += 20L
+        }
+        // 19 still frames at 20 ms, then a 100 ms closing jitter frame
+        repeat(19) {
+            frame.timestampMs = tMs; frame.linDevZ = 0f; frame.linWorldZ = 0f
+            orient.step(frame); kin.step(frame, orient); tMs += 20L
+        }
+        tMs += 100L
+        frame.timestampMs = tMs; frame.linDevZ = 0f; frame.linWorldZ = 0f
+        orient.step(frame); kin.step(frame, orient)
+        assertTrue(
+            kin.state.heightRelQiyamM in -1.05f..-0.65f,
+            "Closing-frame jitter must not distort ZUPT displacement (~ -0.85 m), got ${kin.state.heightRelQiyamM}"
+        )
+    }
+
+    @Test
+    fun cameraPoseV3OccludedLandmarkDoesNotPoisonOneEuroFilter() {
+        val cam = CameraPoseEvidenceEvaluator(FusionConfig.DEFAULT)
+        fun standingPose(tsMs: Long, occludeNose: Boolean = false): PoseFrame {
+            val lms = MutableList(PoseIndex.COUNT) { Landmark(0.5f, 0.5f, 0f, 0.95f) }
+            lms[PoseIndex.NOSE] = if (occludeNose) Landmark(0.99f, 0.99f, 0f, 0.05f) else Landmark(0.50f, 0.22f, 0f, 0.95f)
+            lms[PoseIndex.LEFT_SHOULDER] = Landmark(0.47f, 0.30f, 0f, 0.95f)
+            lms[PoseIndex.RIGHT_SHOULDER] = Landmark(0.53f, 0.30f, 0f, 0.95f)
+            lms[PoseIndex.LEFT_HIP] = Landmark(0.47f, 0.54f, 0f, 0.95f)
+            lms[PoseIndex.RIGHT_HIP] = Landmark(0.53f, 0.54f, 0f, 0.95f)
+            lms[PoseIndex.LEFT_KNEE] = Landmark(0.47f, 0.72f, 0f, 0.95f)
+            lms[PoseIndex.RIGHT_KNEE] = Landmark(0.53f, 0.72f, 0f, 0.95f)
+            lms[PoseIndex.LEFT_ANKLE] = Landmark(0.47f, 0.90f, 0f, 0.95f)
+            lms[PoseIndex.RIGHT_ANKLE] = Landmark(0.53f, 0.90f, 0f, 0.95f)
+            return PoseFrame(lms, tsMs)
+        }
+        var t = 100L
+        repeat(15) {
+            cam.evaluate(standingPose(t, occludeNose = false), 0f, 9.80665f, 0f)
+            t += 33L
+        }
+        // Inject 10 occluded nose frames jumping to bottom-right corner with visibility 0.05
+        repeat(10) {
+            cam.evaluate(standingPose(t, occludeNose = true), 0f, 9.80665f, 0f)
+            t += 33L
+        }
+        // First visible frame back must stay cleanly in QIYAM without One-Euro lag from (0.99, 0.99)
+        val b = cam.evaluate(standingPose(t, occludeNose = false), 0f, 9.80665f, 0f)
+        assertTrue(b.pQiyam >= 0.70f, "Occluded landmark must not poison One-Euro filter, pQiyam=${b.pQiyam}")
+        assertNotNull(cam.lastHipDown)
+    }
+
+    @Test
+    fun calibrationProfileRejectsNaNDecodeAndEmptyCameraRoom() {
+        val corrupted = "v=1;mode=POCKET_CHEST;user=1;ts=100;qq=NaN,0,0,1;rf=NaN;sf=Infinity;hs=NaN"
+        val decoded = CalibrationProfile.decodeFromString(corrupted)
+        assertNotNull(decoded)
+        assertTrue(decoded.rukuFlexDeg.isFinite())
+        assertTrue(decoded.sajdaFlexDeg.isFinite())
+        assertTrue(decoded.heightSigmaM.isFinite())
+        assertTrue(decoded.qiyamQuat.w.isFinite())
+
+        // Empty camera room (cameraStandingHipY == null) must never advance CAMERA_STAND stillness
+        val wizard = CalibrationWizardController(TrackingMode.CAMERA)
+        val orient = OrientationEstimator(FusionConfig.DEFAULT)
+        val kin = VerticalKinematics(FusionConfig.DEFAULT)
+        val frame = FusedFrame().apply {
+            hasGravity = true; gx = 0f; gy = 9.80665f; gz = 0f; gravityAgeMs = 0L
+        }
+        var lastProg = wizard.step(frame, orient, kin, cameraStandingHipY = null)
+        for (i in 1..150) {
+            frame.timestampMs = i * 20L
+            lastProg = wizard.step(frame, orient, kin, cameraStandingHipY = null)
+        }
+        assertEquals(null, lastProg.completedProfile, "Empty camera room must not complete calibration")
+        assertFalse(lastProg.isStill, "Empty camera room must not report stillness")
+        assertEquals(0f, lastProg.progress, "Progress must remain 0 when no person is in frame")
+    }
+
+    @Test
+    fun postureEvidenceChestWithoutLinearAccelDoesNotCrushJalsa() {
+        val ev = PostureEvidenceEvaluator(FusionConfig.DEFAULT)
+        val anchors = OnlineAnchorAdapter(FusionConfig.DEFAULT).apply {
+            loadProfile(CalibrationProfile.defaultFor(TrackingMode.POCKET_CHEST))
+        }
+        val frame = FusedFrame().apply {
+            timestampMs = 1_000L
+            hasRotationVector = true; isGameRotationVector = true; rotVecAgeMs = 0L
+            hasGravity = true; gravityAgeMs = 0L
+            hasLinearAccel = false // degraded device without linear accel
+            hasGyro = true; gyroAgeMs = 0L
+        }
+        val angles = BodyAngles().apply {
+            flexionDeg = 12f
+            lateralDeg = 0f
+            twistDeg = 0f
+            quality = OrientationQuality.HIGH
+        }
+        val kin = VerticalKinematicsState().apply {
+            heightRelQiyamM = 0f
+        }
+        val belief = ev.evaluate(
+            mode = TrackingMode.POCKET_CHEST,
+            frame = frame,
+            angles = angles,
+            kinematics = kin,
+            anchors = anchors,
+            comingFromSajda = true,
+        )
+        assertTrue(
+            belief.pJalsa >= 0.35f,
+            "Without linear accel, comingFromSajda must not crush JALSA into QIYAM (pJalsa=${belief.pJalsa}, pQiyam=${belief.pQiyam})"
+        )
+    }
+
     private fun mulQuat(a: Quat, b: Quat): Quat = Quat(
         x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,

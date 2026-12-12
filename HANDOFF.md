@@ -4,8 +4,8 @@
 - **Repository / Git**: Branch `main`, remote `origin` (`git@github.com:abidapinjari/salahcounter.git`) configured with `~/.ssh/salahcounter`.
 - **Working Tree State**: Clean after initial commit and push to `origin/main`.
 - **Architecture Summary**:
-  - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **38/38** tests) including Detection V3 (`FusionConfig`, `RawSensorEvent`, `FrameAligner`, `OrientationEstimator`, `VerticalKinematics`, `ActivityGate`, `CalibrationProfile`, `PostureEvidence`, `CameraPoseV3`).
-  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, `PrayerRecognitionEngine`, and Detection V3 `PrayerStateMachine` + `FusionEngine` (`com.namazcounter.core.prayer`, **32/32** tests).
+  - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **43/43** tests) including Detection V3 (`FusionConfig`, `RawSensorEvent`, `FrameAligner`, `OrientationEstimator`, `VerticalKinematics`, `ActivityGate`, `CalibrationProfile`, `PostureEvidence`, `CameraPoseV3`).
+  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, `PrayerRecognitionEngine`, and Detection V3 `PrayerStateMachine` + `FusionEngine` (`com.namazcounter.core.prayer`, **34/34** tests).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
   - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**100/100** host tests).
   - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,736 B / 3.26 MB** release AAB, **21/21** tests; untouched by Detection V3).
@@ -14,9 +14,9 @@
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
-- **Unit & Replay Tests (`--rerun-tasks`)**: **218 / 218 PASSED** (`0` fail, `0` err, `0` skip):
-  - `:shared:core-detection:jvmTest`: **38 / 38** (33 legacy + 5 V3 unit test suites/cases)
-  - `:shared:core-prayer:jvmTest`: **32 / 32** (22 legacy + 10 V3 acceptance/benchmark tests)
+- **Unit & Replay Tests (`--rerun-tasks`)**: **225 / 225 PASSED** (`0` fail, `0` err, `0` skip):
+  - `:shared:core-detection:jvmTest`: **43 / 43** (33 legacy + 10 V3 unit & regression tests)
+  - `:shared:core-prayer:jvmTest`: **34 / 34** (22 legacy + 12 V3 acceptance, benchmark & regression tests)
   - `:shared:core-data:testAndroidHostTest`: **20 / 20**
   - `:composeApp:testAndroidHostTest`: **100 / 100**
   - `:tools:replay:test`: **7 / 7** (5 watch + 2 phone replay suites)
@@ -989,4 +989,22 @@
     - `:app:assembleDebug -PbundleModel=true` **PASSED**; `:composeApp:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosArm64` **PASSED**.
     - Pure stdlib invariant (`:shared:core-detection`, `:shared:core-prayer`): **100% pure stdlib**; zero `!!`, zero hot-path allocations, `:wearApp` & `gradle/libs.versions.toml` untouched, merged `:app` debug manifest clean (`INTERNET=false`, `ACCESS_NETWORK_STATE=false`, `HIGH_SAMPLING_RATE_SENSORS=false`, optional `ACTIVITY_RECOGNITION=true`).
     - Pending on physical hardware/macOS: `xcodebuild` Simulator/device build on macOS and physical phone recordings in `tools/replay/recordings/phone/`.
+- **2026-12-11 (Detection V3 Line-by-Line Lead Review & Hardening Pass)**:
+  - **Fusion Core & Kinematics Fixes (`FrameAligner.kt`, `VerticalKinematics.kt`, `ActivityGate.kt`, `CalibrationProfile.kt`, `PostureEvidence.kt`, `CameraPoseV3.kt`)**:
+    - `FrameAligner`: Reassigns `primaryClockSource` on permanent primary-channel stall (`> frameGapFreezeMs`) so the aligner fails over cleanly at 50 Hz instead of thrashing `gapDetected` at 1 Hz.
+    - `VerticalKinematics`: Separated pure inertial `zuptHeightM` from `computeBlendedHeight` (mathematically capping barometer weight to `<= baroBlendMax (0.10)` regardless of hold duration), switched `integrateZuptWindow` to uniform `config.frameStepSec` (eliminating closing-frame jitter amplification), added timestamped fresh-sample barometer ring (`baroTsRing`) strictly bounded to `config.baroWindowMs`, and reset all accumulators in `reset()`.
+    - `ActivityGate`: Preserved `lastWalkReasonBit` (`WALK_STEP_DETECTOR` vs `WALK_CADENCE_ACF`) across the 2.5 s walking release hold.
+    - `CalibrationProfile`: Added `isFinite()` guards to string/quat decoding, required visible `cameraStandingHipY != null` during `CAMERA_STAND` (blocking empty-room calibration), and removed unconditional `45f` floor on `capturedRukuFlex` so unbowed captures fail `validate()`.
+    - `PostureEvidence`: Guarded chest `comingFromSajda` height tie-breaking with `if (useHeight)` so devices without linear accel do not crush `JALSA` into `QIYAM`; latched Prayer Mat `matShadowConfirmedByImpulse` for the full duration of an active optical shadow (preventing 3–5 s shadow-only Sajda holds from expiring after 1.2 s) and allowed a real floor impulse arriving right alongside/after a rapid lux drop to clear `matStepDropSuspected` while keeping wall light switches rejected; added `!sum.isFinite()` guard.
+    - `CameraPoseV3`: Skipped One-Euro filter updates on occluded/non-finite landmarks (damping `dxArr` without poisoning filter state), centered gravity de-rotation around `(0.5f, 0.5f)`, exposed `lastHipDown` for camera calibration, and added `!sum.isFinite()` guard.
+  - **State Machine, Engine, iOS, Compose & Replay Fixes (`PrayerStateMachine.kt`, `FusionEngine.kt`, `PlatformSensors.ios.kt`, `App.kt`, `PhoneReplayLoader.kt`, `PhoneReplayRunner.kt`)**:
+    - `PrayerStateMachine` & `FusionEngine`: Capped `tempoFloorMs` at `15 s` (and mat `tempoMin` at `10 s`) so long-Qiyam Rakats 1–2 (90–180 s) never reject shorter Fatiha-only Rakats 3–4 (18–25 s); synced `lastConfidence = UNCERTAIN` on early-rejection `UNCERTAIN_RAKAT`; fixed Prayer Mat `sajda2OnsetGap` (`+ exitHoldMs`) and reset candidate timers on rejected transitions; used real inter-frame `camDtMs` and nullable `PoseFrame?` in `stepCameraCalibration`.
+    - `PlatformSensors.ios.kt`: Reordered CoreMotion event dispatches before `GAME_ROTATION_VECTOR` (eliminating 20 ms stale channels & blank first frames), replaced wall-clock fallback timestamps with monotonic `NSProcessInfo.processInfo.systemUptime`, added `@Volatile` cross-thread `IosStreamSharedState`, and wired `PhoneDebugRecorder.recordRawEvent`.
+    - `App.kt`: Fixed `projectFusionToSensorStatus` pocket touch-shield lock (`enclosed` no longer triggers on `sensorQuality >= 0.55f` while held in hand), fixed monotonic vs wall-clock 8 s shield re-lock comparison & debug log timestamps, added `isV3` to notification `DisposableEffect` keys, mirrored front-camera `gx` (`if (front) -rawGx else rawGx`), and passed nullable `targetFrame` into `stepCameraCalibration`.
+    - `PhoneReplayLoader` & `PhoneReplayRunner`: Guarded CSV floats with `isFinite()`, sorted out-of-order events/markers, and read `engine.stateMachine.completedRakats` directly.
+  - **Verified Exit Gate**:
+    - **225 / 225 unit & replay tests PASSED (`--rerun-tasks`)**: `:shared:core-detection:jvmTest` **43/43** (+5 regression tests), `:shared:core-prayer:jvmTest` **34/34** (+2 regression tests), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **100/100**, `:tools:replay:test` **7/7**, `:wearApp:testDebugUnitTest` **21/21** (`0` fail, `0` err, `0` skip).
+    - `:app:assembleDebug -PbundleModel=true`, `:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:compileKotlinIosArm64`, and `compile_applet` **ALL PASSED**.
+    - Invariant audit clean: **100% pure Kotlin stdlib** in `:shared:core-detection` & `:shared:core-prayer`, **zero `!!`** in V3 files, **zero** `INTERNET` / `ACCESS_NETWORK_STATE` / `HIGH_SAMPLING_RATE_SENSORS` in merged manifests.
+
 

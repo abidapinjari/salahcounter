@@ -97,7 +97,7 @@ object PhoneReplayRunner {
         }
         engine.stopSession()
 
-        val predicted = engine.stateMachine.output.completedRakats
+        val predicted = engine.stateMachine.completedRakats
         val expected = meta.expectedRakats
         val falseRakats = (predicted - expected).coerceAtLeast(0)
         val missedRakats = (expected - predicted).coerceAtLeast(0)

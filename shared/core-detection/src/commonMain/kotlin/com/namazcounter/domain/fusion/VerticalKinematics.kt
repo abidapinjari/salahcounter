@@ -68,15 +68,17 @@ class VerticalKinematics(
     private var preHead: Int = 0
     private var preCount: Int = 0
 
-    // Circular buffer for 2-second barometer noise std estimation
+    // Circular buffer for 2-second barometer noise std estimation (fresh samples only)
     private val baroBufSize: Int = ((config.baroWindowMs / config.frameStepMs).toInt()).coerceIn(10, 200)
     private val baroRing = FloatArray(baroBufSize)
+    private val baroTsRing = LongArray(baroBufSize)
     private var baroHead: Int = 0
     private var baroCount: Int = 0
     private var baroInitialized: Boolean = false
     private var baroFilteredHpa: Float = 0f
     private var baroRefHpa: Float = 0f
     private var lastBaroAgeMs: Long = Long.MAX_VALUE
+    private var lastBaroSampleTsMs: Long = Long.MIN_VALUE
 
     // Transition segmentation state
     private var inWindow: Boolean = false
@@ -84,6 +86,7 @@ class VerticalKinematics(
     private var winStartMs: Long = 0L
     private var winStillRunMs: Long = 0L
     private var baseHeightM: Float = 0f
+    private var zuptHeightM: Float = 0f
     private var committedHeightM: Float = 0f
     private var previewVel: Float = 0f
     private var previewDisp: Float = 0f
@@ -163,13 +166,13 @@ class VerticalKinematics(
                 winCount = 0
                 winStartMs = frame.timestampMs
                 winStillRunMs = 0L
-                baseHeightM = committedHeightM
+                baseHeightM = zuptHeightM
                 previewVel = 0f
                 previewDisp = 0f
                 // Prepend pre-trigger samples so fast ramps start cleanly from v = 0
                 val startIdx = (preHead - preCount + preBuf.size) % preBuf.size
                 for (i in 0 until preCount) {
-                    appendSample(preBuf[(startIdx + i) % preBuf.size], dtSec)
+                    appendSample(preBuf[(startIdx + i) % preBuf.size], config.frameStepSec)
                 }
                 preCount = 0
                 appendSample(az, dtSec)
@@ -192,12 +195,10 @@ class VerticalKinematics(
                 winCount >= maxWinSamples
 
             if (shouldClose) {
-                val deltaH = integrateZuptWindow(dtSec)
-                committedHeightM = (baseHeightM + deltaH).coerceIn(-1.6f, 0.5f)
-                if (state.baroValid) {
-                    committedHeightM += config.baroBlendMax * (state.baroHeightM - committedHeightM)
-                    committedHeightM = committedHeightM.coerceIn(-1.6f, 0.5f)
-                }
+                // Use uniform frame step so single closing-frame jitter cannot quadratically amplify deltaH
+                val deltaH = integrateZuptWindow(config.frameStepSec)
+                zuptHeightM = (baseHeightM + deltaH).coerceIn(-1.6f, 0.5f)
+                committedHeightM = computeBlendedHeight(zuptHeightM)
                 state.lastTransitionDeltaM = deltaH
                 state.lastTransitionEndMs = frame.timestampMs
                 state.transitionJustClosed = true
@@ -209,11 +210,9 @@ class VerticalKinematics(
             }
         }
 
-        // Gentle barometer complementary pull when still (capped so total influence <= baroBlendMax)
-        if (!inWindow && isStill && state.baroValid) {
-            val perFrameBlend = (config.baroBlendMax * dtSec / config.baroLpfTauSec).coerceIn(0f, 0.01f)
-            committedHeightM = (committedHeightM + perFrameBlend * (state.baroHeightM - committedHeightM))
-                .coerceIn(-1.6f, 0.5f)
+        // Bounded barometer complementary blend (mathematically capped at <= baroBlendMax regardless of hold duration)
+        if (!inWindow) {
+            committedHeightM = computeBlendedHeight(zuptHeightM)
         }
 
         state.inTransitionWindow = inWindow
@@ -225,12 +224,19 @@ class VerticalKinematics(
         return state
     }
 
+    private fun computeBlendedHeight(inertialHeightM: Float): Float {
+        if (!state.baroValid) return inertialHeightM.coerceIn(-1.6f, 0.5f)
+        return (inertialHeightM + config.baroBlendMax * (state.baroHeightM - inertialHeightM))
+            .coerceIn(-1.6f, 0.5f)
+    }
+
     /** Resets height reference to `0.0 m` upon confirmed Qiyam hold (eliminates long-term drift). */
     fun resetHeightToQiyam() {
         inWindow = false
         winCount = 0
         winStillRunMs = 0L
         preCount = 0
+        zuptHeightM = 0f
         committedHeightM = 0f
         baseHeightM = 0f
         previewVel = 0f
@@ -280,7 +286,7 @@ class VerticalKinematics(
     }
 
     private fun updateBarometer(frame: FusedFrame, dtSec: Float) {
-        if (!frame.hasPressure || frame.pressureAgeMs > 1_500L) {
+        if (!frame.hasPressure || frame.pressureAgeMs > 1_500L || !frame.pressureHpa.isFinite()) {
             state.baroValid = false
             return
         }
@@ -294,22 +300,41 @@ class VerticalKinematics(
             baroFilteredHpa += alpha * (p - baroFilteredHpa)
         }
 
-        // Push into rolling 2 s noise ring when a fresh sample arrives (or each frame)
-        baroRing[baroHead] = p
-        baroHead = (baroHead + 1) % baroBufSize
-        if (baroCount < baroBufSize) baroCount += 1
+        // Push into rolling 2 s noise ring ONLY when a fresh hardware sample arrives so held
+        // 1-5 Hz samples repeated at 50 Hz never artificially dilute noise std.
+        val sampleTsMs = frame.timestampMs - frame.pressureAgeMs
+        val isFreshSample = baroCount == 0 ||
+            sampleTsMs > lastBaroSampleTsMs ||
+            frame.pressureAgeMs < lastBaroAgeMs
+        if (isFreshSample) {
+            baroRing[baroHead] = p
+            baroTsRing[baroHead] = sampleTsMs
+            baroHead = (baroHead + 1) % baroBufSize
+            if (baroCount < baroBufSize) baroCount += 1
+            lastBaroSampleTsMs = sampleTsMs
+        }
         lastBaroAgeMs = frame.pressureAgeMs
 
-        // Compute 2 s rolling std without allocation
+        // Compute rolling std strictly over samples within config.baroWindowMs without allocation
+        val cutoffTsMs = frame.timestampMs - config.baroWindowMs
         var sum = 0.0
-        for (i in 0 until baroCount) sum += baroRing[i]
-        val mean = sum / baroCount.coerceAtLeast(1)
+        var activeCount = 0
+        for (i in 0 until baroCount) {
+            if (baroTsRing[i] >= cutoffTsMs) {
+                sum += baroRing[i]
+                activeCount += 1
+            }
+        }
+        val denom = activeCount.coerceAtLeast(1)
+        val mean = sum / denom
         var varSum = 0.0
         for (i in 0 until baroCount) {
-            val d = baroRing[i] - mean
-            varSum += d * d
+            if (baroTsRing[i] >= cutoffTsMs) {
+                val d = baroRing[i] - mean
+                varSum += d * d
+            }
         }
-        val std = sqrt(varSum / baroCount.coerceAtLeast(1)).toFloat()
+        val std = sqrt(varSum / denom).toFloat()
         state.baroNoiseStdHpa = std
 
         if (std <= config.baroNoiseMaxHpa) {
@@ -326,7 +351,10 @@ class VerticalKinematics(
         winCount = 0
         winStartMs = 0L
         winStillRunMs = 0L
+        preHead = 0
+        preCount = 0
         baseHeightM = 0f
+        zuptHeightM = 0f
         committedHeightM = 0f
         previewVel = 0f
         previewDisp = 0f
@@ -338,6 +366,7 @@ class VerticalKinematics(
         baroFilteredHpa = 0f
         baroRefHpa = 0f
         lastBaroAgeMs = Long.MAX_VALUE
+        lastBaroSampleTsMs = Long.MIN_VALUE
         state.reset()
     }
 }

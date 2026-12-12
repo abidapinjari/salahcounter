@@ -306,7 +306,7 @@ class PrayerStateMachine(
                 val minBetweenPairs = if (lastRakatCountedMs == Long.MIN_VALUE) {
                     0L
                 } else {
-                    val tempoMin = if (learnedTempoMs > 0L) (learnedTempoMs * 0.20f).toLong() else 0L
+                    val tempoMin = if (learnedTempoMs > 0L) minOf((learnedTempoMs * 0.20f).toLong(), 10_000L) else 0L
                     maxOf(config.matMinBetweenPairsMs, tempoMin)
                 }
                 val gapFromPrevOk = lastRakatCountedMs == Long.MIN_VALUE ||
@@ -349,7 +349,7 @@ class PrayerStateMachine(
                     return
                 }
                 if (sajdaCandMs >= config.holdSajdaMs) {
-                    val sajda2OnsetGap = (nowMs - sajdaCandMs) - sajda1EndMs
+                    val sajda2OnsetGap = (nowMs - sajdaCandMs) - sajda1EndMs + config.exitHoldMs
                     if (sajda2OnsetGap in config.matPairGapMinMs..config.matPairGapMaxMs &&
                         matRiseReleaseMs >= config.riseMinMs
                     ) {
@@ -359,8 +359,9 @@ class PrayerStateMachine(
                         sajda2Observed = true
                         sajda2PeakConf = belief.confidence
                     } else {
-                        // Too quick flicker (< 500 ms) — ignore without advancing
+                        // Too quick flicker (< 500 ms) — reject once and reset candidate hold
                         rejectedTransitionsCount += 1
+                        sajdaCandMs = 0L
                     }
                 }
             }
@@ -396,8 +397,10 @@ class PrayerStateMachine(
                     enterState(PrayerPhaseState.QIYAM, nowMs)
                     startCleanCycle(nowMs, belief.confidence)
                 } else if (sajdaCandMs >= config.holdSajdaMs || rukuCandMs >= config.holdRukuMs) {
-                    // Disallowed IDLE -> RUKU/SAJDA direct jump: ignore & log
+                    // Disallowed IDLE -> RUKU/SAJDA direct jump: ignore & log once per hold
                     rejectedTransitionsCount += 1
+                    sajdaCandMs = 0L
+                    rukuCandMs = 0L
                 }
             }
 
@@ -417,6 +420,7 @@ class PrayerStateMachine(
                     } else {
                         // Strictly disallowed in CHEST / CAMERA (prevents Sujood al-Tilawah or random floor bends from entering cycle)
                         rejectedTransitionsCount += 1
+                        sajdaCandMs = 0L
                     }
                 }
             }
@@ -429,6 +433,7 @@ class PrayerStateMachine(
                 } else if (sajdaCandMs >= config.holdSajdaMs) {
                     // Disallowed RUKU -> SAJDA_1 direct skip (must pass through ITIDAL)
                     rejectedTransitionsCount += 1
+                    sajdaCandMs = 0L
                 }
             }
 
@@ -588,7 +593,9 @@ class PrayerStateMachine(
 
     private fun evaluateAndMaybeCountRakat(nowMs: Long, observedMask: Int) {
         val durationMs = if (cycleStartMs != Long.MIN_VALUE) (nowMs - cycleStartMs).coerceAtLeast(0L) else 0L
-        val tempoFloorMs = if (learnedTempoMs > 0L) (learnedTempoMs * config.tempoFactor).toLong() else 0L
+        // Cap adaptive tempo floor at 15 s so long Qiyam recitation in Rakats 1-2 (e.g. 90-180 s)
+        // never hard-rejects shorter Fatiha-only Rakats 3-4 (~18-25 s).
+        val tempoFloorMs = if (learnedTempoMs > 0L) minOf((learnedTempoMs * config.tempoFactor).toLong(), 15_000L) else 0L
         val minAllowedMs = maxOf(config.minRakatMs, tempoFloorMs)
 
         var reasonBits = UncertainRakatReason.NONE
@@ -600,7 +607,13 @@ class PrayerStateMachine(
 
         // Hard rejection for too-fast cycles (< 8 s) or missing required observations / contamination
         if (durationMs < minAllowedMs || !sajda1Observed || !sajda2Observed || !riseObserved) {
-            output.eventType = if (cycleContaminated || cycleUncertain) FusionEventType.UNCERTAIN_RAKAT else FusionEventType.NONE
+            if (cycleContaminated || cycleUncertain) {
+                lastConfidence = CounterConfidence.UNCERTAIN
+                output.eventType = FusionEventType.UNCERTAIN_RAKAT
+                output.rakatConfidence = CounterConfidence.UNCERTAIN
+            } else {
+                output.eventType = FusionEventType.NONE
+            }
             output.uncertainReasonBits = reasonBits
             return
         }

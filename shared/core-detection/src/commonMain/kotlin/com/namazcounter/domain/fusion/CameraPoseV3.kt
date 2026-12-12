@@ -55,6 +55,7 @@ class CameraPoseEvidenceEvaluator(
     var lastKneeAngleDeg: Float = 175f; private set
     var lastHipDropNorm: Float = 0f; private set
     var lastHeadBelowHip: Boolean = false; private set
+    var lastHipDown: Float? = null; private set
 
     /** Reusable output belief updated in-place by [evaluate]. */
     val belief: PostureBelief = PostureBelief()
@@ -88,14 +89,16 @@ class CameraPoseEvidenceEvaluator(
         }
         prevTimestampMs = frame.timestampMs
 
-        // 1. One-Euro filter normalized image landmarks
-        filterLandmarkSet(frame.landmarks, normInit, normX, normDx, dtSec)
+        val minVis = 0.25f
+
+        // 1. One-Euro filter normalized image landmarks (skipping occluded keypoints so noise never poisons filter state)
+        filterLandmarkSet(frame.landmarks, normInit, normX, normDx, dtSec, minVis)
 
         // Optional metric world landmarks (hip-centered meters)
         val worldList = frame.worldLandmarks
         val hasWorld = worldList != null && worldList.size >= LANDMARK_COUNT
         if (hasWorld) {
-            filterLandmarkSet(worldList, worldInit, worldX, worldDx, dtSec)
+            filterLandmarkSet(worldList, worldInit, worldX, worldDx, dtSec, minVis)
         }
 
         // 2. Compute true gravity-down unit vector in image 2D and camera 3D frames
@@ -135,10 +138,10 @@ class CameraPoseEvidenceEvaluator(
         val ra = frame.landmarks[PoseIndex.RIGHT_ANKLE]
         val nose = frame.landmarks[PoseIndex.NOSE]
 
-        val minVis = 0.25f
         val shVis = maxOf(ls.visibility, rs.visibility)
         val hipVis = maxOf(lh.visibility, rh.visibility)
         if (shVis < minVis || hipVis < minVis) {
+            lastHipDown = null
             belief.reset()
             belief.observedMask = PostureObservedMask.ALL
             return belief
@@ -152,10 +155,11 @@ class CameraPoseEvidenceEvaluator(
         val noseNX = normX[PoseIndex.NOSE * 3]
         val noseNY = normX[PoseIndex.NOSE * 3 + 1]
 
-        // De-rotated vertical coordinates (projected onto true gravity-down axis)
-        val shDown = shNX * down2X + shNY * down2Y
-        val hipDown = hipNX * down2X + hipNY * down2Y
-        val noseDown = noseNX * down2X + noseNY * down2Y
+        // De-rotated vertical coordinates centered around image center (0.5, 0.5) so roll does not shift baseline height
+        val shDown = 0.5f + (shNX - 0.5f) * down2X + (shNY - 0.5f) * down2Y
+        val hipDown = 0.5f + (hipNX - 0.5f) * down2X + (hipNY - 0.5f) * down2Y
+        val noseDown = 0.5f + (noseNX - 0.5f) * down2X + (noseNY - 0.5f) * down2Y
+        lastHipDown = hipDown
 
         // 2D de-rotated torso vector (shoulder -> hip)
         val t2Dx = hipNX - shNX
@@ -310,7 +314,7 @@ class CameraPoseEvidenceEvaluator(
         val lTransition = 0.02f
         val lUnknown = 0.03f
         val sum = lQiyam + lRuku + lSajda + lJalsa + lTransition + lUnknown
-        if (sum <= 1e-6f) {
+        if (!sum.isFinite() || sum <= 1e-6f) {
             belief.reset()
             belief.observedMask = PostureObservedMask.ALL
             return belief
@@ -340,11 +344,21 @@ class CameraPoseEvidenceEvaluator(
         xArr: FloatArray,
         dxArr: FloatArray,
         dtSec: Float,
+        minVis: Float,
     ) {
         val alphaD = oneEuroAlpha(config.oneEuroDCutoff, dtSec)
         for (i in 0 until LANDMARK_COUNT) {
             val lm = landmarks[i]
             val base = i * 3
+            if (lm.visibility < minVis || !lm.x.isFinite() || !lm.y.isFinite() || !lm.z.isFinite()) {
+                // Hold last filtered coordinate and damp derivative when landmark is occluded
+                if (initArr[i]) {
+                    dxArr[base] *= 0.5f
+                    dxArr[base + 1] *= 0.5f
+                    dxArr[base + 2] *= 0.5f
+                }
+                continue
+            }
             if (!initArr[i]) {
                 initArr[i] = true
                 xArr[base] = lm.x; xArr[base + 1] = lm.y; xArr[base + 2] = lm.z
@@ -436,6 +450,7 @@ class CameraPoseEvidenceEvaluator(
         lastKneeAngleDeg = 175f
         lastHipDropNorm = 0f
         lastHeadBelowHip = false
+        lastHipDown = null
         belief.reset()
     }
 

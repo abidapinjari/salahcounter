@@ -90,6 +90,7 @@ class FusionEngine(
     private var activeProfile: CalibrationProfile = CalibrationProfile.defaultFor(initialMode)
     var lastFrameTimestampMs: Long = 0L
         private set
+    private var prevCameraPoseMs: Long = Long.MIN_VALUE
     private var lastGapDetected: Boolean = false
     private var lastSensorQuality: Float = 0f
 
@@ -258,25 +259,25 @@ class FusionEngine(
     }
 
     /**
-     * Advances a Camera-mode standing calibration hold using the worshipper's hip height `[0, 1]`.
+     * Advances a Camera-mode standing calibration hold using the worshipper's gravity-aligned hip height.
+     * Accepts a `null` [poseFrame] when no person is visible so the wizard cleanly resets stillness.
      * Returns the updated [CalibrationWizardProgress], or `null` if no calibration wizard is active.
      */
     fun stepCameraCalibration(
-        poseFrame: PoseFrame,
+        poseFrame: PoseFrame?,
         gravityX: Float = 0f,
         gravityY: Float = config.gravityEarthMps2,
         gravityZ: Float = 0f,
+        timestampMs: Long = poseFrame?.timestampMs ?: (lastFrameTimestampMs + 33L),
     ): CalibrationWizardProgress? {
         val wizard = activeWizard ?: return null
-        cameraEvidence.evaluate(poseFrame, gravityX, gravityY, gravityZ)
-        val lHip = poseFrame.landmarks.getOrNull(23)
-        val rHip = poseFrame.landmarks.getOrNull(24)
-        val hipY = if (lHip != null && rHip != null && lHip.visibility >= 0.4f && rHip.visibility >= 0.4f) {
-            (lHip.y + rHip.y) * 0.5f
+        val hipY = if (poseFrame != null) {
+            cameraEvidence.evaluate(poseFrame, gravityX, gravityY, gravityZ)
+            cameraEvidence.lastHipDown
         } else {
             null
         }
-        cameraCalibFrame.timestampMs = poseFrame.timestampMs
+        cameraCalibFrame.timestampMs = timestampMs
         cameraCalibFrame.hasGyro = false
         cameraCalibFrame.hasLinearAccel = false
         val prog = wizard.step(
@@ -305,6 +306,12 @@ class FusionEngine(
         gravityZ: Float = 0f,
         cameraGuardBlocked: Boolean = false,
     ): StateMachineStepOutput {
+        val camDtMs = if (prevCameraPoseMs != Long.MIN_VALUE && poseFrame.timestampMs > prevCameraPoseMs) {
+            (poseFrame.timestampMs - prevCameraPoseMs).coerceIn(1L, 500L)
+        } else {
+            33L
+        }
+        prevCameraPoseMs = poseFrame.timestampMs
         lastFrameTimestampMs = poseFrame.timestampMs
         lastGapDetected = false
 
@@ -312,11 +319,11 @@ class FusionEngine(
         pocketMatEvidence.belief.copyFrom(camBelief)
         lastSensorQuality = camBelief.confidence
 
-        // Update ActivityGate for camera guard blocking
+        // Update ActivityGate for camera guard blocking using actual inter-frame dt
         activityGate.status.state = if (cameraGuardBlocked) ActivityState.NOT_IN_PLACE else ActivityState.STILL
         activityGate.status.reasonBits = if (cameraGuardBlocked) ActivityGateReason.NOT_IN_PLACE_CAMERA_GUARD else ActivityGateReason.NONE
         if (cameraGuardBlocked) {
-            activityGate.status.blockingDurationMs += 50L
+            activityGate.status.blockingDurationMs += camDtMs
             if (activityGate.status.blockingDurationMs > config.contaminateMs) {
                 activityGate.status.cycleContaminated = true
             }
@@ -413,6 +420,7 @@ class FusionEngine(
         cameraEvidence.reset(keepCalibration = keepCalibration)
         stateMachine.reset()
         lastFrameTimestampMs = 0L
+        prevCameraPoseMs = Long.MIN_VALUE
         lastGapDetected = false
         lastSensorQuality = 0f
         if (!keepCalibration) {
