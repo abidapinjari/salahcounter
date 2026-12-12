@@ -101,10 +101,10 @@ actual object PhoneDebugRecorder {
         get() = debuggable
 
     actual val isRecording: Boolean
-        get() = recording
+        get() = debuggable && recording
 
     actual val lastRecordingPath: String?
-        get() = lastCsvFile?.absolutePath
+        get() = if (debuggable) lastCsvFile?.absolutePath else null
 
     actual fun startRecording(
         mode: TrackingMode,
@@ -158,7 +158,7 @@ actual object PhoneDebugRecorder {
     }
 
     actual fun recordRawEvent(event: RawSensorEvent) {
-        if (!recording) return
+        if (!debuggable || !recording) return
         synchronized(lock) {
             val bw = writer ?: return
             try {
@@ -187,7 +187,7 @@ actual object PhoneDebugRecorder {
     }
 
     actual fun markGroundTruth(label: String) {
-        if (!recording) return
+        if (!debuggable || !recording) return
         val cleanLabel = label.trim().ifEmpty { "M" }.replace(",", "_")
         val nowNs = SystemClock.elapsedRealtimeNanos()
         synchronized(lock) {
@@ -209,6 +209,7 @@ actual object PhoneDebugRecorder {
     }
 
     actual fun shareLastRecording(): Boolean {
+        if (!debuggable) return false
         val ctx = appContext ?: return false
         val csv = lastCsvFile?.takeIf { it.isFile } ?: return false
         val meta = lastMetaFile?.takeIf { it.isFile }

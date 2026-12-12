@@ -410,6 +410,7 @@ object UrduStrings : AppStrings {
     override val fusionHoldPhoneMoved = "فون ہل گیا — رکا ہوا"
     override val fusionHoldNotInPlace = "جگہ پر نہیں — رکا ہوا"
     override val fusionUncertainRakatToast = "ممکنہ رکعت شمار نہیں ہوئی — اگر پڑھی ہو تو +1 دبائیں"
+    override val fusionUncertainRukuNotObserved = "سجدوں سے پہلے رکوع محسوس نہیں ہوا"
     override val walkingGuardTitle = "چلنے کا محافظ (تجویز کردہ)"
     override val walkingGuardSubtitle = "چلتے وقت گنتی روکنے کے لیے قدم سینسر استعمال کرتا ہے"
     override val calibWizardTitle = "حالت کی کیلیبریشن"

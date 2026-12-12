@@ -35,7 +35,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && PhoneDebugRecorder.isRecording) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+            PhoneDebugRecorder.isDebugBuild &&
+            PhoneDebugRecorder.isRecording
+        ) {
             PhoneDebugRecorder.markGroundTruth("M")
             PlatformFeedback.calibrated()
             return true

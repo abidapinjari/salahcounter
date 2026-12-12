@@ -112,6 +112,8 @@ data class FusionConfig(
     val rakatScoreHigh: Float = 0.80f,
 
     // B7/B9: Prayer mat sajda pair timing, optical shadow hysteresis, floor impulse
+    val matHoldSajdaMs: Long = 1_500L,
+    val matMinPairSpanMs: Long = 3_500L,
     val matPairGapMinMs: Long = 500L,
     val matPairGapMaxMs: Long = 20_000L,
     val matMinBetweenPairsMs: Long = 4_000L,
@@ -122,8 +124,10 @@ data class FusionConfig(
     val matFloorImpulseMax: Float = 0.60f,
     val matFloorImpulseWindowMs: Long = 1_500L,
 
-    // B7: Trouser Ruku low-observability hold
+    // B7/B9: Trouser Ruku low-observability hold & Sajda stillness/height-drop guards
     val trouserRukuMinHoldMs: Long = 600L,
+    val trouserHoldSajdaStillMs: Long = 1_200L,
+    val trouserSajdaMinDropM: Float = 0.30f,
 
     // B5: Optional barometer blending
     val baroBlendMax: Float = 0.10f,

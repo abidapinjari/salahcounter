@@ -410,6 +410,7 @@ object ArabicStrings : AppStrings {
     override val fusionHoldPhoneMoved = "تحرك الهاتف — متوقف مؤقتاً"
     override val fusionHoldNotInPlace = "ليس في مكانه — متوقف مؤقتاً"
     override val fusionUncertainRakatToast = "ركعة محتملة لم تُحتسب — اضغط +1 إن كنت صليتها"
+    override val fusionUncertainRukuNotObserved = "لم يُرصد الركوع قبل السجود"
     override val walkingGuardTitle = "حماية المشي (موصى به)"
     override val walkingGuardSubtitle = "يستخدم حساس الخطوات لإيقاف العدّ مؤقتاً أثناء المشي"
     override val calibWizardTitle = "معايرة الوضعيات"

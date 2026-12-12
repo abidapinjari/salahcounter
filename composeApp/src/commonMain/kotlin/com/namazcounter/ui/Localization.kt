@@ -492,6 +492,7 @@ interface AppStrings {
     val fusionHoldPhoneMoved: String
     val fusionHoldNotInPlace: String
     val fusionUncertainRakatToast: String
+    val fusionUncertainRukuNotObserved: String
     val walkingGuardTitle: String
     val walkingGuardSubtitle: String
     val calibWizardTitle: String

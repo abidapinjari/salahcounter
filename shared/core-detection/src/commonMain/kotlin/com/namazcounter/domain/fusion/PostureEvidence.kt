@@ -115,6 +115,9 @@ class PostureEvidenceEvaluator(
     // Prayer mat optical shadow hysteresis & floor impulse tracking
     private var matShadowActive: Boolean = false
     private var matShadowConfirmedByImpulse: Boolean = false
+    private var matProxActive: Boolean = false
+    private var matProxOnsetMs: Long = Long.MIN_VALUE
+    private var matProxConfirmedByImpulse: Boolean = false
     private var lastFloorImpulseMs: Long = Long.MIN_VALUE
     private var prevMatLux: Float = -1f
     private var matStepDropSuspected: Boolean = false
@@ -297,8 +300,8 @@ class PostureEvidenceEvaluator(
         } else {
             0f
         }
-        // Require impulse clearly above quiescent sensor noise (> max(0.08, 0.12) m/s^2)
-        val impulseFloor = maxOf(config.matFloorImpulseMin, 0.12f)
+        // Require impulse clearly above quiescent sensor noise (> 5-sigma of ~0.03 m/s^2 lin-accel noise)
+        val impulseFloor = maxOf(config.matFloorImpulseMin, 0.16f)
         if (vibMag in impulseFloor..config.matFloorImpulseMax) {
             lastFloorImpulseMs = nowMs
         }
@@ -358,6 +361,25 @@ class PostureEvidenceEvaluator(
 
         val luxRecovered = !frame.hasLight || frame.lightLux >= roomLux * config.matLuxRecoveryRatio
 
+        if (proxNear) {
+            if (!matProxActive) {
+                matProxActive = true
+                matProxOnsetMs = nowMs
+                matProxConfirmedByImpulse = false
+            }
+            if (recentFloorImpulse &&
+                matProxOnsetMs != Long.MIN_VALUE &&
+                abs(lastFloorImpulseMs - matProxOnsetMs) <= config.matFloorImpulseWindowMs
+            ) {
+                matProxConfirmedByImpulse = true
+            }
+        } else {
+            matProxActive = false
+            matProxOnsetMs = Long.MIN_VALUE
+            matProxConfirmedByImpulse = false
+        }
+        val proxFloorCorroborated = matProxConfirmedByImpulse
+
         // Compute Sajda probability strictly from direct observation (NEVER invent QIYAM or JALSA)
         val pSajda: Float
         val conf: Float
@@ -366,10 +388,13 @@ class PostureEvidenceEvaluator(
             conf = 0f
         } else if (proxNear && matShadowActive) {
             pSajda = 0.96f
-            conf = if (recentFloorImpulse) 0.98f else 0.92f
+            conf = if (proxFloorCorroborated) 0.98f else 0.92f
         } else if (proxNear) {
-            pSajda = 0.90f
-            conf = if (recentFloorImpulse) 0.94f else 0.85f
+            // Proximity-only without shadow or floor impulse may still enter Sajda, but with low
+            // confidence (<= 0.55; 0.45 yields mat pair score ~0.58 < 0.60 rakatScoreCount) so
+            // hand covers emit UNCERTAIN_RAKAT rather than falsely counting a rakat.
+            pSajda = if (proxFloorCorroborated) 0.92f else 0.85f
+            conf = if (proxFloorCorroborated) 0.94f else 0.45f
         } else if (matShadowActive && !matStepDropSuspected) {
             // Optical shadow without proximity: require floor impulse corroboration on entry
             // (latched while the shadow stays active so 3-5 s Sajda holds never drop out at 1.2 s)
@@ -481,6 +506,9 @@ class PostureEvidenceEvaluator(
         trouserRukuHoldMs = 0L
         matShadowActive = false
         matShadowConfirmedByImpulse = false
+        matProxActive = false
+        matProxOnsetMs = Long.MIN_VALUE
+        matProxConfirmedByImpulse = false
         lastFloorImpulseMs = Long.MIN_VALUE
         prevMatLux = -1f
         matStepDropSuspected = false

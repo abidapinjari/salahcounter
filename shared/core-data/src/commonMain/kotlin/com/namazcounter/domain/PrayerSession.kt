@@ -11,7 +11,12 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface SessionEvent {
     data class PostureChanged(val previous: Posture, val current: Posture, val nowMs: Long) : SessionEvent
     data class RakatCompleted(val completed: Int, val target: Int, val reachedTarget: Boolean, val nowMs: Long) : SessionEvent
-    data class UncertainRakat(val score: Float, val reason: String, val nowMs: Long) : SessionEvent
+    data class UncertainRakat(
+        val score: Float,
+        val reason: String,
+        val nowMs: Long,
+        val reasonBits: Int = UncertainRakatReason.NONE,
+    ) : SessionEvent
 }
 
 data class SessionState(
@@ -245,6 +250,7 @@ class PrayerSession(
                     score = result.lastRakatScore,
                     reason = UncertainRakatReason.describe(result.uncertainReasonBits),
                     nowMs = nowMs,
+                    reasonBits = result.uncertainReasonBits,
                 )
             )
         } else {

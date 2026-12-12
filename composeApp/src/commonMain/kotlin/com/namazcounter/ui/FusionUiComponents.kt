@@ -191,6 +191,7 @@ fun UncertainRakatToast(
     onAddOne: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    reasonHint: String? = null,
 ) {
     val strings = LocalAppStrings.current
     AnimatedVisibility(
@@ -210,14 +211,27 @@ fun UncertainRakatToast(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = strings.fusionUncertainRakatToast,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                lineHeight = 16.sp,
+            Column(
                 modifier = Modifier.weight(1f),
-            )
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = strings.fusionUncertainRakatToast,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    lineHeight = 16.sp,
+                )
+                if (!reasonHint.isNullOrBlank()) {
+                    Text(
+                        text = reasonHint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppTheme.AccentAmber,
+                        lineHeight = 14.sp,
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)

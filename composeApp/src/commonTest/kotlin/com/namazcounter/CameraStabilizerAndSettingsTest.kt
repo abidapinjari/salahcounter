@@ -542,6 +542,28 @@ class CameraStabilizerAndSettingsTest {
                 keepAwakeInPocket = true,
             )
         )
+
+        // Active debug CSV recording keeps screen awake in Android Pocket mode unless paused
+        assertTrue(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = false,
+                isPocketMode = true,
+                isCameraOrMatMode = false,
+                pocketShieldActive = false,
+                keepAwakeInPocket = false,
+                isDebugRecording = true,
+            )
+        )
+        assertFalse(
+            com.namazcounter.ui.shouldKeepScreenAwakeForSession(
+                isPaused = true,
+                isPocketMode = true,
+                isCameraOrMatMode = false,
+                pocketShieldActive = false,
+                keepAwakeInPocket = false,
+                isDebugRecording = true,
+            )
+        )
     }
 
     @Test

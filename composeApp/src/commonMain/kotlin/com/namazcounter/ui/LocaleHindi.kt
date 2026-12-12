@@ -410,6 +410,7 @@ object HindiStrings : AppStrings {
     override val fusionHoldPhoneMoved = "फ़ोन हिला — रुका हुआ"
     override val fusionHoldNotInPlace = "सही स्थान पर नहीं — रुका हुआ"
     override val fusionUncertainRakatToast = "संभावित रकात गिनी नहीं गई — यदि पढ़ी हो तो +1 दबाएँ"
+    override val fusionUncertainRukuNotObserved = "सजदों से पहले रुकू नहीं मिला"
     override val walkingGuardTitle = "चलने का सुरक्षा कवच (अनुशंसित)"
     override val walkingGuardSubtitle = "चलते समय गिनती रोकने के लिए स्टेप सेंसर का उपयोग करता है"
     override val calibWizardTitle = "मुद्रा कैलिब्रेशन"

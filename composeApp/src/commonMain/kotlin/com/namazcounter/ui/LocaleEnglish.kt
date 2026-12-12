@@ -410,6 +410,7 @@ object EnglishStrings : AppStrings {
     override val fusionHoldPhoneMoved = "Phone moved — paused"
     override val fusionHoldNotInPlace = "Not in place — paused"
     override val fusionUncertainRakatToast = "Possible rakat not counted — tap +1 if you prayed it"
+    override val fusionUncertainRukuNotObserved = "Ruku was not observed before prostrations"
     override val walkingGuardTitle = "Walking guard (recommended)"
     override val walkingGuardSubtitle = "Uses step sensor to pause counting while walking"
     override val calibWizardTitle = "Posture Calibration"

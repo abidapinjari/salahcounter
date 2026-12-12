@@ -5,7 +5,7 @@
 - **Working Tree State**: Clean after initial commit and push to `origin/main`.
 - **Architecture Summary**:
   - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **43/43** tests) including Detection V3 (`FusionConfig`, `RawSensorEvent`, `FrameAligner`, `OrientationEstimator`, `VerticalKinematics`, `ActivityGate`, `CalibrationProfile`, `PostureEvidence`, `CameraPoseV3`).
-  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, `PrayerRecognitionEngine`, and Detection V3 `PrayerStateMachine` + `FusionEngine` (`com.namazcounter.core.prayer`, **34/34** tests).
+  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, `PrayerRecognitionEngine`, and Detection V3 `PrayerStateMachine` + `FusionEngine` (`com.namazcounter.core.prayer`, **39/39** tests).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
   - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**100/100** host tests).
   - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,736 B / 3.26 MB** release AAB, **21/21** tests; untouched by Detection V3).
@@ -14,9 +14,9 @@
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
-- **Unit & Replay Tests (`--rerun-tasks`)**: **225 / 225 PASSED** (`0` fail, `0` err, `0` skip):
+- **Unit & Replay Tests (`--rerun-tasks`)**: **230 / 230 PASSED** (`0` fail, `0` err, `0` skip):
   - `:shared:core-detection:jvmTest`: **43 / 43** (33 legacy + 10 V3 unit & regression tests)
-  - `:shared:core-prayer:jvmTest`: **34 / 34** (22 legacy + 12 V3 acceptance, benchmark & regression tests)
+  - `:shared:core-prayer:jvmTest`: **39 / 39** (22 legacy + 17 V3 acceptance, benchmark & regression tests)
   - `:shared:core-data:testAndroidHostTest`: **20 / 20**
   - `:composeApp:testAndroidHostTest`: **100 / 100**
   - `:tools:replay:test`: **7 / 7** (5 watch + 2 phone replay suites)
@@ -1006,5 +1006,24 @@
     - **225 / 225 unit & replay tests PASSED (`--rerun-tasks`)**: `:shared:core-detection:jvmTest` **43/43** (+5 regression tests), `:shared:core-prayer:jvmTest` **34/34** (+2 regression tests), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **100/100**, `:tools:replay:test` **7/7**, `:wearApp:testDebugUnitTest` **21/21** (`0` fail, `0` err, `0` skip).
     - `:app:assembleDebug -PbundleModel=true`, `:composeApp:compileKotlinIosSimulatorArm64`, `:composeApp:compileKotlinIosArm64`, and `compile_applet` **ALL PASSED**.
     - Invariant audit clean: **100% pure Kotlin stdlib** in `:shared:core-detection` & `:shared:core-prayer`, **zero `!!`** in V3 files, **zero** `INTERNET` / `ACCESS_NETWORK_STATE` / `HIGH_SAMPLING_RATE_SENSORS` in merged manifests.
+- **2026-12-12 (Detection V3 review fixes)**:
+  - **Prayer Mat False-Positive Hardening (`FusionConfig.kt`, `PostureEvidence.kt`, `PrayerStateMachine.kt`)**:
+    - Added `matHoldSajdaMs = 1_500L` and `matMinPairSpanMs = 3_500L` to `FusionConfig`; switched both mat sajda entries (`IDLE -> SAJDA_1`, `JALSA -> SAJDA_2`) to `matHoldSajdaMs`.
+    - Required per-sajda corroboration beyond proximity (onset floor impulse within `matFloorImpulseWindowMs` above `0.16 m/s²` noise floor, OR optical shadow `< matShadowEnter * roomLux` active with proximity); proximity-only sajdas enter with `conf = 0.45f` (`<= 0.55f`), scoring `~0.58 < 0.60` (`UNCERTAIN_RAKAT`, 0 counted).
+    - Replaced Prayer Mat session-start `cycleStartMs` (`8 s`) check with `sajda1OnsetMs -> sajda2ReleaseMs` pair span `>= matMinPairSpanMs (3_500L)` and `computeMatTimingPlausibility`.
+  - **Chest / Camera Missed-Ruku Recovery (`PrayerStateMachine.kt`, `PrayerSession.kt`, `FusionUiComponents.kt`, `App.kt`, 4 Locales)**:
+    - Added `UncertainRakatReason.RUKU_NOT_OBSERVED = 1 shl 5` (`describe(...)` + localized `fusionUncertainRukuNotObserved` across EN/AR/HI/UR shown as an optional hint in `UncertainRakatToast`).
+    - Added zero-allocation `stepUnexplainedSajdaInQiyam` tracker: when `QIYAM -> SAJDA` is rejected in Ruku-observable modes and a second sajda follows within `matPairGapMaxMs` (20 s) after a valid rise, emits `UNCERTAIN_RAKAT` (`RUKU_NOT_OBSERVED`, 0 counted) when standing or sitting into Tashahhud, while single Sujood al-Tilawah remains silent.
+  - **Trouser Kneeling-Chore Guards (`FusionConfig.kt`, `PrayerStateMachine.kt`, `FusionEngine.kt`)**:
+    - Added `trouserHoldSajdaStillMs = 1_200L` and `trouserSajdaMinDropM = 0.30f`; wired `hasLinearAccel` into `PrayerStateMachine.step`.
+    - Required `1,200 ms` continuous stillness (`kinematics.isStill`) inside the sajda band for both trouser sajdas, `deltaHeight <= -0.30 m` when linear accel is available on `QIYAM/ITIDAL -> SAJDA_1`, and signed upward rise into the Jalsa band (`effectiveFlexDeg - sajda1RefFlexDeg`) so half-rising to `30°` never counts as Jalsa.
+  - **Housekeeping & Debug Recorder Gating**:
+    - Deleted stray attachment file `/public/assets/aistudio/Paste_December_12__2026_-_2_56AM_3200d2fa` and removed empty `public/` directories.
+    - Guarded all `PhoneDebugRecorder` Android APIs and `MainActivity.onKeyDown(KEYCODE_VOLUME_UP)` behind `FLAG_DEBUGGABLE` / `isDebugBuild`; extended `shouldKeepScreenAwakeForSession(..., isDebugRecording)` so screen stays awake during debug CSV recording in both Pocket and Prayer Mat modes, keeping `Q/R/S/J` buttons (with tactile feedback) and Volume-Up marker responsive.
+  - **Verified Exit Gate**:
+    - **230 / 230 unit & replay tests PASSED (`--rerun-tasks`)**: `:shared:core-detection:jvmTest` **43/43**, `:shared:core-prayer:jvmTest` **39/39** (+5 new review-fix tests), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **100/100**, `:wearApp:testDebugUnitTest` **21/21**, `:tools:replay:test` **7/7**.
+    - `./gradlew test`, `./gradlew :app:assembleDebug -PbundleModel=true`, and `./gradlew :composeApp:compileKotlinIosSimulatorArm64` **ALL PASSED**.
+    - Pure Kotlin stdlib invariant verified (`STDLIB OK`), zero `!!` in modified files (`ZERO_DOUBLE_BANG_OK`), `gradle/libs.versions.toml` and `:wearApp` untouched.
+
 
 

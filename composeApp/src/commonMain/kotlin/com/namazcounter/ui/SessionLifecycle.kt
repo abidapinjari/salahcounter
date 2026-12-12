@@ -36,8 +36,10 @@ internal fun shouldKeepScreenAwakeForSession(
     isCameraOrMatMode: Boolean,
     pocketShieldActive: Boolean,
     keepAwakeInPocket: Boolean = shouldKeepScreenAwakeInPocket(),
+    isDebugRecording: Boolean = false,
 ): Boolean {
     if (isPaused) return false
+    if (isDebugRecording) return true
     if (isPocketMode && keepAwakeInPocket) return true
     return !pocketShieldActive && isCameraOrMatMode
 }

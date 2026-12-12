@@ -238,6 +238,7 @@ class FusionEngine(
             belief = belief,
             effectiveFlexDeg = angles.flexionDeg,
             kinematics = kin,
+            hasLinearAccel = frame.hasLinearAccel,
         )
 
         if (out.confirmedQiyamHold) {
@@ -339,6 +340,7 @@ class FusionEngine(
             belief = camBelief,
             effectiveFlexDeg = cameraEvidence.lastTorsoInclinationDeg,
             kinematics = kinematics.state,
+            hasLinearAccel = false,
         )
         if (out.clearCycleContamination) {
             activityGate.clearCycleContamination()

@@ -468,6 +468,139 @@ class FusionScenarioAcceptanceTest {
         )
     }
 
+    // Review Fix 1a: Prayer Mat 10s idle + 10x 1.0s hand covers with 2s gaps, prox near, lux 40% room, no floor impulse -> 0 rakats
+    @Test
+    fun prayerMatHandCovers1sWith40PctLuxAndNoFloorImpulseCountZeroRakats() {
+        val gen = SyntheticPrayerGenerator(seed = 1201L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        val roomLux = 120f
+        val coverLux = roomLux * 0.40f // 48 lux (> matShadowEnter 38% = 45.6 lux)
+        val wps = mutableListOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 10_000L, 100L, proxNear = false, lightLux = roomLux)
+        )
+        repeat(10) {
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_000L, 60L, proxNear = true, lightLux = coverLux, floorImpulseMps2 = 0f))
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 60L, proxNear = false, lightLux = roomLux, floorImpulseMps2 = 0f))
+        }
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine)
+        assertEquals(0, engine.stateMachine.completedRakats, "10x 1.0s uncorroborated hand covers must count 0 rakats")
+    }
+
+    // Review Fix 1b: Prayer Mat 10s idle + 10x 1.5s hand covers with 2s gaps, prox near, lux 40% room, no floor impulse -> 0 counted (UNCERTAIN allowed)
+    @Test
+    fun prayerMatHandCovers1_5sWith40PctLuxAndNoFloorImpulseCountZeroRakats() {
+        val gen = SyntheticPrayerGenerator(seed = 1202L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        val roomLux = 120f
+        val coverLux = roomLux * 0.40f
+        var uncertainCount = 0
+        val wps = mutableListOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 10_000L, 100L, proxNear = false, lightLux = roomLux)
+        )
+        repeat(10) {
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 60L, proxNear = true, lightLux = coverLux, floorImpulseMps2 = 0f))
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 60L, proxNear = false, lightLux = roomLux, floorImpulseMps2 = 0f))
+        }
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine) { out ->
+            if (out.eventType == FusionEventType.UNCERTAIN_RAKAT) uncertainCount += 1
+        }
+        assertEquals(0, engine.stateMachine.completedRakats, "10x 1.5s uncorroborated hand covers must count 0 rakats")
+        assertTrue(uncertainCount >= 1, "Proximity-only 1.5s hand cover pairs should emit UNCERTAIN_RAKAT rather than counting")
+    }
+
+    // Review Fix 1c: Prayer Mat real pattern (2s sajda, 1.5s jalsa, 2s sajda, floor impulse at onset, prox + shadow) -> counts HIGH
+    @Test
+    fun prayerMatRealPattern2sSajda1_5sJalsa2sSajdaWithImpulseAndShadowCountsHigh() {
+        val gen = SyntheticPrayerGenerator(seed = 1203L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        val confs = mutableListOf<CounterConfidence>()
+        val wps = listOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_000L, 100L, proxNear = false, lightLux = 120f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 100L, proxNear = true, lightLux = 10f, floorImpulseMps2 = 0.28f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = 120f, floorImpulseMps2 = 0f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 100L, proxNear = true, lightLux = 10f, floorImpulseMps2 = 0.28f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = 120f, floorImpulseMps2 = 0f),
+        )
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine) { out ->
+            if (out.eventType == FusionEventType.RAKAT_COUNTED) confs.add(out.rakatConfidence)
+        }
+        assertEquals(1, engine.stateMachine.completedRakats, "Real 2s-1.5s-2s Prayer Mat pattern with impulse + shadow must count 1 rakat")
+        assertEquals(listOf(CounterConfidence.HIGH), confs, "Real Prayer Mat pattern must score HIGH confidence")
+    }
+
+    // Review Fix 2: Chest 2-rakat prayer where rakat 2 has no Ruku -> completedRakats == 1 and exactly one UNCERTAIN_RAKAT with RUKU_NOT_OBSERVED
+    @Test
+    fun chestTwoRakatPrayerWithNoRukuOnRakat2CountsOneAndEmitsUncertainRukuNotObserved() {
+        val gen = SyntheticPrayerGenerator(seed = 1204L)
+        val engine = FusionEngine(TrackingMode.POCKET_CHEST)
+        val uncertainReasons = mutableListOf<Int>()
+        val wps = listOf(
+            // Initial Qiyam + Rakat 1 (full with Ruku)
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "QIYAM", 4_000L, 200L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "RUKU", 3_000L, 1_000L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "ITIDAL", 2_000L, 1_000L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", 3_500L, 1_000L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", 2_000L, 1_000L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", 3_500L, 1_000L),
+            // Stand up for Rakat 2 (Rakat 1 counted)
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "QIYAM", 5_000L, 1_100L),
+            // Rakat 2: Ruku missed -> goes straight to Sajda 1 -> Jalsa -> Sajda 2 -> Tashahhud
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", 3_500L, 1_000L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", 2_000L, 1_000L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", 3_500L, 1_000L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", 6_000L, 1_000L),
+        )
+        gen.streamWaypoints(TrackingMode.POCKET_CHEST, wps, engine) { out ->
+            if (out.eventType == FusionEventType.UNCERTAIN_RAKAT) {
+                uncertainReasons.add(out.uncertainReasonBits)
+            }
+        }
+        assertEquals(1, engine.stateMachine.completedRakats, "Rakat 1 must be counted and missed-Ruku rakat 2 must NOT be counted")
+        assertEquals(1, uncertainReasons.size, "Expected exactly 1 UNCERTAIN_RAKAT event for missed-Ruku rakat 2")
+        assertTrue(
+            (uncertainReasons[0] and UncertainRakatReason.RUKU_NOT_OBSERVED) != 0,
+            "Expected RUKU_NOT_OBSERVED bit on UNCERTAIN_RAKAT, got ${uncertainReasons[0]}",
+        )
+        assertTrue(
+            UncertainRakatReason.describe(UncertainRakatReason.RUKU_NOT_OBSERVED).contains("Ruku", ignoreCase = true),
+            "UncertainRakatReason.describe must describe RUKU_NOT_OBSERVED",
+        )
+    }
+
+    // Review Fix 3: Trouser kneeling chores ("kneel 3s -> half-rise to 30 deg for 2s -> kneel 3s -> stand") with continuous motion (0.4 m/s^2) -> 0 rakats
+    @Test
+    fun trouserKneelingChoresWithHalfRiseTo30DegAndContinuousMotionCountZeroRakats() {
+        // 3a. With continuous small motion (0.4 m/s^2, no 1.2s stillness)
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 1205L)
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            val wps = listOf(
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 3_000L, 200L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 900L, holdLinNoiseMps2 = 0.40f),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 30f, heightM = -0.22f, holdMs = 2_000L, transitionMs = 700L, holdLinNoiseMps2 = 0.40f),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 700L, holdLinNoiseMps2 = 0.40f),
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 4_000L, 900L),
+            )
+            gen.streamWaypoints(TrackingMode.POCKET_TROUSER, wps, engine)
+            assertEquals(0, engine.stateMachine.completedRakats, "Trouser kneeling chore with 0.4 m/s^2 motion must count 0 rakats")
+        }
+
+        // 3b. Even if kneeling holds are still, half-rising to 30 deg (not entering Jalsa band) must count 0 rakats
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 1206L)
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            val wps = listOf(
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 3_000L, 200L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 900L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 30f, heightM = -0.22f, holdMs = 2_000L, transitionMs = 700L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 700L),
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 4_000L, 900L),
+            )
+            gen.streamWaypoints(TrackingMode.POCKET_TROUSER, wps, engine)
+            assertEquals(0, engine.stateMachine.completedRakats, "Trouser kneel + half-rise to 30 deg + kneel must count 0 rakats")
+        }
+    }
+
     private fun runSyntheticCameraPrayer(
         gen: SyntheticPrayerGenerator,
         engine: FusionEngine,

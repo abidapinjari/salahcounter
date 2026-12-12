@@ -56,6 +56,7 @@ class SyntheticPrayerGenerator(
         val lightLux: Float = 5f,
         val floorImpulseMps2: Float = 0f,
         val sigMotionAtStart: Boolean = false,
+        val holdLinNoiseMps2: Float = 0f,
     )
 
     private var currentNs: Long = 1_000_000_000L
@@ -204,6 +205,11 @@ class SyntheticPrayerGenerator(
             // Hold phase
             val holdSteps = (wp.holdMs / (1000L / rateHz)).toInt().coerceAtLeast(1)
             for (i in 1..holdSteps) {
+                val holdMotion = if (wp.holdLinNoiseMps2 > 0f) {
+                    if ((i / 5) % 2 == 0) wp.holdLinNoiseMps2 else -wp.holdLinNoiseMps2
+                } else {
+                    0f
+                }
                 emitOneSample(
                     mode = mode,
                     flexDeg = curFlexDeg,
@@ -211,7 +217,7 @@ class SyntheticPrayerGenerator(
                     latDeg = curLatDeg,
                     twistDeg = curTwistDeg,
                     heightM = curHeightM,
-                    azWorldMps2 = 0f,
+                    azWorldMps2 = holdMotion,
                     proxNear = wp.proxNear,
                     lightLux = wp.lightLux,
                     engine = engine,

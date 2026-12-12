@@ -118,6 +118,7 @@ import com.namazcounter.domain.fusion.CalibrationWizardProgress
 import com.namazcounter.domain.fusion.DetectionEngineVersion
 import com.namazcounter.domain.fusion.FusionEngine
 import com.namazcounter.domain.fusion.FusionStatus
+import com.namazcounter.domain.fusion.UncertainRakatReason
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.CameraPoseView
 import com.namazcounter.platform.FusionPipelineHost
@@ -1555,6 +1556,7 @@ private fun SessionScreen(
     var wizardProgress by remember(session, trackingMode) { mutableStateOf<CalibrationWizardProgress?>(null) }
     var showUncertainToast by remember(session) { mutableStateOf(false) }
     var uncertainToastNonce by remember(session) { mutableStateOf(0) }
+    var uncertainToastReasonBits by remember(session) { mutableStateOf(UncertainRakatReason.NONE) }
     var isRecordingCsv by remember { mutableStateOf(PhoneDebugRecorder.isRecording) }
     var hasRecordedCsv by remember { mutableStateOf(PhoneDebugRecorder.lastRecordingPath != null) }
 
@@ -1755,6 +1757,7 @@ private fun SessionScreen(
                     }
                 }
                 is SessionEvent.UncertainRakat -> {
+                    uncertainToastReasonBits = event.reasonBits
                     uncertainToastNonce += 1
                     val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
                     debugLogs = debugLogBuffer.add(
@@ -1897,6 +1900,7 @@ private fun SessionScreen(
             isPocketMode = trackingMode.isPocket,
             isCameraOrMatMode = trackingMode == TrackingMode.CAMERA || trackingMode == TrackingMode.PRAYER_MAT,
             pocketShieldActive = pocketShieldActive,
+            isDebugRecording = PhoneDebugRecorder.isDebugBuild && isRecordingCsv,
         )
     )
 
@@ -2655,6 +2659,11 @@ private fun SessionScreen(
                     },
                     onDismiss = { showUncertainToast = false },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
+                    reasonHint = if ((uncertainToastReasonBits and UncertainRakatReason.RUKU_NOT_OBSERVED) != 0) {
+                        strings.fusionUncertainRukuNotObserved
+                    } else {
+                        null
+                    },
                 )
             }
             }
@@ -3677,6 +3686,7 @@ private fun SessionScreen(
                 },
                 onMarkGroundTruth = { code ->
                     PhoneDebugRecorder.markGroundTruth(code)
+                    PlatformFeedback.calibrated()
                     debugLogs = debugLogBuffer.add("GT", "Marked $code", currentTimeMillis())
                 },
                 onShareRecordedCsv = {
