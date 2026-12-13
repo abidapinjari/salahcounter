@@ -22,8 +22,9 @@ data class Quat(
     val w: Float = 1f,
 ) {
     fun normalized(): Quat {
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite() || !w.isFinite()) return IDENTITY
         val m = sqrt(x * x + y * y + z * z + w * w)
-        return if (m > 1e-6f) Quat(x / m, y / m, z / m, w / m) else IDENTITY
+        return if (m.isFinite() && m > 1e-6f) Quat(x / m, y / m, z / m, w / m) else IDENTITY
     }
 
     fun conjugate(): Quat = Quat(-x, -y, -z, w)
@@ -244,7 +245,7 @@ class OrientationEstimator(
         val hy = ay - dotV * vertY
         val hz = az - dotV * vertZ
         val hm = sqrt(hx * hx + hy * hy + hz * hz)
-        if (hm < 0.08f) return false
+        if (!hm.isFinite() || hm < 0.08f) return false
         hingeX = hx / hm
         hingeY = hy / hm
         hingeZ = hz / hm
@@ -259,14 +260,14 @@ class OrientationEstimator(
     fun setHingeFromBowGravity(gx: Float, gy: Float, gz: Float): Boolean {
         if (!hasQiyamAnchor) return false
         val gm = sqrt(gx * gx + gy * gy + gz * gz)
-        if (gm < 1e-4f) return false
+        if (!gm.isFinite() || gm < 1e-4f) return false
         val ux = gx / gm; val uy = gy / gm; val uz = gz / gm
         // g_curr = qRel^-1 * eVert, so axis rotating eVert toward forward is g_curr x eVert
         val hx = uy * vertZ - uz * vertY
         val hy = uz * vertX - ux * vertZ
         val hz = ux * vertY - uy * vertX
         val hm = sqrt(hx * hx + hy * hy + hz * hz)
-        if (hm < 0.15f) return false
+        if (!hm.isFinite() || hm < 0.15f) return false
         hingeX = hx / hm; hingeY = hy / hm; hingeZ = hz / hm
         reorthogonalizeBasis()
         hingeLearned = true
@@ -285,22 +286,31 @@ class OrientationEstimator(
         }
         prevTimestampMs = frame.timestampMs
 
-        // 1. Update world orientation quaternion
-        val rotFresh = frame.hasRotationVector && frame.rotVecAgeMs <= 500L
+        // 1. Update world orientation quaternion (rejecting non-finite sensor inputs)
+        val rotFinite = frame.qx.isFinite() && frame.qy.isFinite() && frame.qz.isFinite() && frame.qw.isFinite()
+        val gravFinite = frame.gx.isFinite() && frame.gy.isFinite() && frame.gz.isFinite()
+        val gyroFinite = frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()
+        val rotMagSq = if (rotFinite) {
+            frame.qx * frame.qx + frame.qy * frame.qy + frame.qz * frame.qz + frame.qw * frame.qw
+        } else {
+            0f
+        }
+        val rotFresh = frame.hasRotationVector && frame.rotVecAgeMs <= 500L &&
+            rotFinite && rotMagSq.isFinite() && rotMagSq >= 1e-6f
         if (rotFresh) {
             qx = frame.qx; qy = frame.qy; qz = frame.qz; qw = frame.qw
             normalizeCurrentQuat()
             hasQuaternion = true
             compInitialized = true
             quality = OrientationQuality.HIGH
-        } else if (frame.hasGyro && frame.gyroAgeMs <= 500L && frame.hasGravity) {
+        } else if (frame.hasGyro && gyroFinite && frame.gyroAgeMs <= 500L && frame.hasGravity && gravFinite) {
             stepComplementaryFilter(frame, dt)
             hasQuaternion = true
             quality = OrientationQuality.MEDIUM
-        } else if (frame.hasGravity) {
+        } else if (frame.hasGravity && gravFinite) {
             // Gravity-only fallback: construct tilt quaternion aligning device gravity with world +Z
             val gm = sqrt(frame.gx * frame.gx + frame.gy * frame.gy + frame.gz * frame.gz)
-            if (gm > 1e-3f) {
+            if (gm.isFinite() && gm > 1e-3f) {
                 setQuatFromGravity(frame.gx / gm, frame.gy / gm, frame.gz / gm)
                 hasQuaternion = true
             }
@@ -310,11 +320,11 @@ class OrientationEstimator(
         }
 
         // Bootstrap Qiyam anchor lazily on first valid orientation if not yet calibrated
-        if (!hasQiyamAnchor && (hasQuaternion || frame.hasGravity)) {
+        if (!hasQiyamAnchor && (hasQuaternion || (frame.hasGravity && gravFinite))) {
             qiyamQx = qx; qiyamQy = qy; qiyamQz = qz; qiyamQw = qw
-            if (frame.hasGravity) {
+            if (frame.hasGravity && gravFinite) {
                 val gm = sqrt(frame.gx * frame.gx + frame.gy * frame.gy + frame.gz * frame.gz)
-                if (gm > 1e-3f) {
+                if (gm.isFinite() && gm > 1e-3f) {
                     vertX = frame.gx / gm; vertY = frame.gy / gm; vertZ = frame.gz / gm
                 } else {
                     computeVertFromQiyamQuat()
@@ -347,11 +357,13 @@ class OrientationEstimator(
 
     /** Rotates device-frame vector `(vx, vy, vz)` into world frame using current quaternion; returns world Z (up). */
     fun rotateDeviceVectorWorldZ(vx: Float, vy: Float, vz: Float): Float {
+        if (!vx.isFinite() || !vy.isFinite() || !vz.isFinite()) return 0f
         if (!hasQuaternion) return vz
         val tx = 2f * (qy * vz - qz * vy)
         val ty = 2f * (qz * vx - qx * vz)
         val tz = 2f * (qx * vy - qy * vx)
-        return vz + qw * tz + (qx * ty - qy * tx)
+        val out = vz + qw * tz + (qx * ty - qy * tx)
+        return if (out.isFinite()) out else 0f
     }
 
     private fun decomposeQuaternion(frame: FusedFrame, dt: Float) {
@@ -393,8 +405,9 @@ class OrientationEstimator(
             latDeg = 0f
         }
 
-        // Flexion angular rate (deg/s)
-        val rateDps = if (frame.hasGyro && hingeLearned) {
+        // Flexion angular rate (deg/s) guarded against non-finite gyro or angle outputs
+        val gyroFinite = frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()
+        val rawRateDps = if (frame.hasGyro && gyroFinite && hingeLearned) {
             // Map device gyro into Qiyam frame: wQiyam = rotate(qRel, w)
             val wtx = 2f * (ry * frame.wz - rz * frame.wy)
             val wty = 2f * (rz * frame.wx - rx * frame.wz)
@@ -406,18 +419,22 @@ class OrientationEstimator(
         } else {
             (flexDeg - prevFlexionDeg) / dt
         }
+        val rateDps = if (rawRateDps.isFinite()) rawRateDps else 0f
 
-        prevFlexionDeg = flexDeg
-        angles.flexionDeg = flexDeg
-        angles.lateralDeg = latDeg
-        angles.twistDeg = twistDeg
-        angles.flexionRateDps = rateDps
-        angles.tiltFromQiyamDeg = totalTiltDeg
+        if (flexDeg.isFinite() && latDeg.isFinite() && twistDeg.isFinite() && totalTiltDeg.isFinite()) {
+            prevFlexionDeg = flexDeg
+            angles.flexionDeg = flexDeg
+            angles.lateralDeg = latDeg
+            angles.twistDeg = twistDeg
+            angles.flexionRateDps = rateDps
+            angles.tiltFromQiyamDeg = totalTiltDeg
+        }
     }
 
     private fun decomposeGravityOnly(frame: FusedFrame, dt: Float) {
+        if (!frame.gx.isFinite() || !frame.gy.isFinite() || !frame.gz.isFinite()) return
         val gm = sqrt(frame.gx * frame.gx + frame.gy * frame.gy + frame.gz * frame.gz)
-        if (gm < 1e-3f) return
+        if (!gm.isFinite() || gm < 1e-3f) return
         val ux = frame.gx / gm; val uy = frame.gy / gm; val uz = frame.gz / gm
         val dotVert = (ux * vertX + uy * vertY + uz * vertZ).coerceIn(-1f, 1f)
         val totalTiltDeg = acos(dotVert) * radToDeg
@@ -439,13 +456,16 @@ class OrientationEstimator(
             latDeg = 0f
         }
 
-        val rateDps = (flexDeg - prevFlexionDeg) / dt
-        prevFlexionDeg = flexDeg
-        angles.flexionDeg = flexDeg
-        angles.lateralDeg = latDeg
-        angles.twistDeg = 0f
-        angles.flexionRateDps = rateDps
-        angles.tiltFromQiyamDeg = totalTiltDeg
+        val rawRateDps = (flexDeg - prevFlexionDeg) / dt
+        val rateDps = if (rawRateDps.isFinite()) rawRateDps else 0f
+        if (flexDeg.isFinite() && latDeg.isFinite() && totalTiltDeg.isFinite()) {
+            prevFlexionDeg = flexDeg
+            angles.flexionDeg = flexDeg
+            angles.lateralDeg = latDeg
+            angles.twistDeg = 0f
+            angles.flexionRateDps = rateDps
+            angles.tiltFromQiyamDeg = totalTiltDeg
+        }
     }
 
     private fun maybeLearnHingeOnline(
@@ -454,7 +474,7 @@ class OrientationEstimator(
         frame: FusedFrame,
     ) {
         // Accumulate principal horizontal gyro axis while actively rotating forward
-        if (frame.hasGyro) {
+        if (frame.hasGyro && frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()) {
             val wtx = 2f * (ry * frame.wz - rz * frame.wy)
             val wty = 2f * (rz * frame.wx - rx * frame.wz)
             val wtz = 2f * (rx * frame.wy - ry * frame.wx)
@@ -466,7 +486,7 @@ class OrientationEstimator(
             val hy = wqy - dotV * vertY
             val hz = wqz - dotV * vertZ
             val hm = sqrt(hx * hx + hy * hy + hz * hz)
-            if (hm > 0.25f) {
+            if (hm.isFinite() && hm > 0.25f) {
                 // Keep consistent sign with accumulated vector
                 val align = if (gyroAxisAccWeight > 0f &&
                     (hx * gyroAxisAccX + hy * gyroAxisAccY + hz * gyroAxisAccZ) < 0f
@@ -647,7 +667,7 @@ class OrientationEstimator(
 
     private fun normalizeCurrentQuat() {
         val m = sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
-        if (m > 1e-6f) {
+        if (m.isFinite() && m > 1e-6f) {
             qx /= m; qy /= m; qz /= m; qw /= m
         } else {
             qx = 0f; qy = 0f; qz = 0f; qw = 1f

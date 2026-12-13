@@ -493,6 +493,7 @@ actual fun SensorStreamEffect(
             motionManager.stopAccelerometerUpdates()
             altimeter?.stopRelativeAltitudeUpdates()
             pedometer?.stopPedometerEventUpdates()
+            sensorQueue.cancelAllOperations()
             if (proxObserver != null) {
                 NSNotificationCenter.defaultCenter.removeObserver(proxObserver)
             }

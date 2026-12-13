@@ -379,6 +379,9 @@ class FusionDetectionUnitTest {
         assertTrue(decoded.rukuFlexDeg.isFinite())
         assertTrue(decoded.sajdaFlexDeg.isFinite())
         assertTrue(decoded.heightSigmaM.isFinite())
+        assertTrue(decoded.qiyamQuat.x.isFinite())
+        assertTrue(decoded.qiyamQuat.y.isFinite())
+        assertTrue(decoded.qiyamQuat.z.isFinite())
         assertTrue(decoded.qiyamQuat.w.isFinite())
 
         // Empty camera room (cameraStandingHipY == null) must never advance CAMERA_STAND stillness
@@ -432,6 +435,248 @@ class FusionDetectionUnitTest {
             belief.pJalsa >= 0.35f,
             "Without linear accel, comingFromSajda must not crush JALSA into QIYAM (pJalsa=${belief.pJalsa}, pQiyam=${belief.pQiyam})"
         )
+    }
+
+    @Test
+    fun nanAndInfinityInputsNeverPoisonFrameAlignerOrientationOrKinematics() {
+        val aligner = FrameAligner(FusionConfig.DEFAULT)
+        val orient = OrientationEstimator(FusionConfig.DEFAULT)
+        val kin = VerticalKinematics(FusionConfig.DEFAULT)
+        val ev = RawSensorEvent()
+        val captured = mutableListOf<FusedFrame>()
+
+        val onFrame = FrameAligner.FusedFrameListener { f ->
+            orient.step(f)
+            kin.step(f, orient)
+            captured.add(FusedFrame().apply {
+                qx = f.qx; qy = f.qy; qz = f.qz; qw = f.qw
+                gx = f.gx; gy = f.gy; gz = f.gz
+            })
+        }
+
+        // Establish valid baseline frames at 50 Hz
+        for (i in 0..10) {
+            val tsNs = (1_000L + i * 20L) * 1_000_000L
+            ev.set(RawSensorType.GAME_ROTATION_VECTOR, 0f, 0f, 0f, 1f, tsNs, 3)
+            aligner.onEvent(ev, onFrame)
+            ev.set(RawSensorType.GRAVITY, 0f, 9.80665f, 0f, 0f, tsNs, 3)
+            aligner.onEvent(ev, onFrame)
+            ev.set(RawSensorType.LINEAR_ACCEL, 0f, 0f, 0f, 0f, tsNs, 3)
+            aligner.onEvent(ev, onFrame)
+            ev.set(RawSensorType.GYRO, 0f, 0f, 0f, 0f, tsNs, 3)
+            aligner.onEvent(ev, onFrame)
+        }
+        assertTrue(captured.isNotEmpty())
+
+        // Inject NaN / Infinity across every channel via RawSensorEvent
+        val badTsNs = 1_240L * 1_000_000L
+        ev.set(RawSensorType.GRAVITY, Float.NaN, Float.POSITIVE_INFINITY, 0f, 0f, badTsNs, 3)
+        aligner.onEvent(ev, onFrame)
+        ev.set(RawSensorType.LINEAR_ACCEL, Float.NaN, 0f, Float.NEGATIVE_INFINITY, 0f, badTsNs, 3)
+        aligner.onEvent(ev, onFrame)
+        ev.set(RawSensorType.GYRO, Float.NaN, 0f, 0f, 0f, badTsNs, 3)
+        aligner.onEvent(ev, onFrame)
+        ev.set(RawSensorType.PRESSURE, Float.NaN, 0f, 0f, 0f, badTsNs, 3)
+        aligner.onEvent(ev, onFrame)
+        ev.set(RawSensorType.GAME_ROTATION_VECTOR, Float.NaN, 0f, 0f, 1f, badTsNs, 3)
+        aligner.onEvent(ev, onFrame)
+        // Degenerate near-zero quaternion must also be rejected
+        ev.set(RawSensorType.GAME_ROTATION_VECTOR, 0f, 0f, 0f, 0f, badTsNs + 1_000_000L, 3)
+        aligner.onEvent(ev, onFrame)
+
+        // Also inject a directly corrupted FusedFrame into OrientationEstimator & VerticalKinematics
+        val poisonFrame = FusedFrame().apply {
+            timestampMs = 1_260L
+            hasRotationVector = true; isGameRotationVector = true; rotVecAgeMs = 0L
+            qx = Float.NaN; qy = 0f; qz = 0f; qw = 1f
+            hasGravity = true; gx = Float.POSITIVE_INFINITY; gy = 9.80665f; gz = 0f; gravityAgeMs = 0L
+            hasLinearAccel = true; linDevX = Float.NaN; linDevY = 0f; linDevZ = Float.NEGATIVE_INFINITY; linAccelAgeMs = 0L
+            hasGyro = true; wx = Float.NaN; wy = 0f; wz = 0f; gyroAgeMs = 0L
+            hasPressure = true; pressureHpa = Float.NaN; pressureAgeMs = 0L
+        }
+        val badAngles = orient.step(poisonFrame)
+        val badKin = kin.step(poisonFrame, orient)
+        assertTrue(badAngles.flexionDeg.isFinite())
+        assertTrue(badAngles.lateralDeg.isFinite())
+        assertTrue(badAngles.twistDeg.isFinite())
+        assertTrue(badKin.heightRelQiyamM.isFinite())
+        assertTrue(badKin.lastTransitionDeltaM.isFinite())
+        val curQ = orient.currentQuaternion()
+        assertTrue(curQ.x.isFinite() && curQ.y.isFinite() && curQ.z.isFinite() && curQ.w.isFinite())
+
+        // Subsequent valid sample must continue cleanly without NaN propagation
+        val nextTsNs = 1_280L * 1_000_000L
+        var recovered = false
+        val recoveryListener = FrameAligner.FusedFrameListener { f ->
+            val a = orient.step(f)
+            val k = kin.step(f, orient)
+            assertTrue(f.qx.isFinite() && f.qy.isFinite() && f.qz.isFinite() && f.qw.isFinite())
+            assertTrue(a.flexionDeg.isFinite() && k.heightRelQiyamM.isFinite())
+            recovered = true
+        }
+        ev.set(RawSensorType.GRAVITY, 0f, 9.80665f, 0f, 0f, nextTsNs, 3)
+        aligner.onEvent(ev, recoveryListener)
+        ev.set(RawSensorType.LINEAR_ACCEL, 0f, 0f, 0f, 0f, nextTsNs, 3)
+        aligner.onEvent(ev, recoveryListener)
+        ev.set(RawSensorType.GYRO, 0f, 0f, 0f, 0f, nextTsNs, 3)
+        aligner.onEvent(ev, recoveryListener)
+        ev.set(RawSensorType.GAME_ROTATION_VECTOR, 0f, 0f, 0f, 1f, nextTsNs, 3)
+        aligner.onEvent(ev, recoveryListener)
+        assertTrue(recovered, "Pipeline must recover cleanly on next valid frame after NaN injection")
+    }
+
+    @Test
+    fun barometerWindowExpiresStaleNoisySamplesAndCapsBlendAt15Cm() {
+        val kin = VerticalKinematics(FusionConfig.DEFAULT)
+        val orient = OrientationEstimator(FusionConfig.DEFAULT)
+        val frame = FusedFrame().apply {
+            hasRotationVector = true; isGameRotationVector = true; rotVecAgeMs = 0L
+            qx = 0f; qy = 0f; qz = 0f; qw = 1f
+            hasGravity = true; gx = 0f; gy = 0f; gz = 9.80665f; gravityAgeMs = 0L
+            hasLinearAccel = true; linAccelAgeMs = 0L
+            hasGyro = true; gyroAgeMs = 0L
+            hasPressure = true; pressureAgeMs = 0L
+        }
+
+        // 1. Feed noisy barometer bursts (std >> baroNoiseMaxHpa = 0.08 hPa) so baroValid becomes false
+        var tMs = 1_000L
+        for (i in 0 until 6) {
+            frame.timestampMs = tMs
+            frame.pressureHpa = if (i % 2 == 0) 1013.0f else 1013.6f
+            frame.pressureAgeMs = 0L
+            orient.step(frame)
+            kin.step(frame, orient)
+            tMs += 200L
+        }
+        assertFalse(kin.state.baroValid, "High-variance barometer bursts must invalidate baroValid")
+
+        // 2. Advance > baroWindowMs (2500 ms) with steady barometer samples -> stale noisy samples must expire
+        tMs += 2_500L
+        for (i in 0 until 6) {
+            frame.timestampMs = tMs
+            frame.pressureHpa = 1013.25f
+            frame.pressureAgeMs = 0L
+            orient.step(frame)
+            kin.step(frame, orient)
+            tMs += 200L
+        }
+        assertTrue(kin.state.baroValid, "Stale noisy barometer samples older than baroWindowMs must expire and restore baroValid")
+
+        // 3. Apply a -1.5 m barometer drift (+0.18 hPa) while ZUPT height stays 0.0 m -> strict <= 0.15 m influence
+        kin.reset()
+        tMs = 1_000L
+        repeat(1_250) { idx ->
+            frame.timestampMs = tMs
+            if (idx % 50 == 0) {
+                frame.pressureHpa = 1013.25f + (idx / 50) * 0.0072f
+                frame.pressureAgeMs = 0L
+            } else {
+                frame.pressureAgeMs = (idx % 50) * 20L
+            }
+            orient.step(frame)
+            kin.step(frame, orient)
+            tMs += 20L
+        }
+        assertTrue(
+            abs(kin.state.heightRelQiyamM) <= 0.155f,
+            "Barometer blend on -1.5 m drift must be strictly capped <= 0.15 m (10% max), got ${kin.state.heightRelQiyamM}",
+        )
+    }
+
+    @Test
+    fun frameAlignerAsymmetricBatchingDoesNotStealClockOrEmitFalseGap() {
+        val aligner = FrameAligner(FusionConfig.DEFAULT)
+        val ev = RawSensorEvent()
+
+        // Prime GAME_ROTATION_VECTOR first so it owns primaryClockSource, with ACCEL alongside at 50 Hz (1000..1400 ms)
+        for (i in 0..20) {
+            val tsNs = (1_000L + i * 20L) * 1_000_000L
+            ev.set(RawSensorType.GAME_ROTATION_VECTOR, 0f, 0f, 0f, 1f, tsNs, 3)
+            aligner.onEvent(ev) {}
+            ev.set(RawSensorType.ACCEL, 0f, 9.80665f, 0f, 0f, tsNs, 3)
+            aligner.onEvent(ev) {}
+        }
+        assertEquals(RawSensorType.GAME_ROTATION_VECTOR, aligner.activePrimaryClockSource)
+
+        // Asymmetric HAL batching: ACCEL keeps streaming at 50 Hz through 2440 ms (2 ticks past 1000 ms primary silence)
+        // while GAME_ROTATION_VECTOR is buffered in the sensor FIFO -> ACCEL must NOT steal primaryClockSource or emit gapDetected
+        var falseGapCount = 0
+        for (tMs in 1_420L..2_440L step 20L) {
+            ev.set(RawSensorType.ACCEL, 0f, 9.80665f, 0f, 0f, tMs * 1_000_000L, 3)
+            aligner.onEvent(ev) { f ->
+                if (f.gapDetected) falseGapCount += 1
+            }
+        }
+        assertEquals(
+            RawSensorType.GAME_ROTATION_VECTOR,
+            aligner.activePrimaryClockSource,
+            "2 secondary ticks past freeze threshold must not steal primaryClockSource during asymmetric batching",
+        )
+        assertEquals(0, falseGapCount, "Asymmetric batching must not emit a false gapDetected")
+
+        // GAME_ROTATION_VECTOR flushes its buffered batch (1420..2460 ms) -> zero false gaps and primary stays active
+        for (tMs in 1_420L..2_460L step 20L) {
+            ev.set(RawSensorType.GAME_ROTATION_VECTOR, 0f, 0f, 0f, 1f, tMs * 1_000_000L, 3)
+            aligner.onEvent(ev) { f ->
+                if (f.gapDetected) falseGapCount += 1
+            }
+        }
+        assertEquals(RawSensorType.GAME_ROTATION_VECTOR, aligner.activePrimaryClockSource)
+        assertEquals(0, falseGapCount, "Flushing primary batch must not emit a false gapDetected")
+
+        // Now GAME_ROTATION_VECTOR truly stalls permanently while ACCEL streams continuously at 50 Hz ->
+        // after >= 5 confirm ticks past 1000 ms, ACCEL cleanly fails over with ZERO spurious gapDetected
+        for (tMs in 2_480L..3_800L step 20L) {
+            ev.set(RawSensorType.ACCEL, 0f, 9.80665f, 0f, 0f, tMs * 1_000_000L, 3)
+            aligner.onEvent(ev) { f ->
+                if (f.gapDetected) falseGapCount += 1
+            }
+        }
+        assertEquals(RawSensorType.ACCEL, aligner.activePrimaryClockSource, "Permanent primary stall must fail over to ACCEL")
+        assertEquals(0, falseGapCount, "Continuous-stream primary failover must not emit spurious GAP_FROZEN")
+    }
+
+    @Test
+    fun activityGateLooseTrouserPocketTolerates42DegEnclosedAndRejectsUnenclosed() {
+        val gate = ActivityGate(FusionConfig.DEFAULT)
+        val angles = BodyAngles().apply {
+            flexionDeg = 52f
+            lateralDeg = 42f
+            twistDeg = 42f
+            quality = OrientationQuality.HIGH
+        }
+        val enclosedFrame = FusedFrame().apply {
+            hasGyro = true; wx = 0.1f; wy = 0.1f; wz = 0.1f; gyroAgeMs = 0L
+            hasLinearAccel = true; linDevX = 0f; linDevY = 0f; linDevZ = 0f; linAccelAgeMs = 0L
+            hasProximity = true; proximityNear = true; proximityAgeMs = 0L
+            hasLight = true; lightLux = 2f; lightAgeMs = 0L
+        }
+
+        // Enclosed calm trouser pocket with 42 deg lateral/twist -> allowed (<= 48 deg limit)
+        for (i in 0..25) {
+            enclosedFrame.timestampMs = 1_000L + i * 20L
+            val status = gate.step(TrackingMode.POCKET_TROUSER, enclosedFrame, angles)
+            assertTrue(
+                status.state.allowsStateAdvance,
+                "Enclosed calm trouser pocket at 42 deg must allow state advance, got ${status.state}",
+            )
+        }
+
+        // Same 42 deg lateral/twist when NOT enclosed (out of pocket / bright room) -> rejected as HANDLING (> 35 deg)
+        gate.reset()
+        val unenclosedFrame = FusedFrame().apply {
+            hasGyro = true; wx = 0.1f; wy = 0.1f; wz = 0.1f; gyroAgeMs = 0L
+            hasLinearAccel = true; linDevX = 0f; linDevY = 0f; linDevZ = 0f; linAccelAgeMs = 0L
+            hasProximity = true; proximityNear = false; proximityAgeMs = 0L
+            hasLight = true; lightLux = 200f; lightAgeMs = 0L
+        }
+        var handlingTriggered = false
+        for (i in 0..25) {
+            unenclosedFrame.timestampMs = 2_000L + i * 20L
+            val status = gate.step(TrackingMode.POCKET_TROUSER, unenclosedFrame, angles)
+            if (status.state == ActivityState.HANDLING) handlingTriggered = true
+        }
+        assertTrue(handlingTriggered, "Unenclosed phone at 42 deg lateral/twist must trigger HANDLING")
     }
 
     private fun mulQuat(a: Quat, b: Quat): Quat = Quat(

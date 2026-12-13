@@ -153,13 +153,18 @@ class FusionEngine(
         anchors.loadProfile(profile)
         if (profile.isUserCalibrated && profile.mode.isPocket) {
             orientation.setQiyamAnchor(profile.qiyamQuat, resetHinge = true)
-            val bowQ = profile.rukuQuat ?: profile.sajdaQuat
-            if (bowQ != null) {
-                orientation.setHingeFromBowAnchor(bowQ)
+            val learnedFromRuku = profile.rukuQuat?.let { orientation.setHingeFromBowAnchor(it) } == true
+            if (!learnedFromRuku) {
+                profile.sajdaQuat?.let { orientation.setHingeFromBowAnchor(it) }
             }
         }
         if (profile.mode == TrackingMode.CAMERA && profile.isUserCalibrated) {
-            cameraEvidence.setStandingHipReference(profile.standingHipHeightNorm)
+            val torsoRef = if (cameraEvidence.lastTorsoLen2D > 0.10f) {
+                cameraEvidence.lastTorsoLen2D
+            } else {
+                cameraEvidence.standingTorsoLen
+            }
+            cameraEvidence.setStandingHipReference(profile.standingHipHeightNorm, torsoRef)
         }
         if (profile.mode.isPocket && profile.roomLux > 1f) {
             activityGate.setPocketBaselineLux((profile.roomLux * 0.08f).coerceIn(3f, 20f))
@@ -341,6 +346,7 @@ class FusionEngine(
             effectiveFlexDeg = cameraEvidence.lastTorsoInclinationDeg,
             kinematics = kinematics.state,
             hasLinearAccel = false,
+            cameraStandUpConfirmed = cameraEvidence.isCameraStandUpConfirmed,
         )
         if (out.clearCycleContamination) {
             activityGate.clearCycleContamination()

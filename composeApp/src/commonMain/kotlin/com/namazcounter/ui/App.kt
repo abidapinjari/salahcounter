@@ -2127,6 +2127,9 @@ private fun SessionScreen(
             0.dp
         }
         var cameraFrameAspectRatio by remember(session) { mutableStateOf<Float?>(null) }
+        val activeFusionStatus = if (isV3) fusionStatus else null
+        val displayPosture = activeFusionStatus?.uiPosture ?: state.posture
+        val displayPhaseState = activeFusionStatus?.currentState
 
         val onRecalibrateSensors: () -> Unit = {
             if (isV3) {
@@ -2191,7 +2194,8 @@ private fun SessionScreen(
                         }
                     } else {
                         targetLostSinceMs = -1L
-                        val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now)
+                        val isTargetLocked = updatedTrack.lockedTrackId != null && targetFrame != null
+                        val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now, isLockedTarget = isTargetLocked)
                         guardState = updatedGuard
                         if (updatedGuard.isBlockingCounting) {
                             if (targetFrame != null) {
@@ -2226,7 +2230,8 @@ private fun SessionScreen(
                         }
                     } else {
                         targetLostSinceMs = -1L
-                        val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now)
+                        val isTargetLocked = updatedTrack.lockedTrackId != null && targetFrame != null
+                        val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now, isLockedTarget = isTargetLocked)
                         guardState = updatedGuard
                         if (updatedGuard.isBlockingCounting) {
                             session.holdForContextGuard()
@@ -2315,7 +2320,7 @@ private fun SessionScreen(
             SensorSessionBackdrop(
                 mode = trackingMode,
                 status = sensorStatus,
-                posture = state.posture,
+                posture = displayPosture,
                 onRecalibrate = onRecalibrateSensors,
                 onEnablePocketShield = { pocketShieldActive = true },
                 onOpenDebug = { showSensorDebug = true },
@@ -2621,7 +2626,11 @@ private fun SessionScreen(
                             )
                         }
                         if (!isCompactHeight && !isTabletopSplit && !isFoldableDualPane) {
-                            StandingInstructionBanner(state = state)
+                            StandingInstructionBanner(
+                                state = state,
+                                postureOverride = displayPosture,
+                                phaseState = displayPhaseState,
+                            )
                         }
                     }
                 } else if (isV3) {
@@ -2743,6 +2752,32 @@ private fun SessionScreen(
                         }
                     }
 
+                    // Camera standing-reference Recalibrate button in V3 Camera mode (>= 48dp touch target)
+                    if (trackingMode.usesCamera && isV3) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("camera_recalibrate_button")
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppTheme.PillBackground)
+                                .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                                    onRecalibrateSensors()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.sensorRecalibrate,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppTheme.TextPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
                     // Real-time Sensor Debug Overlay toggle (accessible >= 48dp touch target)
                     Box(
                         modifier = Modifier
@@ -2763,10 +2798,10 @@ private fun SessionScreen(
 
                     if (includePostureCard) {
                         ActivePostureDisplayCard(
-                            posture = state.posture,
+                            posture = displayPosture,
                             personVisible = state.personVisible,
                             compact = false,
-                            confidence = if (isV3) (fusionStatus?.lastRakatConfidence ?: c.confidence) else null,
+                            confidence = if (isV3) (activeFusionStatus?.lastRakatConfidence ?: c.confidence) else null,
                         )
                     }
                 }
@@ -2939,7 +2974,11 @@ private fun SessionScreen(
 
                 if (trackingMode.usesCamera && (isTabletopSplit || isFoldableDualPane) && !guardState.isBlockingCounting) {
                     Spacer(Modifier.height(6.dp))
-                    StandingInstructionBanner(state = state)
+                    StandingInstructionBanner(
+                        state = state,
+                        postureOverride = displayPosture,
+                        phaseState = displayPhaseState,
+                    )
                 }
 
                 if (isTaraweeh && c.completed >= c.target) {
@@ -3273,10 +3312,10 @@ private fun SessionScreen(
                                             }
                                         }
                                         ActivePostureDisplayCard(
-                                            posture = state.posture,
+                                            posture = displayPosture,
                                             personVisible = state.personVisible,
                                             compact = false,
-                                            confidence = if (isV3) (fusionStatus?.lastRakatConfidence ?: c.confidence) else null,
+                                            confidence = if (isV3) (activeFusionStatus?.lastRakatConfidence ?: c.confidence) else null,
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
@@ -3375,10 +3414,10 @@ private fun SessionScreen(
                                     if (isCameraLandscape) {
                                         Spacer(Modifier.height(4.dp))
                                         ActivePostureDisplayCard(
-                                            posture = state.posture,
+                                            posture = displayPosture,
                                             personVisible = state.personVisible,
                                             compact = true,
-                                            confidence = if (isV3) (fusionStatus?.lastRakatConfidence ?: c.confidence) else null,
+                                            confidence = if (isV3) (activeFusionStatus?.lastRakatConfidence ?: c.confidence) else null,
                                         )
                                     }
 
@@ -3649,7 +3688,7 @@ private fun SessionScreen(
                 status = if (trackingMode.usesCamera) null else sensorStatus,
                 guardState = if (trackingMode.usesCamera) guardState else null,
                 pocketDetection = if (trackingMode.usesCamera) cameraGuard.pocketDetection else sensorStatus.pocketDetection,
-                posture = state.posture,
+                posture = displayPosture,
                 logs = debugLogs,
                 onClearLogs = { debugLogs = debugLogBuffer.clear() },
                 onClose = { showSensorDebug = false },

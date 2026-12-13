@@ -173,6 +173,7 @@ class PrayerStateMachine(
     private var rukuPeakConf: Float = 0f
     private var sajda1Observed: Boolean = false
     private var sajda1PeakConf: Float = 0f
+    private var sajda1ImpulseCorroborated: Boolean = false
     private var sajda1RefFlexDeg: Float = 0f
     private var sajda1MinHeightM: Float = 0f
     private var sajda1OnsetMs: Long = Long.MIN_VALUE
@@ -182,12 +183,14 @@ class PrayerStateMachine(
     private var riseConf: Float = 0f
     private var sajda2Observed: Boolean = false
     private var sajda2PeakConf: Float = 0f
+    private var sajda2ImpulseCorroborated: Boolean = false
     private var sajda2RefFlexDeg: Float = 0f
     private var sajda2MinHeightM: Float = 0f
     private var sajda2RiseCueMs: Long = 0L
     private var cycleContaminated: Boolean = false
     private var cycleUncertain: Boolean = false
     private var matRiseReleaseMs: Long = 0L
+    private var matCleanReleaseConfirmed: Boolean = false
 
     // Zero-allocation tracker for unexplained prostrations when QIYAM -> SAJDA is rejected
     // in Ruku-observable modes (POCKET_CHEST, CAMERA).
@@ -223,6 +226,7 @@ class PrayerStateMachine(
         effectiveFlexDeg: Float,
         kinematics: VerticalKinematicsState,
         hasLinearAccel: Boolean = true,
+        cameraStandUpConfirmed: Boolean = true,
     ): StateMachineStepOutput {
         output.eventType = FusionEventType.NONE
         output.rakatScore = 0f
@@ -289,7 +293,16 @@ class PrayerStateMachine(
         if (isMatMode) {
             stepPrayerMat(nowMs, dtMs, belief)
         } else {
-            stepFullBodyMode(mode, nowMs, dtMs, belief, effectiveFlexDeg, kinematics, hasLinearAccel)
+            stepFullBodyMode(
+                mode = mode,
+                nowMs = nowMs,
+                dtMs = dtMs,
+                belief = belief,
+                effectiveFlexDeg = effectiveFlexDeg,
+                kinematics = kinematics,
+                hasLinearAccel = hasLinearAccel,
+                cameraStandUpConfirmed = cameraStandUpConfirmed,
+            )
         }
 
         syncOutput(belief.observedMask)
@@ -337,12 +350,15 @@ class PrayerStateMachine(
                     enterState(PrayerPhaseState.SAJDA_1, nowMs)
                     sajda1Observed = true
                     sajda1PeakConf = belief.confidence
+                    sajda1ImpulseCorroborated = belief.matFloorCorroborated
                     sajda1OnsetMs = onsetMs
                     riseObserved = false
                     riseConf = 0f
                     sajda2Observed = false
                     sajda2PeakConf = 0f
+                    sajda2ImpulseCorroborated = false
                     matRiseReleaseMs = 0L
+                    matCleanReleaseConfirmed = false
                     cycleContaminated = false
                     cycleUncertain = false
                     output.clearCycleContamination = true
@@ -350,10 +366,12 @@ class PrayerStateMachine(
             }
             PrayerPhaseState.SAJDA_1 -> {
                 if (belief.confidence > sajda1PeakConf) sajda1PeakConf = belief.confidence
+                if (belief.matFloorCorroborated) sajda1ImpulseCorroborated = true
                 val released = belief.matLuxRecovered || belief.matProximityFar
                 if (exitHoldMs >= config.exitHoldMs && released) {
                     sajda1EndMs = nowMs
                     matRiseReleaseMs = exitHoldMs
+                    matCleanReleaseConfirmed = true
                     enterState(PrayerPhaseState.JALSA, nowMs)
                 }
             }
@@ -372,14 +390,17 @@ class PrayerStateMachine(
                 }
                 if (sajdaCandMs >= config.matHoldSajdaMs) {
                     val sajda2OnsetGap = (nowMs - sajdaCandMs) - sajda1EndMs + config.exitHoldMs
+                    val releaseSatisfied = matRiseReleaseMs >= config.riseMinMs ||
+                        (matCleanReleaseConfirmed && sajda2OnsetGap >= config.matPairGapMinMs)
                     if (sajda2OnsetGap in config.matPairGapMinMs..config.matPairGapMaxMs &&
-                        matRiseReleaseMs >= config.riseMinMs
+                        releaseSatisfied
                     ) {
                         riseObserved = true
                         riseConf = if (belief.matLuxRecovered && belief.matProximityFar) 0.95f else 0.85f
                         enterState(PrayerPhaseState.SAJDA_2, nowMs)
                         sajda2Observed = true
                         sajda2PeakConf = belief.confidence
+                        sajda2ImpulseCorroborated = belief.matFloorCorroborated
                     } else {
                         // Too quick flicker (< 500 ms) — reject once and reset candidate hold
                         rejectedTransitionsCount += 1
@@ -389,6 +410,7 @@ class PrayerStateMachine(
             }
             PrayerPhaseState.SAJDA_2 -> {
                 if (belief.confidence > sajda2PeakConf) sajda2PeakConf = belief.confidence
+                if (belief.matFloorCorroborated) sajda2ImpulseCorroborated = true
                 val released = belief.matLuxRecovered || belief.matProximityFar
                 if (exitHoldMs >= config.exitHoldMs && released) {
                     evaluateAndMaybeCountRakat(nowMs, PostureObservedMask.SAJDA)
@@ -411,6 +433,7 @@ class PrayerStateMachine(
         effectiveFlexDeg: Float,
         kinematics: VerticalKinematicsState,
         hasLinearAccel: Boolean,
+        cameraStandUpConfirmed: Boolean,
     ) {
         val canObserveRuku = PostureObservedMask.canObserveRuku(belief.observedMask)
         val isTrouser = mode == TrackingMode.POCKET_TROUSER
@@ -426,7 +449,7 @@ class PrayerStateMachine(
 
         when (currentState) {
             PrayerPhaseState.IDLE -> {
-                if (qiyamCandMs >= config.holdQiyamMs) {
+                if (qiyamCandMs >= config.holdQiyamMs && (mode != TrackingMode.CAMERA || cameraStandUpConfirmed)) {
                     enterState(PrayerPhaseState.QIYAM, nowMs)
                     startCleanCycle(nowMs, belief.confidence)
                 } else if (sajdaCandMs >= config.holdSajdaMs || rukuCandMs >= config.holdRukuMs) {
@@ -440,6 +463,16 @@ class PrayerStateMachine(
 
             PrayerPhaseState.QIYAM -> {
                 if (belief.confidence > qiyamPeakConf) qiyamPeakConf = belief.confidence
+                if (cycleContaminated &&
+                    !rukuObserved &&
+                    !sajda1Observed &&
+                    !sajda2Observed &&
+                    unexplainedStage == 0 &&
+                    qiyamCandMs >= config.holdQiyamMs &&
+                    (mode != TrackingMode.CAMERA || cameraStandUpConfirmed)
+                ) {
+                    startCleanCycle(nowMs, belief.confidence)
+                }
                 if (unexplainedStage == 0 &&
                     kinematics.isStill &&
                     kinematics.stillDurationMs >= config.holdQiyamMs &&
@@ -461,7 +494,15 @@ class PrayerStateMachine(
                     // Ruku-observable modes (POCKET_CHEST / CAMERA): strictly reject QIYAM -> SAJDA_1,
                     // but track unexplained double-sajda cycles to emit UNCERTAIN_RAKAT (RUKU_NOT_OBSERVED)
                     // rather than silently dropping the rakat.
-                    stepUnexplainedSajdaInQiyam(mode, nowMs, dtMs, belief, effectiveFlexDeg, kinematics)
+                    stepUnexplainedSajdaInQiyam(
+                        mode = mode,
+                        nowMs = nowMs,
+                        dtMs = dtMs,
+                        belief = belief,
+                        effectiveFlexDeg = effectiveFlexDeg,
+                        kinematics = kinematics,
+                        cameraStandUpConfirmed = cameraStandUpConfirmed,
+                    )
                 }
             }
 
@@ -523,6 +564,8 @@ class PrayerStateMachine(
                 )
                 val riseSatisfied = if (isTrouser) {
                     flexRiseDeg >= config.riseMinFlexDeg ||
+                        (flexRiseDeg >= 30f && belief.pJalsa >= config.enterP) ||
+                        (flexRiseDeg >= 25f && heightRiseM >= 0.12f && belief.pJalsa >= 0.75f) ||
                         (heightRiseM >= config.riseMinHeightM && belief.pJalsa >= config.enterP)
                 } else {
                     flexRiseDeg >= config.riseMinFlexDeg || heightRiseM >= config.riseMinHeightM
@@ -535,10 +578,14 @@ class PrayerStateMachine(
 
                 if (jalsaCandMs >= config.holdJalsaMs && riseCueMs >= config.riseMinMs) {
                     riseObserved = true
-                    val bothCues = flexRiseDeg >= config.riseMinFlexDeg && heightRiseM >= config.riseMinHeightM
+                    val bothCues = if (isTrouser) {
+                        flexRiseDeg >= 30f && heightRiseM >= 0.12f
+                    } else {
+                        flexRiseDeg >= config.riseMinFlexDeg && heightRiseM >= config.riseMinHeightM
+                    }
                     riseConf = if (bothCues) 0.96f else 0.86f
                     enterState(PrayerPhaseState.JALSA, nowMs)
-                } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics)) {
+                } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed)) {
                     // Stood all the way back up after only 1 Sajda -> abort cycle (0 rakats)
                     handleSingleSajdaAbort(nowMs, belief.confidence)
                 }
@@ -552,7 +599,7 @@ class PrayerStateMachine(
                     sajda2RefFlexDeg = effectiveFlexDeg
                     sajda2MinHeightM = kinematics.heightRelQiyamM
                     sajda2RiseCueMs = 0L
-                } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics)) {
+                } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed)) {
                     // Stood up from Jalsa without performing Sajda 2 -> abort cycle (0 rakats)
                     handleSingleSajdaAbort(nowMs, belief.confidence)
                 }
@@ -582,6 +629,8 @@ class PrayerStateMachine(
                 )
                 val rise2Satisfied = if (isTrouser) {
                     flexRise2Deg >= config.riseMinFlexDeg ||
+                        (flexRise2Deg >= 30f && belief.pJalsa >= config.enterP) ||
+                        (flexRise2Deg >= 25f && heightRise2M >= 0.12f && belief.pJalsa >= 0.75f) ||
                         (heightRise2M >= config.riseMinHeightM && belief.pJalsa >= config.enterP)
                 } else {
                     flexRise2Deg >= config.riseMinFlexDeg || heightRise2M >= config.riseMinHeightM
@@ -593,7 +642,7 @@ class PrayerStateMachine(
                 }
 
                 // Exit SAJDA_2 -> QIYAM (direct stand-up for next rakat) OR TASHAHHUD (seated)
-                if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics)) {
+                if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed)) {
                     evaluateAndMaybeCountRakat(nowMs, belief.observedMask)
                     enterState(PrayerPhaseState.QIYAM, nowMs)
                     startCleanCycle(nowMs, belief.confidence)
@@ -606,7 +655,7 @@ class PrayerStateMachine(
 
             PrayerPhaseState.TASHAHHUD -> {
                 // Held indefinitely until standing up for next rakat (middle Tashahhud / Jalsat al-Istiraha) or stopSession()
-                if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics)) {
+                if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed)) {
                     enterState(PrayerPhaseState.QIYAM, nowMs)
                     startCleanCycle(nowMs, belief.confidence)
                 }
@@ -621,6 +670,7 @@ class PrayerStateMachine(
         belief: PostureBelief,
         effectiveFlexDeg: Float,
         kinematics: VerticalKinematicsState,
+        cameraStandUpConfirmed: Boolean,
     ) {
         when (unexplainedStage) {
             0 -> {
@@ -656,14 +706,14 @@ class PrayerStateMachine(
                     unexplainedStage = 2
                     unexplainedSajda1EndMs = nowMs
                     sajdaCandMs = 0L
-                } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics)) {
+                } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed)) {
                     // Single Sajda followed by standing (e.g. Sujood al-Tilawah / shoe-tie) -> silent reset
                     resetUnexplainedSajda()
                 }
             }
             2 -> {
                 val gapMs = if (unexplainedSajda1EndMs != Long.MIN_VALUE) nowMs - unexplainedSajda1EndMs else 0L
-                if (gapMs > config.matPairGapMaxMs || isStandUpConfirmed(mode, effectiveFlexDeg, kinematics)) {
+                if (gapMs > config.matPairGapMaxMs || isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed)) {
                     resetUnexplainedSajda()
                 } else if (sajdaCandMs >= config.holdSajdaMs) {
                     rejectedTransitionsCount += 1
@@ -692,7 +742,7 @@ class PrayerStateMachine(
                     unexplainedSajda2RiseCueMs = 0L
                 }
 
-                val stoodUp = isStandUpConfirmed(mode, effectiveFlexDeg, kinematics)
+                val stoodUp = isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed)
                 val satUp = jalsaCandMs >= config.holdJalsaMs && unexplainedSajda2RiseCueMs >= config.riseMinMs
                 if (stoodUp || satUp) {
                     lastConfidence = CounterConfidence.UNCERTAIN
@@ -716,6 +766,7 @@ class PrayerStateMachine(
         mode: TrackingMode,
         effectiveFlexDeg: Float,
         kinematics: VerticalKinematicsState,
+        cameraStandUpConfirmed: Boolean,
     ): Boolean {
         if (qiyamCandMs < config.standUpHoldMs) return false
         return when (mode) {
@@ -727,7 +778,7 @@ class PrayerStateMachine(
             }
             TrackingMode.POCKET_TROUSER ->
                 abs(effectiveFlexDeg) <= config.standUpMaxThighFlexDeg
-            TrackingMode.CAMERA -> true
+            TrackingMode.CAMERA -> cameraStandUpConfirmed
             TrackingMode.PRAYER_MAT -> false
         }
     }
@@ -812,9 +863,16 @@ class PrayerStateMachine(
         } else {
             computeTimingPlausibility(durationMs)
         }
+        // In Prayer Mat mode, cap riseConf at 0.70 when neither sajda was corroborated by a floor
+        // impulse so every uncorroborated hand-cover combination scores strictly below rakatScoreCount.
+        val effectiveRiseConf = if (isMatMode && !sajda1ImpulseCorroborated && !sajda2ImpulseCorroborated) {
+            minOf(riseConf, 0.70f)
+        } else {
+            riseConf
+        }
         var score = (wS1 * sajda1PeakConf) +
             (wS2 * sajda2PeakConf) +
-            (wRise * riseConf) +
+            (wRise * effectiveRiseConf) +
             (wQiyam * (if (qiyamObserved) qiyamPeakConf else 0f)) +
             (wRuku * (if (rukuObserved) rukuPeakConf else 0f)) +
             (wTiming * timingScore)
@@ -894,6 +952,7 @@ class PrayerStateMachine(
         rukuPeakConf = 0f
         sajda1Observed = false
         sajda1PeakConf = 0f
+        sajda1ImpulseCorroborated = false
         sajda1OnsetMs = Long.MIN_VALUE
         sajda1EndMs = Long.MIN_VALUE
         riseCueMs = 0L
@@ -901,6 +960,7 @@ class PrayerStateMachine(
         riseConf = 0f
         sajda2Observed = false
         sajda2PeakConf = 0f
+        sajda2ImpulseCorroborated = false
         sajda2RiseCueMs = 0L
         cycleContaminated = false
         cycleUncertain = false
@@ -916,6 +976,7 @@ class PrayerStateMachine(
         rukuPeakConf = 0f
         sajda1Observed = false
         sajda1PeakConf = 0f
+        sajda1ImpulseCorroborated = false
         sajda1OnsetMs = Long.MIN_VALUE
         sajda1EndMs = Long.MIN_VALUE
         riseCueMs = 0L
@@ -923,10 +984,12 @@ class PrayerStateMachine(
         riseConf = 0f
         sajda2Observed = false
         sajda2PeakConf = 0f
+        sajda2ImpulseCorroborated = false
         sajda2RiseCueMs = 0L
         cycleContaminated = false
         cycleUncertain = false
         matRiseReleaseMs = 0L
+        matCleanReleaseConfirmed = false
         resetUnexplainedSajda()
     }
 

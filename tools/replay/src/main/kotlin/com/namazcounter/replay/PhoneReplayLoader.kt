@@ -22,7 +22,11 @@ data class PhoneReplayRawRow(
     val accuracy: Int = 3,
 )
 
-/** Ground-truth posture marker row (`t_ns,gt,<Q|R|S|J|M>,0,0,0,3`). */
+/**
+ * Ground-truth marker row (`t_ns,gt,<Q|R|S|J|M>,0,0,0,3`).
+ * Generic manual event markers (`M`, e.g. hardware Volume-Up tap) are preserved with `posture = null`
+ * and intentionally excluded from posture-specific step precision/recall scoring.
+ */
 data class PhoneGroundTruthMarker(
     val timestampMs: Long,
     val label: String,
@@ -105,6 +109,7 @@ object PhoneReplayLoader {
                     "R", "RUKU" -> Posture.RUKU
                     "S", "SAJDA" -> Posture.SAJDA
                     "J", "JALSA" -> Posture.JALSA
+                    "M" -> null // Manual generic bookmark (Volume-Up tap); preserved for timeline inspection only
                     else -> null
                 }
                 markers.add(
@@ -118,10 +123,11 @@ object PhoneReplayLoader {
             }
 
             val sensorType = parseRawSensorType(typeStr) ?: continue
-            val v0 = cols.getOrNull(2)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-            val v1 = cols.getOrNull(3)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-            val v2 = cols.getOrNull(4)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-            val v3 = cols.getOrNull(5)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+            val reqAxes = requiredAxisCount(sensorType)
+            val v0 = parseFiniteFloatOrNull(cols, 2, required = reqAxes >= 1) ?: continue
+            val v1 = parseFiniteFloatOrNull(cols, 3, required = reqAxes >= 2) ?: continue
+            val v2 = parseFiniteFloatOrNull(cols, 4, required = reqAxes >= 3) ?: continue
+            val v3 = parseFiniteFloatOrNull(cols, 5, required = reqAxes >= 4) ?: continue
             val acc = cols.getOrNull(6)?.trim()?.toIntOrNull() ?: 3
             events.add(
                 PhoneReplayRawRow(
@@ -186,14 +192,57 @@ object PhoneReplayLoader {
         )
     }
 
+    private fun requiredAxisCount(type: RawSensorType): Int = when (type) {
+        RawSensorType.GAME_ROTATION_VECTOR, RawSensorType.ROTATION_VECTOR -> 4
+        RawSensorType.ACCEL, RawSensorType.GRAVITY, RawSensorType.LINEAR_ACCEL, RawSensorType.GYRO -> 3
+        RawSensorType.PROXIMITY, RawSensorType.LIGHT, RawSensorType.PRESSURE, RawSensorType.STEP, RawSensorType.SIGNIFICANT_MOTION -> 1
+    }
+
+    private fun parseFiniteFloatOrNull(cols: List<String>, index: Int, required: Boolean): Float? {
+        val raw = cols.getOrNull(index)?.trim()
+        if (raw.isNullOrEmpty()) {
+            return if (required) null else 0f
+        }
+        val parsed = raw.toFloatOrNull() ?: return null
+        return if (parsed.isFinite()) parsed else null
+    }
+
     private fun parseRawSensorType(raw: String): RawSensorType? {
         val norm = raw.uppercase()
         return RawSensorType.entries.firstOrNull { it.name == norm }
     }
 
     private fun extractString(json: String, key: String): String? {
-        val regex = Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"")
-        return regex.find(json)?.groupValues?.getOrNull(1)
+        val regex = Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        val raw = regex.find(json)?.groupValues?.getOrNull(1) ?: return null
+        return unescapeJsonString(raw)
+    }
+
+    private fun unescapeJsonString(raw: String): String {
+        if (!raw.contains('\\')) return raw
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '\\' && i + 1 < raw.length) {
+                when (val next = raw[i + 1]) {
+                    '"' -> sb.append('"')
+                    '\\' -> sb.append('\\')
+                    '/' -> sb.append('/')
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    't' -> sb.append('\t')
+                    'b' -> sb.append('\b')
+                    'f' -> sb.append('\u000C')
+                    else -> sb.append(next)
+                }
+                i += 2
+            } else {
+                sb.append(c)
+                i += 1
+            }
+        }
+        return sb.toString()
     }
 
     private fun extractInt(json: String, key: String): Int? {
@@ -202,7 +251,7 @@ object PhoneReplayLoader {
     }
 
     private fun extractBoolean(json: String, key: String): Boolean? {
-        val regex = Regex("\"$key\"\\s*:\\s*(true|false)")
-        return regex.find(json)?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
+        val regex = Regex("\"$key\"\\s*:\\s*(true|false)", RegexOption.IGNORE_CASE)
+        return regex.find(json)?.groupValues?.getOrNull(1)?.lowercase()?.toBooleanStrictOrNull()
     }
 }

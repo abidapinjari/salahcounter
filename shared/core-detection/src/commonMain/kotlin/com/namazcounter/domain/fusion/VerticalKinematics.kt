@@ -123,8 +123,11 @@ class VerticalKinematics(
             return state
         }
 
-        // World vertical linear acceleration (+Z up)
-        val az = if (frame.hasLinearAccel) {
+        // World vertical linear acceleration (+Z up) guarded against non-finite corruption
+        val linFinite = frame.linDevX.isFinite() && frame.linDevY.isFinite() && frame.linDevZ.isFinite() &&
+            frame.linWorldZ.isFinite()
+        val gyroFinite = frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()
+        val rawAz = if (frame.hasLinearAccel && linFinite) {
             if (orientation.hasQuaternion) {
                 orientation.rotateDeviceVectorWorldZ(frame.linDevX, frame.linDevY, frame.linDevZ)
             } else {
@@ -133,17 +136,20 @@ class VerticalKinematics(
         } else {
             0f
         }
+        val az = if (rawAz.isFinite()) rawAz else 0f
 
-        val gyroMag = if (frame.hasGyro) {
+        val rawGyroMag = if (frame.hasGyro && gyroFinite) {
             sqrt(frame.wx * frame.wx + frame.wy * frame.wy + frame.wz * frame.wz)
         } else {
             0f
         }
-        val linMag = if (frame.hasLinearAccel) {
+        val gyroMag = if (rawGyroMag.isFinite()) rawGyroMag else 0f
+        val rawLinMag = if (frame.hasLinearAccel && linFinite) {
             sqrt(frame.linDevX * frame.linDevX + frame.linDevY * frame.linDevY + frame.linDevZ * frame.linDevZ)
         } else {
             0f
         }
+        val linMag = if (rawLinMag.isFinite()) rawLinMag else 0f
         val isStill = gyroMag < config.stillGyro && linMag < config.stillLin
         if (isStill) {
             continuousStillMs += dtMs
@@ -197,9 +203,11 @@ class VerticalKinematics(
             if (shouldClose) {
                 // Use uniform frame step so single closing-frame jitter cannot quadratically amplify deltaH
                 val deltaH = integrateZuptWindow(config.frameStepSec)
-                zuptHeightM = (baseHeightM + deltaH).coerceIn(-1.6f, 0.5f)
-                committedHeightM = computeBlendedHeight(zuptHeightM)
-                state.lastTransitionDeltaM = deltaH
+                if (deltaH.isFinite()) {
+                    zuptHeightM = (baseHeightM + deltaH).coerceIn(-1.6f, 0.5f)
+                    committedHeightM = computeBlendedHeight(zuptHeightM)
+                    state.lastTransitionDeltaM = deltaH
+                }
                 state.lastTransitionEndMs = frame.timestampMs
                 state.transitionJustClosed = true
                 inWindow = false
@@ -250,16 +258,22 @@ class VerticalKinematics(
     }
 
     private fun appendSample(az: Float, dtSec: Float) {
+        if (!az.isFinite() || !dtSec.isFinite() || dtSec <= 0f) return
         if (winCount < maxWinSamples) {
             azBuf[winCount] = az
             winCount += 1
         }
         // Damped live preview during open transition (replaced by ZUPT value on close)
-        previewVel = (previewVel + az * dtSec) * 0.985f
-        previewDisp = (previewDisp + previewVel * dtSec).coerceIn(-1.6f, 1.6f)
+        val nextVel = (previewVel + az * dtSec) * 0.985f
+        val nextDisp = (previewDisp + nextVel * dtSec).coerceIn(-1.6f, 1.6f)
+        if (nextVel.isFinite() && nextDisp.isFinite()) {
+            previewVel = nextVel
+            previewDisp = nextDisp
+        }
     }
 
     private fun integrateZuptWindow(dtSec: Float): Float {
+        if (!dtSec.isFinite() || dtSec <= 0f) return 0f
         // Trim trailing still samples so ZUPT linear de-drift spans the active motion interval
         val stillTailSamples = (winStillRunMs / config.frameStepMs).toInt().coerceAtMost(winCount)
         val n = (winCount - (stillTailSamples - 2).coerceAtLeast(0)).coerceIn(2, winCount)
@@ -267,9 +281,12 @@ class VerticalKinematics(
 
         velBuf[0] = 0f
         for (i in 1 until n) {
-            velBuf[i] = velBuf[i - 1] + 0.5f * (azBuf[i - 1] + azBuf[i]) * dtSec
+            val aPrev = if (azBuf[i - 1].isFinite()) azBuf[i - 1] else 0f
+            val aCurr = if (azBuf[i].isFinite()) azBuf[i] else 0f
+            velBuf[i] = velBuf[i - 1] + 0.5f * (aPrev + aCurr) * dtSec
         }
         val vEnd = velBuf[n - 1]
+        if (!vEnd.isFinite()) return 0f
         val invSpan = 1f / (n - 1).toFloat()
 
         // Linear velocity de-drift (ZUPT at both endpoints: v(0) = 0, v(T) = 0)
@@ -282,7 +299,7 @@ class VerticalKinematics(
         for (i in 1 until n) {
             disp += 0.5f * (velBuf[i - 1] + velBuf[i]) * dtSec
         }
-        return disp.coerceIn(-1.6f, 1.6f)
+        return if (disp.isFinite()) disp.coerceIn(-1.6f, 1.6f) else 0f
     }
 
     private fun updateBarometer(frame: FusedFrame, dtSec: Float) {
@@ -335,6 +352,10 @@ class VerticalKinematics(
             }
         }
         val std = sqrt(varSum / denom).toFloat()
+        if (!std.isFinite() || !baroFilteredHpa.isFinite()) {
+            state.baroValid = false
+            return
+        }
         state.baroNoiseStdHpa = std
 
         if (std <= config.baroNoiseMaxHpa) {

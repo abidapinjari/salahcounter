@@ -563,6 +563,17 @@ class CameraContextGuard(
     private var coveredSinceAt = -1L
     private var lastBaselineTorso = 0f
     private var lastTorsoSampleAt = -1L
+    private var prevUprightTorso = 0f
+    private var prevUprightShY = Float.NaN
+    private var prevUprightAtMs = -1L
+    private var steadyVisibleNoApproachSinceMs = -1L
+    // Zero-allocation rolling 1.5s ring buffer for approach surge & rising lowest-point detection
+    private val histTorso = FloatArray(APPROACH_HIST_SIZE)
+    private val histLowestY = FloatArray(APPROACH_HIST_SIZE)
+    private val histAtMs = LongArray(APPROACH_HIST_SIZE)
+    private var histHead = 0
+    private var histCount = 0
+    private var lastHistWriteMs = -1L
     private var latestSensor: SensorSnapshot? = null
     private var lastPoseVisibleAt = -1L
     private val pocketDetector = PocketEnclosureDetector()
@@ -607,58 +618,152 @@ class CameraContextGuard(
     /** Call whenever the user taps HUD controls (+1, -1, flip camera) so leaning in never miscounts. */
     fun onUserInteracted(nowMs: Long): CameraGuardState {
         lastInteractionAt = nowMs
+        steadyVisibleNoApproachSinceMs = -1L
         return recompute(nowMs, approachActive = true)
     }
 
     /**
-     * Evaluates the live MediaPipe pose frame to detect if the worshipper walked close to the screen
-     * to check their count (rapid body enlargement or crowding the lens with truncated feet).
+     * Evaluates the live MediaPipe pose frame to detect if someone walked close to the screen
+     * to check their count. Never triggers on a stationary close-up torso alone; requires an
+     * active approach signal (rapid >=45% torso growth, rising hips/knees while torso grows,
+     * or a large frontal upright face) and auto-releases after 2 s when the locked worshipper
+     * is visible without any approach signal.
      */
-    fun onPoseFrame(frame: PoseFrame?, nowMs: Long): CameraGuardState {
+    fun onPoseFrame(
+        frame: PoseFrame?,
+        nowMs: Long,
+        isLockedTarget: Boolean = false,
+    ): CameraGuardState {
         var crowdingScreen = false
+        var visibleCount = 0
         if (frame != null && frame.landmarks.size >= PoseIndex.COUNT) {
             val landmarks = frame.landmarks
-            var visibleCount = 0
-            var minX = Float.POSITIVE_INFINITY
-            var maxX = Float.NEGATIVE_INFINITY
             var minY = Float.POSITIVE_INFINITY
-            var maxY = Float.NEGATIVE_INFINITY
             for (i in 0 until landmarks.size) {
                 val lm = landmarks[i]
                 if (lm.visibility >= PersonFittingDetector.MIN_VISIBILITY) {
                     visibleCount++
-                    if (lm.x < minX) minX = lm.x
-                    if (lm.x > maxX) maxX = lm.x
                     if (lm.y < minY) minY = lm.y
-                    if (lm.y > maxY) maxY = lm.y
                 }
             }
             if (visibleCount >= 4) {
                 lastPoseVisibleAt = nowMs
-                val spanX = maxX - minX
-                val spanY = maxY - minY
 
-                val torso = computeTorsoSize(frame)
+                val ls = visibleOrNull(frame[PoseIndex.LEFT_SHOULDER])
+                val rs = visibleOrNull(frame[PoseIndex.RIGHT_SHOULDER])
+                val lh = visibleOrNull(frame[PoseIndex.LEFT_HIP])
+                val rh = visibleOrNull(frame[PoseIndex.RIGHT_HIP])
+                val lk = visibleOrNull(frame[PoseIndex.LEFT_KNEE])
+                val rk = visibleOrNull(frame[PoseIndex.RIGHT_KNEE])
+
+                val hasSh = ls != null || rs != null
+                val hasHip = lh != null || rh != null
+                val shX = if (hasSh) avgAxis(ls?.x, rs?.x) else Float.NaN
+                val shY = if (hasSh) avgAxis(ls?.y, rs?.y) else Float.NaN
+                val hipX = if (hasHip) avgAxis(lh?.x, rh?.x) else Float.NaN
+                val hipY = if (hasHip) avgAxis(lh?.y, rh?.y) else Float.NaN
+
+                val torso = if (hasSh && hasHip) hypot(shX - hipX, shY - hipY) else 0f
+                val isUprightTorso = hasSh && hasHip && shY < hipY && abs(shX - hipX) <= (hipY - shY) * 0.70f
+
+                var lowestBodyY = Float.NEGATIVE_INFINITY
+                if (lh != null && lh.y > lowestBodyY) lowestBodyY = lh.y
+                if (rh != null && rh.y > lowestBodyY) lowestBodyY = rh.y
+                if (lk != null && lk.y > lowestBodyY) lowestBodyY = lk.y
+                if (rk != null && rk.y > lowestBodyY) lowestBodyY = rk.y
+                val hasLowestBodyY = lowestBodyY.isFinite()
+
                 val anklesVisible = (frame[PoseIndex.LEFT_ANKLE]?.visibility ?: 0f) >= PersonFittingDetector.MIN_VISIBILITY ||
                     (frame[PoseIndex.RIGHT_ANKLE]?.visibility ?: 0f) >= PersonFittingDetector.MIN_VISIBILITY
 
-                // Signal 1: Body fills nearly the entire camera frame (>91% width or height)
-                val extremeSpan = spanX > 0.91f || spanY > 0.92f
-
-                // Signal 2: Genuine screen-checking close-up torso looming in front of lens without ankles
-                // (never blocks normal ~1.1-1.4m prayer setups where torso is 0.42-0.52 or forward Ruku bends)
-                val closeUpTorso = (torso >= 0.56f && !anklesVisible) ||
-                    (torso > 0.60f && (spanX > 0.88f || spanY > 0.88f))
-
-                // Signal 3: Rapid approach surge (+45% torso growth within 1500ms while crowding lens)
-                val rapidApproach = lastBaselineTorso > 0.08f &&
+                // Signal (a): Rapid approach surge (>=45% torso growth within 1.5 s)
+                var rapidApproach = lastBaselineTorso > 0.08f &&
                     lastTorsoSampleAt >= 0L &&
                     torso > 0.54f &&
-                    torso > lastBaselineTorso * 1.45f &&
-                    (nowMs - lastTorsoSampleAt) <= 1500L &&
+                    torso >= lastBaselineTorso * 1.45f &&
+                    (nowMs - lastTorsoSampleAt) in 0L..APPROACH_WINDOW_MS &&
                     (minY < 0.08f || !anklesVisible)
 
-                crowdingScreen = extremeSpan || closeUpTorso || rapidApproach
+                // Signal (b): Lowest visible point (hips or knees) moves UP (smaller Y) while torso grows
+                var lowestPointRoseWhileGrowing = false
+                for (i in 0 until histCount) {
+                    val dt = nowMs - histAtMs[i]
+                    if (dt in 1L..APPROACH_WINDOW_MS) {
+                        val prevT = histTorso[i]
+                        if (!rapidApproach && prevT > 0.08f && torso > 0.54f && torso >= prevT * 1.45f) {
+                            rapidApproach = true
+                        }
+                        val prevLowY = histLowestY[i]
+                        if (!lowestPointRoseWhileGrowing &&
+                            hasLowestBodyY &&
+                            prevLowY.isFinite() &&
+                            torso > 0.52f &&
+                            torso >= prevT + 0.06f &&
+                            lowestBodyY <= prevLowY - 0.04f
+                        ) {
+                            lowestPointRoseWhileGrowing = true
+                        }
+                    }
+                }
+
+                // Signal (c): Frontal large upright face (NOSE, both eyes, both ears visible, inter-eye > 0.12)
+                val nose = visibleOrNull(frame[PoseIndex.NOSE])
+                val lEye = visibleOrNull(frame[PoseIndex.LEFT_EYE])
+                val rEye = visibleOrNull(frame[PoseIndex.RIGHT_EYE])
+                val lEar = visibleOrNull(frame[PoseIndex.LEFT_EAR])
+                val rEar = visibleOrNull(frame[PoseIndex.RIGHT_EAR])
+                val frontalLargeFace = if (nose != null && lEye != null && rEye != null && lEar != null && rEar != null) {
+                    val interEyeDist = hypot(lEye.x - rEye.x, lEye.y - rEye.y)
+                    val uprightForFace = (torso > 0f && isUprightTorso) ||
+                        (torso <= 0f && abs(lEye.y - rEye.y) < interEyeDist * 0.5f)
+                    interEyeDist > 0.12f && uprightForFace
+                } else {
+                    false
+                }
+
+                // Unlocked standing loom: someone standing upright (not locked seated target) surging closer
+                val unlockedStandingLoom = !isLockedTarget &&
+                    !anklesVisible &&
+                    torso >= 0.56f &&
+                    prevUprightAtMs >= 0L &&
+                    (nowMs - prevUprightAtMs) in 1L..APPROACH_WINDOW_MS &&
+                    prevUprightTorso >= 0.35f &&
+                    torso >= prevUprightTorso * 1.20f &&
+                    hasSh &&
+                    prevUprightShY.isFinite() &&
+                    shY <= prevUprightShY - 0.03f
+
+                val hasApproachSignal = rapidApproach || lowestPointRoseWhileGrowing || frontalLargeFace || unlockedStandingLoom
+
+                // A seated or prostrating locked worshipper whose hips remain in the lower half of the frame
+                // (>= 0.50) without rising hips or frontal screen-checking face must never trigger CHECKING_SCREEN.
+                val seatedOrProstratingLocked = isLockedTarget &&
+                    hasHip &&
+                    hipY >= 0.50f &&
+                    !lowestPointRoseWhileGrowing &&
+                    !frontalLargeFace
+
+                crowdingScreen = hasApproachSignal && !seatedOrProstratingLocked
+
+                // Record non-compressed sample in rolling 1.5 s history ring (time-decimated so 30–120 FPS never evicts the window)
+                val isCompressedFloorSajda = hasSh && shY > 0.55f && torso < 0.25f
+                val shouldSampleRing = lastHistWriteMs < 0L ||
+                    nowMs < lastHistWriteMs ||
+                    (nowMs - lastHistWriteMs) >= APPROACH_HIST_MIN_STEP_MS
+                if (torso > 0.08f && !isCompressedFloorSajda && shouldSampleRing) {
+                    histTorso[histHead] = torso
+                    histLowestY[histHead] = if (hasLowestBodyY) lowestBodyY else Float.NaN
+                    histAtMs[histHead] = nowMs
+                    histHead = (histHead + 1) % APPROACH_HIST_SIZE
+                    if (histCount < APPROACH_HIST_SIZE) histCount++
+                    lastHistWriteMs = nowMs
+                }
+
+                if (!crowdingScreen && isUprightTorso && torso > 0.14f) {
+                    prevUprightTorso = torso
+                    prevUprightShY = shY
+                    prevUprightAtMs = nowMs
+                }
 
                 if (!crowdingScreen && anklesVisible && torso in 0.14f..0.46f) {
                     // Gently adapt baseline torso size only during standing full-body framing with ankles visible
@@ -671,6 +776,17 @@ class CameraContextGuard(
 
         if (crowdingScreen) {
             lastApproachAt = nowMs
+            steadyVisibleNoApproachSinceMs = -1L
+        } else if (isLockedTarget && visibleCount >= 4) {
+            if (steadyVisibleNoApproachSinceMs < 0L) {
+                steadyVisibleNoApproachSinceMs = nowMs
+            } else if ((nowMs - steadyVisibleNoApproachSinceMs) >= HARD_RELEASE_MS) {
+                // Hard release: 2 s of locked worshipper visible with no approach signal clears CHECKING_SCREEN
+                lastApproachAt = -1L
+                lastInteractionAt = -1L
+            }
+        } else {
+            steadyVisibleNoApproachSinceMs = -1L
         }
         return recompute(nowMs, approachActive = crowdingScreen)
     }
@@ -683,6 +799,13 @@ class CameraContextGuard(
         coveredSinceAt = -1L
         lastBaselineTorso = 0f
         lastTorsoSampleAt = -1L
+        prevUprightTorso = 0f
+        prevUprightShY = Float.NaN
+        prevUprightAtMs = -1L
+        steadyVisibleNoApproachSinceMs = -1L
+        histHead = 0
+        histCount = 0
+        lastHistWriteMs = -1L
         lastPoseVisibleAt = -1L
         latestSensor = null
         pocketDetector.reset()
@@ -748,19 +871,6 @@ class CameraContextGuard(
         return state
     }
 
-    private fun computeTorsoSize(frame: PoseFrame): Float {
-        val ls = visibleOrNull(frame[PoseIndex.LEFT_SHOULDER])
-        val rs = visibleOrNull(frame[PoseIndex.RIGHT_SHOULDER])
-        val lh = visibleOrNull(frame[PoseIndex.LEFT_HIP])
-        val rh = visibleOrNull(frame[PoseIndex.RIGHT_HIP])
-        if ((ls == null && rs == null) || (lh == null && rh == null)) return 0f
-        val shX = avgAxis(ls?.x, rs?.x)
-        val shY = avgAxis(ls?.y, rs?.y)
-        val hipX = avgAxis(lh?.x, rh?.x)
-        val hipY = avgAxis(lh?.y, rh?.y)
-        return hypot(hipX - shX, hipY - shY)
-    }
-
     private fun visibleOrNull(lm: Landmark?): Landmark? =
         if (lm != null && lm.visibility >= PersonFittingDetector.MIN_VISIBILITY) lm else null
 
@@ -769,6 +879,13 @@ class CameraContextGuard(
         a != null -> a
         b != null -> b
         else -> 0f
+    }
+
+    companion object {
+        private const val APPROACH_HIST_SIZE = 20
+        private const val APPROACH_HIST_MIN_STEP_MS = 100L
+        private const val APPROACH_WINDOW_MS = 1_500L
+        private const val HARD_RELEASE_MS = 2_000L
     }
 }
 

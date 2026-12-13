@@ -1,12 +1,21 @@
 package com.namazcounter.domain.fusion
 
+import com.namazcounter.domain.CameraContextGuard
+import com.namazcounter.domain.CameraGuardReason
 import com.namazcounter.domain.CounterConfidence
+import com.namazcounter.domain.Landmark
+import com.namazcounter.domain.PoseFrame
+import com.namazcounter.domain.PoseIndex
+import com.namazcounter.domain.Posture
 import com.namazcounter.domain.TrackingMode
+import com.namazcounter.domain.WorshipperTracker
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 
@@ -647,5 +656,676 @@ class FusionScenarioAcceptanceTest {
                 feed("QIYAM", 1_500L)
             }
         }
+    }
+
+    // PART A Test 1: 10 s idle + 10x 2.0 s hand covers with 2 s gaps, prox near, lux 8% room, no floor impulse -> 0 rakats, >= 1 UNCERTAIN_RAKAT
+    @Test
+    fun prayerMatHandCovers2sWith8PctLuxAndNoFloorImpulseCountZeroAndEmitUncertain() {
+        val gen = SyntheticPrayerGenerator(seed = 1301L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        val roomLux = 120f
+        val coverLux = roomLux * 0.08f // 9.6 lux (deep shadow well below 38% matShadowEnter)
+        var uncertainCount = 0
+        val wps = mutableListOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 10_000L, 100L, proxNear = false, lightLux = roomLux)
+        )
+        repeat(10) {
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 60L, proxNear = true, lightLux = coverLux, floorImpulseMps2 = 0f))
+            wps.add(SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 60L, proxNear = false, lightLux = roomLux, floorImpulseMps2 = 0f))
+        }
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine) { out ->
+            if (out.eventType == FusionEventType.UNCERTAIN_RAKAT) uncertainCount += 1
+        }
+        assertEquals(0, engine.stateMachine.completedRakats, "10x 2.0s deep-shadow hand covers without floor impulse must count 0 rakats")
+        assertTrue(uncertainCount >= 1, "Uncorroborated 2.0s hand cover pairs must emit at least 1 UNCERTAIN_RAKAT")
+    }
+
+    // PART A Test 2: Real pattern with floor impulse at ONLY the first sajda -> 1 rakat, MEDIUM
+    @Test
+    fun prayerMatRealPatternImpulseOnlyAtFirstSajdaCountsMedium() {
+        val gen = SyntheticPrayerGenerator(seed = 1302L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        val confs = mutableListOf<CounterConfidence>()
+        val roomLux = 120f
+        val coverLux = roomLux * 0.08f
+        val wps = listOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = roomLux),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 100L, proxNear = true, lightLux = coverLux, floorImpulseMps2 = 0.28f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = roomLux, floorImpulseMps2 = 0f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 100L, proxNear = true, lightLux = coverLux, floorImpulseMps2 = 0f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = roomLux, floorImpulseMps2 = 0f),
+        )
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine) { out ->
+            if (out.eventType == FusionEventType.RAKAT_COUNTED) confs.add(out.rakatConfidence)
+        }
+        assertEquals(1, engine.stateMachine.completedRakats, "Real pattern with floor impulse on first sajda only must count 1 rakat")
+        assertEquals(listOf(CounterConfidence.MEDIUM), confs, "Single-impulse Prayer Mat rakat must score MEDIUM confidence")
+    }
+
+    // PART A Test 3: Real pattern on thick carpet (no floor impulse at either sajda, prox + 8% lux) -> 0 counted, UNCERTAIN_RAKAT emitted
+    @Test
+    fun prayerMatThickCarpetNoImpulseAtEitherSajdaEmitsUncertainAndZeroCount() {
+        val gen = SyntheticPrayerGenerator(seed = 1303L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        var uncertainCount = 0
+        val roomLux = 120f
+        val coverLux = roomLux * 0.08f
+        val wps = listOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = roomLux),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_200L, 100L, proxNear = true, lightLux = coverLux, floorImpulseMps2 = 0f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = roomLux, floorImpulseMps2 = 0f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_200L, 100L, proxNear = true, lightLux = coverLux, floorImpulseMps2 = 0f),
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = roomLux, floorImpulseMps2 = 0f),
+        )
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine) { out ->
+            if (out.eventType == FusionEventType.UNCERTAIN_RAKAT) uncertainCount += 1
+        }
+        assertEquals(0, engine.stateMachine.completedRakats, "Thick-carpet pair with zero floor impulses must not auto-count")
+        assertTrue(uncertainCount >= 1, "Thick-carpet pair with zero floor impulses must emit UNCERTAIN_RAKAT")
+    }
+
+    // PART B Test 1: Seated Jalsa/Tashahhud close to camera (torso = 0.60, ankles hidden, hips y = 0.75) for 60 s
+    // -> CameraContextGuard stays CLEAR and posture is JALSA, never QIYAM.
+    @Test
+    fun cameraCloseRangeSeatedJalsa60sStaysClearAndClassifiesJalsaNeverQiyam() {
+        val guard = CameraContextGuard()
+        val engine = FusionEngine(TrackingMode.CAMERA)
+
+        var tsMs = 1_000L
+        val stepMs = 50L
+        val frames = (60_000L / stepMs).toInt()
+        repeat(frames) {
+            val pose = buildCloseRangePose(
+                posture = "JALSA",
+                tsMs = tsMs,
+                torsoLen = 0.60f,
+                hipY = 0.75f,
+                anklesVisible = false,
+                kneesVisible = false,
+            )
+            val gs = guard.onPoseFrame(pose, tsMs, isLockedTarget = true)
+            assertEquals(CameraGuardReason.CLEAR, gs.reason, "60 s seated Jalsa at torso=0.60 must stay CLEAR (t=$tsMs)")
+            assertFalse(gs.isBlockingCounting)
+
+            engine.stepCameraPose(pose, cameraGuardBlocked = false)
+            val belief = engine.cameraEvidence.belief
+            assertTrue(
+                belief.pJalsa > belief.pQiyam && belief.pJalsa >= 0.70f,
+                "Seated close-range Jalsa must classify as JALSA (pJalsa=${belief.pJalsa}, pQiyam=${belief.pQiyam}, t=$tsMs)",
+            )
+            assertNotEquals(
+                PrayerPhaseState.QIYAM,
+                engine.stateMachine.currentState,
+                "Seated close-range Jalsa must NEVER enter QIYAM",
+            )
+            assertFalse(
+                engine.cameraEvidence.hasStandingCalibration,
+                "Seated frames with hidden ankles must never auto-capture standing calibration",
+            )
+            tsMs += stepMs
+        }
+    }
+
+    // PART B Test 2: Child walks up (torso 0.2 -> 0.7 in 1 s, hips rise), stays 10 s, leaves;
+    // worshipper continues close-range prayer -> guard releases within 2 s, original target re-locks, and rakat counts.
+    @Test
+    fun cameraChildWalkUp10sOcclusionReleasesGuardWithin2sRelocksTargetAndCountsRakat() {
+        val tracker = WorshipperTracker()
+        val guard = CameraContextGuard()
+        val engine = FusionEngine(TrackingMode.CAMERA)
+        var tsMs = 1_000L
+        val stepMs = 50L
+
+        // 1. Worshipper stands still for 2.5 s at close range (auto-locks track & silently captures standing ref)
+        repeat(50) {
+            val adult = buildCloseRangePose(
+                posture = "QIYAM",
+                tsMs = tsMs,
+                torsoLen = 0.48f,
+                hipY = 0.56f,
+                anklesVisible = true,
+                kneesVisible = true,
+                centerX = 0.50f,
+            )
+            val tr = tracker.update(listOf(adult), tsMs)
+            val target = tr.lockedFrame
+            val gs = guard.onPoseFrame(target, tsMs, isLockedTarget = tr.lockedTrackId != null && target != null)
+            assertEquals(CameraGuardReason.CLEAR, gs.reason)
+            if (target != null) {
+                engine.stepCameraPose(target, cameraGuardBlocked = gs.isBlockingCounting)
+            }
+            tsMs += stepMs
+        }
+        val originalLockId = tracker.currentState().lockedTrackId
+        assertTrue(originalLockId != null, "Solo adult must auto-lock within 2.5 s")
+        assertTrue(engine.cameraEvidence.hasStandingCalibration, "Adult standing 2.5 s with legs visible must auto-capture standing calibration")
+
+        // 2. Child walks up from far (torso 0.20, hipY 0.86) to very close (torso 0.70, hipY 0.73) over 1.0 s
+        //    First enter while adult is still briefly visible so child gets its own track (and cannot steal adult lock),
+        //    then child occludes adult for 10 s.
+        var guardTriggeredDuringChildApproach = false
+        for (i in 0 until 20) {
+            val frac = i / 19f
+            val childTorso = 0.20f + 0.50f * frac
+            val childHipY = 0.86f - 0.13f * frac
+            val child = buildCloseRangePose(
+                posture = "QIYAM",
+                tsMs = tsMs,
+                torsoLen = childTorso,
+                hipY = childHipY,
+                anklesVisible = false,
+                kneesVisible = false,
+                centerX = 0.52f,
+                shoulderHalfWidth = (0.04f + 0.14f * frac),
+            )
+            // Adult visible on initial entry frame (child torso=0.20 < 0.6*0.48 must NOT steal lock), then occluded
+            val poses = if (i == 0) {
+                listOf(
+                    buildCloseRangePose("QIYAM", tsMs, torsoLen = 0.48f, hipY = 0.56f, anklesVisible = true, kneesVisible = true, centerX = 0.50f),
+                    child,
+                )
+            } else {
+                listOf(child)
+            }
+            val tr = tracker.update(poses, tsMs)
+            assertEquals(originalLockId, tr.lockedTrackId, "Child must never steal original lockedTrackId")
+            // Feed the foreground child pose to the camera guard as an unlocked close-up approaching the lens
+            val gs = guard.onPoseFrame(child, tsMs, isLockedTarget = false)
+            if (gs.reason == CameraGuardReason.CHECKING_SCREEN) {
+                guardTriggeredDuringChildApproach = true
+            }
+            tsMs += stepMs
+        }
+        assertTrue(guardTriggeredDuringChildApproach, "Child walking up (torso 0.2->0.7, hips rising) must trigger CHECKING_SCREEN")
+
+        // 3. Child stays close in front of lens for 10 s (occluding adult)
+        repeat(200) {
+            val childFront = buildCloseRangePose(
+                posture = "QIYAM",
+                tsMs = tsMs,
+                torsoLen = 0.70f,
+                hipY = 0.73f,
+                anklesVisible = false,
+                kneesVisible = false,
+                centerX = 0.52f,
+                shoulderHalfWidth = 0.18f,
+                includeFrontalLargeFace = true,
+            )
+            val tr = tracker.update(listOf(childFront), tsMs)
+            assertEquals(originalLockId, tr.lockedTrackId, "Locked adult ID must remain preserved during 10 s child occlusion")
+            assertTrue(tr.isTargetTemporarilyLost, "Adult must be marked temporarily lost while occluded by child")
+            guard.onPoseFrame(childFront, tsMs, isLockedTarget = false)
+            tsMs += stepMs
+        }
+        assertEquals(CameraGuardReason.CHECKING_SCREEN, guard.state.reason, "Guard should still be CHECKING_SCREEN while child stands in front of lens")
+
+        // 4. Child leaves; adult worshipper reappears close to the camera (torso=0.58)
+        val childLeftAtMs = tsMs
+        var guardReleasedAtMs = -1L
+        var relockedOriginal = false
+
+        fun stepAdultCloseRange(posture: String, durationMs: Long) {
+            val count = (durationMs / stepMs).toInt().coerceAtLeast(1)
+            repeat(count) {
+                val ankles = posture == "QIYAM" || posture == "ITIDAL"
+                val knees = ankles
+                val torso = when (posture) {
+                    "QIYAM", "ITIDAL" -> 0.52f
+                    "RUKU" -> 0.46f
+                    "SAJDA" -> 0.45f
+                    else -> 0.58f
+                }
+                val hipY = when (posture) {
+                    "QIYAM", "ITIDAL" -> 0.56f
+                    "RUKU" -> 0.58f
+                    "SAJDA" -> 0.78f
+                    else -> 0.75f
+                }
+                val adult = buildCloseRangePose(
+                    posture = posture,
+                    tsMs = tsMs,
+                    torsoLen = torso,
+                    hipY = hipY,
+                    anklesVisible = ankles,
+                    kneesVisible = knees,
+                    centerX = 0.50f,
+                )
+                val tr = tracker.update(listOf(adult), tsMs)
+                if (tr.lockedTrackId == originalLockId && tr.lockedFrame != null) {
+                    relockedOriginal = true
+                }
+                val target = tr.lockedFrame
+                val gs = guard.onPoseFrame(target, tsMs, isLockedTarget = tr.lockedTrackId != null && target != null)
+                if (guardReleasedAtMs < 0L && gs.reason == CameraGuardReason.CLEAR) {
+                    guardReleasedAtMs = tsMs
+                }
+                if (target != null) {
+                    engine.stepCameraPose(target, cameraGuardBlocked = gs.isBlockingCounting)
+                }
+                tsMs += stepMs
+            }
+        }
+
+        // Adult resumes close-range rakat immediately after child leaves
+        stepAdultCloseRange("QIYAM", 4_000L)
+        assertTrue(relockedOriginal, "Original adult worshipper must re-lock after 10 s child occlusion")
+        assertTrue(
+            guardReleasedAtMs >= 0L && (guardReleasedAtMs - childLeftAtMs) <= 2_000L,
+            "CameraContextGuard must release within 2 s of child leaving (elapsed=${guardReleasedAtMs - childLeftAtMs} ms)",
+        )
+
+        stepAdultCloseRange("RUKU", 3_000L)
+        stepAdultCloseRange("ITIDAL", 2_000L)
+        stepAdultCloseRange("SAJDA", 3_000L)
+        stepAdultCloseRange("JALSA", 2_000L)
+        stepAdultCloseRange("SAJDA", 3_000L)
+        stepAdultCloseRange("JALSA", 3_500L)
+
+        assertEquals(1, engine.stateMachine.completedRakats, "Rakat performed after child leaves must count accurately")
+    }
+
+    // PART B Test 3: Full 3-rakat Witr at close range (torso = 0.45-0.65, ankles visible only while standing) -> 3 rakats
+    @Test
+    fun cameraCloseRangeFull3RakatWitrCountsThreeRakats() {
+        val tracker = WorshipperTracker()
+        val guard = CameraContextGuard()
+        val engine = FusionEngine(TrackingMode.CAMERA)
+        var tsMs = 1_000L
+        val stepMs = 50L
+
+        fun feedWitr(posture: String, durationMs: Long) {
+            val frames = (durationMs / stepMs).toInt().coerceAtLeast(1)
+            val ankles = posture == "QIYAM" || posture == "ITIDAL"
+            val knees = ankles
+            val torso = when (posture) {
+                "QIYAM", "ITIDAL" -> 0.50f
+                "RUKU" -> 0.45f
+                "SAJDA" -> 0.46f
+                else -> 0.62f // close-range seated Jalsa/Tashahhud torso = 0.62 (within 0.45..0.65)
+            }
+            val hipY = when (posture) {
+                "QIYAM", "ITIDAL" -> 0.54f
+                "RUKU" -> 0.56f
+                "SAJDA" -> 0.78f
+                else -> 0.76f
+            }
+            repeat(frames) {
+                val pose = buildCloseRangePose(
+                    posture = posture,
+                    tsMs = tsMs,
+                    torsoLen = torso,
+                    hipY = hipY,
+                    anklesVisible = ankles,
+                    kneesVisible = knees,
+                    centerX = 0.50f,
+                )
+                val tr = tracker.update(listOf(pose), tsMs)
+                val target = tr.lockedFrame
+                val gs = guard.onPoseFrame(target, tsMs, isLockedTarget = tr.lockedTrackId != null && target != null)
+                assertEquals(CameraGuardReason.CLEAR, gs.reason, "Close-range Witr $posture must stay CLEAR (t=$tsMs)")
+                if (target != null) {
+                    engine.stepCameraPose(target, cameraGuardBlocked = false)
+                }
+                tsMs += stepMs
+            }
+        }
+
+        // Initial standing settle (2.5 s -> auto-locks & auto-calibrates standingHipY)
+        feedWitr("QIYAM", 2_500L)
+        assertTrue(engine.cameraEvidence.hasStandingCalibration, "Witr initial standing must auto-capture standing calibration")
+
+        for (rakat in 1..3) {
+            feedWitr("QIYAM", 6_000L)
+            feedWitr("RUKU", 3_000L)
+            feedWitr("ITIDAL", 2_000L)
+            feedWitr("SAJDA", 3_000L)
+            feedWitr("JALSA", 2_000L)
+            feedWitr("SAJDA", 3_000L)
+            when (rakat) {
+                1 -> feedWitr("QIYAM", 1_500L)
+                2 -> {
+                    // Middle Tashahhud (seated 12 s) -> must hold TASHAHHUD, never jump to QIYAM until standing up
+                    feedWitr("JALSA", 12_000L)
+                    assertEquals(PrayerPhaseState.TASHAHHUD, engine.stateMachine.currentState)
+                    assertEquals(2, engine.stateMachine.completedRakats)
+                }
+                3 -> {
+                    // Final Tashahhud (seated 15 s) -> must hold TASHAHHUD and stop cleanly at 3 rakats
+                    feedWitr("JALSA", 15_000L)
+                    assertEquals(PrayerPhaseState.TASHAHHUD, engine.stateMachine.currentState)
+                }
+            }
+        }
+
+        assertEquals(3, engine.stateMachine.completedRakats, "Full 3-rakat close-range Witr must count exactly 3 rakats")
+        engine.stopSession()
+        assertEquals(3, engine.stateMachine.completedRakats, "stopSession must not invent a 4th rakat")
+    }
+
+    private fun buildCloseRangePose(
+        posture: String,
+        tsMs: Long,
+        torsoLen: Float,
+        hipY: Float,
+        anklesVisible: Boolean,
+        kneesVisible: Boolean,
+        centerX: Float = 0.50f,
+        shoulderHalfWidth: Float = 0.08f,
+        includeFrontalLargeFace: Boolean = false,
+    ): PoseFrame {
+        val lms = MutableList(PoseIndex.COUNT) { Landmark(0.5f, 0.5f, 0f, 0.02f) }
+        val torsoDeg = when (posture) {
+            "QIYAM", "ITIDAL" -> 6f
+            "RUKU" -> 84f
+            "SAJDA" -> 124f
+            "JALSA" -> 10f
+            else -> 6f
+        }
+        val rad = (torsoDeg * PI / 180.0).toFloat()
+        val shX = (centerX + torsoLen * sin(rad)).coerceIn(0.05f, 0.95f)
+        val shY = (hipY - torsoLen * cos(rad)).coerceIn(0.03f, 0.96f)
+        val headBelowHip = posture == "SAJDA"
+        val noseX = (shX + 0.04f * sin(rad)).coerceIn(0.05f, 0.95f)
+        val noseY = if (headBelowHip) (hipY + 0.05f).coerceAtMost(0.97f) else (shY - 0.05f).coerceAtLeast(0.02f)
+
+        lms[PoseIndex.NOSE] = Landmark(noseX, noseY, 0f, 0.95f)
+        if (includeFrontalLargeFace) {
+            lms[PoseIndex.LEFT_EYE] = Landmark((noseX - 0.08f).coerceIn(0f, 1f), (noseY - 0.02f).coerceIn(0f, 1f), 0f, 0.95f)
+            lms[PoseIndex.RIGHT_EYE] = Landmark((noseX + 0.08f).coerceIn(0f, 1f), (noseY - 0.02f).coerceIn(0f, 1f), 0f, 0.95f)
+            lms[PoseIndex.LEFT_EAR] = Landmark((noseX - 0.14f).coerceIn(0f, 1f), noseY, 0f, 0.95f)
+            lms[PoseIndex.RIGHT_EAR] = Landmark((noseX + 0.14f).coerceIn(0f, 1f), noseY, 0f, 0.95f)
+        }
+        lms[PoseIndex.LEFT_SHOULDER] = Landmark((shX - shoulderHalfWidth).coerceIn(0.02f, 0.98f), shY, 0f, 0.95f)
+        lms[PoseIndex.RIGHT_SHOULDER] = Landmark((shX + shoulderHalfWidth).coerceIn(0.02f, 0.98f), shY, 0f, 0.95f)
+        val elbowY = ((shY + hipY) * 0.5f).coerceIn(0.05f, 0.96f)
+        lms[PoseIndex.LEFT_ELBOW] = Landmark((shX - shoulderHalfWidth - 0.02f).coerceIn(0.02f, 0.98f), elbowY, 0f, 0.90f)
+        lms[PoseIndex.RIGHT_ELBOW] = Landmark((shX + shoulderHalfWidth + 0.02f).coerceIn(0.02f, 0.98f), elbowY, 0f, 0.90f)
+        lms[PoseIndex.LEFT_WRIST] = Landmark((shX - shoulderHalfWidth * 0.6f).coerceIn(0.02f, 0.98f), (elbowY + 0.05f).coerceAtMost(0.97f), 0f, 0.88f)
+        lms[PoseIndex.RIGHT_WRIST] = Landmark((shX + shoulderHalfWidth * 0.6f).coerceIn(0.02f, 0.98f), (elbowY + 0.05f).coerceAtMost(0.97f), 0f, 0.88f)
+        lms[PoseIndex.LEFT_HIP] = Landmark((centerX - shoulderHalfWidth * 0.7f).coerceIn(0.02f, 0.98f), hipY, 0f, 0.95f)
+        lms[PoseIndex.RIGHT_HIP] = Landmark((centerX + shoulderHalfWidth * 0.7f).coerceIn(0.02f, 0.98f), hipY, 0f, 0.95f)
+        if (kneesVisible) {
+            val kneeY = (hipY + 0.20f).coerceAtMost(0.94f)
+            lms[PoseIndex.LEFT_KNEE] = Landmark((centerX - shoulderHalfWidth * 0.6f).coerceIn(0.02f, 0.98f), kneeY, 0f, 0.95f)
+            lms[PoseIndex.RIGHT_KNEE] = Landmark((centerX + shoulderHalfWidth * 0.6f).coerceIn(0.02f, 0.98f), kneeY, 0f, 0.95f)
+        }
+        if (anklesVisible) {
+            val ankleY = (hipY + 0.40f).coerceAtMost(0.98f)
+            lms[PoseIndex.LEFT_ANKLE] = Landmark((centerX - shoulderHalfWidth * 0.6f).coerceIn(0.02f, 0.98f), ankleY, 0f, 0.95f)
+            lms[PoseIndex.RIGHT_ANKLE] = Landmark((centerX + shoulderHalfWidth * 0.6f).coerceIn(0.02f, 0.98f), ankleY, 0f, 0.95f)
+        }
+        return PoseFrame(lms, tsMs)
+    }
+
+    // P1 #2: POCKET_TROUSER 32-36 deg Sajda -> Jalsa & Sajda 2 -> Tashahhud transitions do not deadlock
+    @Test
+    fun trouserPocket34DegSajdaToJalsaRiseCountsRakatWithoutDeadlock() {
+        // 34 deg flex rise (56 -> 90 deg) with small height rise (+0.08 m < 0.25 m) must transition and count 1 rakat
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 1401L)
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            val wps = listOf(
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 4_000L, 200L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 56f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 900L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 90f, heightM = -0.37f, holdMs = 2_200L, transitionMs = 800L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 56f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 800L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 90f, heightM = -0.37f, holdMs = 4_000L, transitionMs = 800L),
+            )
+            gen.streamWaypoints(TrackingMode.POCKET_TROUSER, wps, engine)
+            assertEquals(1, engine.stateMachine.completedRakats, "34 deg trouser Sajda->Jalsa rise must count 1 rakat")
+            assertEquals(PrayerPhaseState.TASHAHHUD, engine.stateMachine.currentState)
+        }
+
+        // 16 deg fidget (56 -> 72 deg) must NOT trigger Jalsa rise or count a rakat
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 1402L)
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            val wps = listOf(
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 4_000L, 200L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 56f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 900L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 72f, heightM = -0.40f, holdMs = 2_000L, transitionMs = 700L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 56f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 700L),
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 3_000L, 900L),
+            )
+            gen.streamWaypoints(TrackingMode.POCKET_TROUSER, wps, engine)
+            assertEquals(0, engine.stateMachine.completedRakats, "16 deg trouser fidget must count 0 rakats")
+        }
+    }
+
+    // P2 #8: POCKET_TROUSER trouserSajdaMinDropM (0.30 m) height-drop guard + no-linear-accel 1.2 s stillness
+    @Test
+    fun trouserPocketHeightDropGuardAndNoLinearAccelStillness() {
+        // 1. With linear accel present, shallow height drop (-0.18 m > -0.30 m) must block Sajda entry
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 1403L)
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            val wps = listOf(
+                gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 4_000L, 200L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.18f, holdMs = 3_000L, transitionMs = 900L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 94f, heightM = -0.10f, holdMs = 2_200L, transitionMs = 800L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.18f, holdMs = 3_000L, transitionMs = 800L),
+                SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 94f, heightM = -0.10f, holdMs = 4_000L, transitionMs = 800L),
+            )
+            gen.streamWaypoints(TrackingMode.POCKET_TROUSER, wps, engine)
+            assertEquals(0, engine.stateMachine.completedRakats, "Trouser height drop < 0.30 m with linear accel must count 0 rakats")
+        }
+
+        // 2. Without linear accel (degraded hardware), 1.2 s stillness requirement still distinguishes calm prayer from jitter
+        run {
+            val sm = PrayerStateMachine(FusionConfig.DEFAULT)
+            val act = ActivityGateStatus().apply { state = ActivityState.STILL }
+            val stillKin = VerticalKinematicsState().apply { isStill = true; stillDurationMs = 1_500L; heightRelQiyamM = 0f }
+            val movingKin = VerticalKinematicsState().apply { isStill = false; stillDurationMs = 0L; heightRelQiyamM = 0f }
+            val trouserMask = PostureObservedMask.QIYAM or PostureObservedMask.SAJDA or PostureObservedMask.JALSA
+            val qiyamBelief = PostureBelief().apply {
+                pQiyam = 0.92f; confidence = 0.92f; observedMask = trouserMask
+            }
+            val sajdaBelief = PostureBelief().apply {
+                pSajda = 0.90f; confidence = 0.90f; observedMask = trouserMask
+            }
+            val jalsaBelief = PostureBelief().apply {
+                pJalsa = 0.90f; confidence = 0.90f; observedMask = trouserMask
+            }
+
+            var tMs = 1_000L
+            // Enter QIYAM
+            repeat(80) {
+                sm.step(TrackingMode.POCKET_TROUSER, tMs, false, act, qiyamBelief, 0f, stillKin, hasLinearAccel = false)
+                tMs += 20L
+            }
+            assertEquals(PrayerPhaseState.QIYAM, sm.currentState)
+
+            // Non-still Sajda hold (1.8 s) must NOT enter SAJDA_1
+            repeat(90) {
+                sm.step(TrackingMode.POCKET_TROUSER, tMs, false, act, sajdaBelief, 52f, movingKin, hasLinearAccel = false)
+                tMs += 20L
+            }
+            assertEquals(PrayerPhaseState.QIYAM, sm.currentState, "Non-still trouser Sajda without linear accel must not enter SAJDA_1")
+
+            // Still Sajda >= 1.2 s without linear accel enters SAJDA_1 -> JALSA -> SAJDA_2 -> TASHAHHUD (1 rakat)
+            repeat(100) {
+                sm.step(TrackingMode.POCKET_TROUSER, tMs, false, act, sajdaBelief, 52f, stillKin, hasLinearAccel = false)
+                tMs += 20L
+            }
+            assertEquals(PrayerPhaseState.SAJDA_1, sm.currentState)
+            repeat(100) {
+                sm.step(TrackingMode.POCKET_TROUSER, tMs, false, act, jalsaBelief, 90f, stillKin, hasLinearAccel = false)
+                tMs += 20L
+            }
+            assertEquals(PrayerPhaseState.JALSA, sm.currentState)
+            repeat(100) {
+                sm.step(TrackingMode.POCKET_TROUSER, tMs, false, act, sajdaBelief, 52f, stillKin, hasLinearAccel = false)
+                tMs += 20L
+            }
+            assertEquals(PrayerPhaseState.SAJDA_2, sm.currentState)
+            repeat(120) {
+                sm.step(TrackingMode.POCKET_TROUSER, tMs, false, act, jalsaBelief, 90f, stillKin, hasLinearAccel = false)
+                tMs += 20L
+            }
+            assertEquals(1, sm.completedRakats, "Still trouser prayer without linear accel must count 1 rakat")
+            assertEquals(PrayerPhaseState.TASHAHHUD, sm.currentState)
+        }
+    }
+
+    // P2 #8: CAMERA missed-Ruku (RUKU_NOT_OBSERVED) recovery standing directly back to QIYAM
+    @Test
+    fun cameraMissedRukuStandBackToQiyamEmitsUncertainAndRecovers() {
+        val gen = SyntheticPrayerGenerator(seed = 1404L)
+        val engine = FusionEngine(TrackingMode.CAMERA)
+        val uncertainReasons = mutableListOf<Int>()
+        var tsMs = 1_000L
+        val stepMs = 50L
+
+        fun feed(posture: String, durationMs: Long) {
+            val frames = (durationMs / stepMs).toInt().coerceAtLeast(1)
+            repeat(frames) {
+                val pose = gen.buildCameraPoseFrame(posture, tsMs, cameraRollDeg = 0f)
+                val out = engine.stepCameraPose(pose, gravityX = 0f, gravityY = 9.80665f, gravityZ = 0f)
+                if (out.eventType == FusionEventType.UNCERTAIN_RAKAT) {
+                    uncertainReasons.add(out.uncertainReasonBits)
+                }
+                tsMs += stepMs
+            }
+        }
+
+        // Standing -> skip Ruku -> Sajda 1 -> Jalsa -> Sajda 2 -> stand directly back to QIYAM
+        feed("QIYAM", 5_000L)
+        feed("SAJDA", 3_500L)
+        feed("JALSA", 2_000L)
+        feed("SAJDA", 3_500L)
+        feed("QIYAM", 3_000L)
+
+        assertEquals(0, engine.stateMachine.completedRakats, "Missed-Ruku camera rakat must not auto-count")
+        assertEquals(1, uncertainReasons.size, "Missed-Ruku camera rakat must emit UNCERTAIN_RAKAT on stand-up")
+        assertTrue((uncertainReasons[0] and UncertainRakatReason.RUKU_NOT_OBSERVED) != 0)
+        assertEquals(PrayerPhaseState.QIYAM, engine.stateMachine.currentState, "Engine must recover cleanly to QIYAM")
+
+        // Next complete rakat WITH Ruku must count cleanly as 1
+        feed("QIYAM", 4_000L)
+        feed("RUKU", 3_000L)
+        feed("ITIDAL", 2_000L)
+        feed("SAJDA", 3_500L)
+        feed("JALSA", 2_000L)
+        feed("SAJDA", 3_500L)
+        feed("JALSA", 4_000L)
+        assertEquals(1, engine.stateMachine.completedRakats, "Subsequent full rakat after missed-Ruku recovery must count")
+    }
+
+    // P2 #4 & #8: Prayer Mat optical-only, impulse-only, < 3.5 s pair span, and 260 ms lift release
+    @Test
+    fun prayerMatEdgeCasesOpticalOnlyImpulseOnlyShortSpanAndCleanReleaseLift() {
+        // 1. Isolated optical-only (prox far, deep shadow, no impulse) -> 0 rakats
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 1405L)
+            val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+            val wps = listOf(
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 3_000L, 100L, proxNear = false, lightLux = 120f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_500L, 100L, proxNear = false, lightLux = 8f, floorImpulseMps2 = 0f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = 120f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_500L, 100L, proxNear = false, lightLux = 8f, floorImpulseMps2 = 0f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 100L, proxNear = false, lightLux = 120f),
+            )
+            gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine)
+            assertEquals(0, engine.stateMachine.completedRakats, "Optical-only without proximity/impulse must count 0 rakats")
+        }
+
+        // 2. Isolated impulse-only (prox far, normal room lux, floor impulses) -> 0 rakats
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 1406L)
+            val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+            val wps = listOf(
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 3_000L, 100L, proxNear = false, lightLux = 120f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_500L, 100L, proxNear = false, lightLux = 120f, floorImpulseMps2 = 0.45f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 1_500L, 100L, proxNear = false, lightLux = 120f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_500L, 100L, proxNear = false, lightLux = 120f, floorImpulseMps2 = 0.45f),
+                SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, 2_000L, 100L, proxNear = false, lightLux = 120f),
+            )
+            gen.streamWaypoints(TrackingMode.PRAYER_MAT, wps, engine)
+            assertEquals(0, engine.stateMachine.completedRakats, "Floor-impulse-only without proximity/shadow must count 0 rakats")
+        }
+
+        // 3. Pair span < 3.5 s (matMinPairSpanMs) -> rejected (0 rakats)
+        run {
+            val sm = PrayerStateMachine(FusionConfig.DEFAULT.copy(matHoldSajdaMs = 1_000L))
+            val act = ActivityGateStatus().apply { state = ActivityState.STILL }
+            val kin = VerticalKinematicsState()
+            val sajdaBelief = PostureBelief().apply {
+                pSajda = 0.96f; confidence = 0.98f; observedMask = PostureObservedMask.SAJDA
+                matFloorCorroborated = true; matLuxRecovered = false; matProximityFar = false
+            }
+            val releaseBelief = PostureBelief().apply {
+                pSajda = 0.05f; confidence = 0.85f; observedMask = PostureObservedMask.SAJDA
+                matLuxRecovered = true; matProximityFar = true
+            }
+            var tMs = 1_000L
+            // Sajda 1: 1.0 s hold + 260 ms release = 1.26 s
+            repeat(52) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
+            repeat(28) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, releaseBelief, 0f, kin); tMs += 20L }
+            // Sajda 2: 1.0 s hold + 260 ms release -> total pair span ~ 2.9 s < 3.5 s
+            repeat(52) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
+            repeat(15) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, releaseBelief, 0f, kin); tMs += 20L }
+            assertEquals(0, sm.completedRakats, "Prayer Mat pair span < 3.5 s must be rejected")
+        }
+
+        // 4. P2 #4: 260 ms clean release into JALSA (matRiseReleaseMs = 260 < 300 ms) + 600 ms total gap -> must NOT stall
+        run {
+            val sm = PrayerStateMachine(FusionConfig.DEFAULT)
+            val act = ActivityGateStatus().apply { state = ActivityState.STILL }
+            val kin = VerticalKinematicsState()
+            val sajdaBelief = PostureBelief().apply {
+                pSajda = 0.96f; confidence = 0.98f; observedMask = PostureObservedMask.SAJDA
+                matFloorCorroborated = true; matLuxRecovered = false; matProximityFar = false
+            }
+            val releaseBelief = PostureBelief().apply {
+                pSajda = 0.05f; confidence = 0.85f; observedMask = PostureObservedMask.SAJDA
+                matLuxRecovered = true; matProximityFar = true
+            }
+            val ambiguousGapBelief = PostureBelief().apply {
+                pSajda = 0.50f; confidence = 0.50f; observedMask = PostureObservedMask.SAJDA
+                matLuxRecovered = false; matProximityFar = false
+            }
+            var tMs = 1_000L
+            // Sajda 1: 1.6 s
+            repeat(80) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
+            assertEquals(PrayerPhaseState.SAJDA_1, sm.currentState)
+            // Exact 260 ms release (13 frames * 20 ms) -> enters JALSA with matRiseReleaseMs = 260 (< 300 ms riseMinMs)
+            repeat(13) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, releaseBelief, 0f, kin); tMs += 20L }
+            assertEquals(PrayerPhaseState.JALSA, sm.currentState)
+            // 340 ms mid-lift gap (total gap 600 ms >= 500 ms) without incrementing matRiseReleaseMs further
+            repeat(17) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, ambiguousGapBelief, 0f, kin); tMs += 20L }
+            // Sajda 2: 1.6 s + 300 ms release -> must enter SAJDA_2 and count 1 rakat instead of stalling
+            repeat(80) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
+            assertEquals(PrayerPhaseState.SAJDA_2, sm.currentState, "Clean 260 ms release + 600 ms gap must enter SAJDA_2")
+            repeat(15) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, releaseBelief, 0f, kin); tMs += 20L }
+            assertEquals(1, sm.completedRakats, "Clean release + valid gap must count 1 rakat without matRiseReleaseMs stall")
+        }
+    }
+
+    // P2 #5: FusionEngine.applyCalibrationProfile falls back to sajdaQuat when rukuQuat fails setHingeFromBowAnchor
+    @Test
+    fun fusionEngineCalibrationProfileFallsBackToSajdaQuatWhenRukuQuatTooSmall() {
+        val qiyamQ = Quat.fromAxisAngle(1f, 0f, 0f, (PI.toFloat() * 0.5f))
+        val sajdaRad = (55.0 * PI / 180.0).toFloat()
+        val sajdaQ = Quat.fromAxisAngle(1f, 0f, 0f, (PI.toFloat() * 0.5f) - sajdaRad)
+        val profile = CalibrationProfile.defaultFor(TrackingMode.POCKET_TROUSER).copy(
+            isUserCalibrated = true,
+            qiyamQuat = qiyamQ,
+            rukuQuat = qiyamQ, // 0 deg delta -> setHingeFromBowAnchor(rukuQuat) returns false
+            sajdaQuat = sajdaQ, // 55 deg delta -> fallback must learn hinge from sajdaQuat
+        )
+        val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+        engine.applyCalibrationProfile(profile)
+
+        val frame = FusedFrame().apply {
+            timestampMs = 1_000L
+            hasRotationVector = true; isGameRotationVector = true; rotVecAgeMs = 0L
+            qx = sajdaQ.x; qy = sajdaQ.y; qz = sajdaQ.z; qw = sajdaQ.w
+            hasGravity = true; gx = 0f; gy = 9.80665f * cos(sajdaRad); gz = 9.80665f * sin(sajdaRad); gravityAgeMs = 0L
+        }
+        val angles = engine.orientation.step(frame)
+        assertTrue(
+            angles.flexionDeg in 45f..65f,
+            "Expected positive ~55 deg flexion from sajdaQuat hinge fallback, got ${angles.flexionDeg}",
+        )
     }
 }

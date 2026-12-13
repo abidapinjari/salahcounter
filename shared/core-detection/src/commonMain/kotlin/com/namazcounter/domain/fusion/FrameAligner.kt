@@ -192,6 +192,7 @@ class FrameAligner(
         var cx = 0f; var cy = 0f; var cz = 0f
 
         fun push(ns: Long, x: Float, y: Float, z: Float) {
+            if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
             if (hasCurr && ns < currNs) return
             if (hasCurr) {
                 hasPrev = true
@@ -233,18 +234,17 @@ class FrameAligner(
         var cx = 0f; var cy = 0f; var cz = 0f; var cw = 1f
 
         fun push(ns: Long, x: Float, y: Float, z: Float, w: Float, game: Boolean) {
+            // Reject non-finite or degenerate quaternion samples before poisoning interpolation state
+            if (!x.isFinite() || !y.isFinite() || !z.isFinite() || !w.isFinite()) return
             // Prefer GAME_ROTATION_VECTOR over magnetic ROTATION_VECTOR once seen
             if (isGame && !game) return
             if (hasCurr && ns < currNs) return
-            // Normalize incoming quaternion; reconstruct w if omitted (0,0,0,0 edge case)
             var nx = x; var ny = y; var nz = z; var nw = w
             val magSq = nx * nx + ny * ny + nz * nz + nw * nw
-            if (magSq < 1e-6f) {
-                nx = 0f; ny = 0f; nz = 0f; nw = 1f
-            } else {
-                val inv = 1f / sqrt(magSq)
-                nx *= inv; ny *= inv; nz *= inv; nw *= inv
-            }
+            if (!magSq.isFinite() || magSq < 1e-6f) return
+            val inv = 1f / sqrt(magSq)
+            if (!inv.isFinite()) return
+            nx *= inv; ny *= inv; nz *= inv; nw *= inv
             if (hasCurr) {
                 hasPrev = true
                 prevNs = currNs
@@ -274,11 +274,15 @@ class FrameAligner(
             val ry = py + (cy * sign - py) * alpha
             val rz = pz + (cz * sign - pz) * alpha
             val rw = pw + (cw * sign - pw) * alpha
-            val norm = sqrt(rx * rx + ry * ry + rz * rz + rw * rw).coerceAtLeast(1e-6f)
-            frame.qx = rx / norm
-            frame.qy = ry / norm
-            frame.qz = rz / norm
-            frame.qw = rw / norm
+            val mag = sqrt(rx * rx + ry * ry + rz * rz + rw * rw)
+            if (!mag.isFinite() || mag < 1e-6f) {
+                frame.qx = cx; frame.qy = cy; frame.qz = cz; frame.qw = cw
+                return
+            }
+            frame.qx = rx / mag
+            frame.qy = ry / mag
+            frame.qz = rz / mag
+            frame.qw = rw / mag
         }
 
         fun reset() {
@@ -335,7 +339,12 @@ class FrameAligner(
     private var clockInitialized = false
     private var nextEmitNs = 0L
     private var lastMotionTickNs = Long.MIN_VALUE
+    private var lastPrimaryTickNs = Long.MIN_VALUE
     private var primaryClockSource: RawSensorType? = null
+    // Asymmetric-batching failover confirmation state (prevents single batched secondary packets from stealing clock)
+    private var failoverCandSource: RawSensorType? = null
+    private var failoverCandTicks = 0
+    private var failoverCandLastNs = Long.MIN_VALUE
 
     // Gap state latched for the next emitted frame
     private var pendingGap = false
@@ -345,6 +354,9 @@ class FrameAligner(
     /** Total motion gaps detected since construction or last [reset]. */
     val totalGapsDetected: Int
         get() = gapDetector.totalGapsDetected
+
+    internal val activePrimaryClockSource: RawSensorType?
+        get() = primaryClockSource
 
     /** Updates channel accuracy from platform `onAccuracyChanged` callbacks. */
     fun onAccuracyChanged(type: RawSensorType, accuracyCode: Int) {
@@ -381,6 +393,7 @@ class FrameAligner(
 
         when (event.type) {
             RawSensorType.ACCEL -> {
+                if (!event.v0.isFinite() || !event.v1.isFinite() || !event.v2.isFinite()) return
                 accelCh.push(tsNs, event.v0, event.v1, event.v2)
                 if (!synthGravityInit) {
                     synthGravityInit = true
@@ -392,12 +405,28 @@ class FrameAligner(
                     synthGz = alpha * synthGz + (1f - alpha) * event.v2
                 }
             }
-            RawSensorType.GRAVITY -> gravityCh.push(tsNs, event.v0, event.v1, event.v2)
-            RawSensorType.LINEAR_ACCEL -> linAccelCh.push(tsNs, event.v0, event.v1, event.v2)
-            RawSensorType.GYRO -> gyroCh.push(tsNs, event.v0, event.v1, event.v2)
-            RawSensorType.GAME_ROTATION_VECTOR -> quatCh.push(tsNs, event.v0, event.v1, event.v2, event.v3, game = true)
-            RawSensorType.ROTATION_VECTOR -> quatCh.push(tsNs, event.v0, event.v1, event.v2, event.v3, game = false)
+            RawSensorType.GRAVITY -> {
+                if (!event.v0.isFinite() || !event.v1.isFinite() || !event.v2.isFinite()) return
+                gravityCh.push(tsNs, event.v0, event.v1, event.v2)
+            }
+            RawSensorType.LINEAR_ACCEL -> {
+                if (!event.v0.isFinite() || !event.v1.isFinite() || !event.v2.isFinite()) return
+                linAccelCh.push(tsNs, event.v0, event.v1, event.v2)
+            }
+            RawSensorType.GYRO -> {
+                if (!event.v0.isFinite() || !event.v1.isFinite() || !event.v2.isFinite()) return
+                gyroCh.push(tsNs, event.v0, event.v1, event.v2)
+            }
+            RawSensorType.GAME_ROTATION_VECTOR -> {
+                if (!event.v0.isFinite() || !event.v1.isFinite() || !event.v2.isFinite() || !event.v3.isFinite()) return
+                quatCh.push(tsNs, event.v0, event.v1, event.v2, event.v3, game = true)
+            }
+            RawSensorType.ROTATION_VECTOR -> {
+                if (!event.v0.isFinite() || !event.v1.isFinite() || !event.v2.isFinite() || !event.v3.isFinite()) return
+                quatCh.push(tsNs, event.v0, event.v1, event.v2, event.v3, game = false)
+            }
             RawSensorType.PRESSURE -> {
+                if (!event.v0.isFinite()) return
                 if (tsNs >= pressureNs || !hasPressure) {
                     hasPressure = true
                     pressureHpa = event.v0
@@ -405,6 +434,7 @@ class FrameAligner(
                 }
             }
             RawSensorType.PROXIMITY -> {
+                if (!event.v0.isFinite() || !event.v1.isFinite()) return
                 if (tsNs >= proximityNs || !hasProximity) {
                     hasProximity = true
                     proximityDistCm = event.v0
@@ -413,6 +443,7 @@ class FrameAligner(
                 }
             }
             RawSensorType.LIGHT -> {
+                if (!event.v0.isFinite()) return
                 if (tsNs >= lightNs || !hasLight) {
                     hasLight = true
                     lightLux = event.v0.coerceAtLeast(0f)
@@ -434,22 +465,61 @@ class FrameAligner(
             (!clockInitialized && (event.type == RawSensorType.PROXIMITY || event.type == RawSensorType.LIGHT))
         if (!shouldDriveClock) return
 
-        // Feed the gap detector using the primary motion pacing channel
+        // Feed the gap detector using the primary motion pacing channel.
+        // Guard against asymmetric HAL batching: require both primary inactivity (> frameGapFreezeMs)
+        // AND bounded continuous secondary ticks before failing over primaryClockSource.
         if (event.type.isMotionChannel) {
             val paceSource = primaryClockSource
+            val freezeNs = config.frameGapFreezeMs * 1_000_000L
+            var failoverJustCompleted = false
             val isPaceEvent = if (paceSource == null) {
                 primaryClockSource = event.type
+                lastPrimaryTickNs = tsNs
+                failoverCandSource = null
+                failoverCandTicks = 0
+                failoverCandLastNs = Long.MIN_VALUE
                 true
             } else if (event.type == paceSource) {
+                lastPrimaryTickNs = tsNs
+                failoverCandSource = null
+                failoverCandTicks = 0
+                failoverCandLastNs = Long.MIN_VALUE
                 true
-            } else if (lastMotionTickNs != Long.MIN_VALUE && (tsNs - lastMotionTickNs) > config.frameGapFreezeMs * 1_000_000L) {
-                // Primary motion channel stalled permanently — fail over to this active motion channel
-                primaryClockSource = event.type
-                true
+            } else if (lastPrimaryTickNs != Long.MIN_VALUE && (tsNs - lastPrimaryTickNs) > freezeNs) {
+                if (failoverCandSource == event.type &&
+                    failoverCandLastNs != Long.MIN_VALUE &&
+                    (tsNs - failoverCandLastNs) in 1L..FAILOVER_MAX_TICK_GAP_NS
+                ) {
+                    failoverCandTicks += 1
+                    failoverCandLastNs = tsNs
+                } else {
+                    failoverCandSource = event.type
+                    failoverCandTicks = 1
+                    failoverCandLastNs = tsNs
+                }
+                if (failoverCandTicks >= FAILOVER_CONFIRM_TICKS) {
+                    primaryClockSource = event.type
+                    lastPrimaryTickNs = tsNs
+                    failoverCandSource = null
+                    failoverCandTicks = 0
+                    failoverCandLastNs = Long.MIN_VALUE
+                    failoverJustCompleted = true
+                    true
+                } else {
+                    false
+                }
             } else {
+                failoverCandSource = null
+                failoverCandTicks = 0
+                failoverCandLastNs = Long.MIN_VALUE
                 false
             }
             if (isPaceEvent) {
+                // If secondary channel was continuously delivering motion frames during primary stall,
+                // re-seed gapDetector cleanly so failover does not emit a spurious GAP_FROZEN.
+                if (failoverJustCompleted && clockInitialized && (tsNs - nextEmitNs) <= freezeNs) {
+                    gapDetector.reset()
+                }
                 val gapStatus = gapDetector.onSample(tsMs)
                 if (!gapStatus.isOutOfOrder) {
                     lastEffectiveHz = gapStatus.effectiveHz
@@ -557,7 +627,7 @@ class FrameAligner(
         } else if (f.hasGravity && f.hasLinearAccel) {
             // Project linear acceleration along world up (-gravity_hat) when quaternion is absent
             val gMag = sqrt(f.gx * f.gx + f.gy * f.gy + f.gz * f.gz)
-            if (gMag > 1e-3f) {
+            if (gMag.isFinite() && gMag > 1e-3f) {
                 // On Android/iOS, gravity vector points along apparent up (+9.81 along vertical axis pointing up)
                 val ux = f.gx / gMag
                 val uy = f.gy / gMag
@@ -663,11 +733,20 @@ class FrameAligner(
         clockInitialized = false
         nextEmitNs = 0L
         lastMotionTickNs = Long.MIN_VALUE
+        lastPrimaryTickNs = Long.MIN_VALUE
         primaryClockSource = null
+        failoverCandSource = null
+        failoverCandTicks = 0
+        failoverCandLastNs = Long.MIN_VALUE
         pendingGap = false
         pendingGapDurationMs = 0L
         lastEffectiveHz = config.motionRateHz.toFloat()
         gapDetector.reset()
         outFrame.reset()
+    }
+
+    companion object {
+        private const val FAILOVER_CONFIRM_TICKS: Int = 5
+        private const val FAILOVER_MAX_TICK_GAP_NS: Long = 250_000_000L
     }
 }

@@ -76,6 +76,7 @@ import com.namazcounter.domain.MatchStatus
 import com.namazcounter.domain.Phase
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.SessionState
+import com.namazcounter.domain.fusion.PrayerPhaseState
 
 /**
  * Serene Architectural Sanctuary Background supporting both:
@@ -1269,11 +1270,14 @@ fun PrayerActionCarousel(
 @Composable
 fun StandingInstructionBanner(
     state: SessionState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    postureOverride: Posture = state.posture,
+    phaseState: PrayerPhaseState? = null,
 ) {
     val strings = LocalAppStrings.current
     val c = state.counter
-    val p = state.posture
+    val p = postureOverride
+    val inTashahhud = phaseState == PrayerPhaseState.TASHAHHUD || c.inTashahhudLock
 
     val (targetIconColor, mainText, subText) = when {
         state.paused -> Triple(
@@ -1286,44 +1290,54 @@ fun StandingInstructionBanner(
             strings.standingStepBack,
             ""
         )
-        c.phase == Phase.WAITING -> Triple(
-            AppTheme.NeonCyan,
-            strings.standingStandUpright,
+        c.match == MatchStatus.MATCHED && (inTashahhud || p == Posture.JALSA) -> Triple(
+            AppTheme.AccentEmerald,
+            strings.standingCompleted,
             ""
         )
-        !c.rukuSeenInCurrent && c.sajdasInCurrent == 0 -> Triple(
-            AppTheme.NeonCyan,
-            strings.standingStandingUpright,
-            ""
-        )
-        c.rukuSeenInCurrent && c.sajdasInCurrent == 0 && p == Posture.RUKU -> Triple(
-            Color(0xFF0284C7),
-            strings.standingBowingDetected,
-            ""
-        )
-        c.rukuSeenInCurrent && c.sajdasInCurrent == 0 -> Triple(
-            AppTheme.NeonCyan,
-            strings.standingStraighten,
-            ""
-        )
-        c.sajdasInCurrent == 1 && !c.jalsaSeenInCurrent && p == Posture.SAJDA -> Triple(
-            Color(0xFF0284C7),
-            strings.standingSajda1Detected,
-            ""
-        )
-        c.sajdasInCurrent == 1 && !c.jalsaSeenInCurrent -> Triple(
+        inTashahhud -> Triple(
             AppTheme.NeonCyan,
             strings.standingSitUpright,
             ""
         )
-        c.sajdasInCurrent == 1 && c.jalsaSeenInCurrent && p != Posture.SAJDA -> Triple(
+        p == Posture.RUKU -> Triple(
+            Color(0xFF0284C7),
+            strings.standingBowingDetected,
+            ""
+        )
+        p == Posture.SAJDA && c.sajdasInCurrent >= 2 -> Triple(
+            AppTheme.AccentEmerald,
+            strings.standingSajda2Done,
+            ""
+        )
+        p == Posture.SAJDA -> Triple(
+            Color(0xFF0284C7),
+            strings.standingSajda1Detected,
+            ""
+        )
+        p == Posture.JALSA && c.sajdasInCurrent == 1 && c.jalsaSeenInCurrent -> Triple(
             AppTheme.NeonCyan,
             strings.standingDropSajda2,
             ""
         )
-        c.sajdasInCurrent >= 2 && p == Posture.SAJDA -> Triple(
-            AppTheme.AccentEmerald,
-            strings.standingSajda2Done,
+        p == Posture.JALSA -> Triple(
+            AppTheme.NeonCyan,
+            strings.standingSitUpright,
+            ""
+        )
+        p == Posture.UNKNOWN -> Triple(
+            AppTheme.NeonCyan,
+            strings.standingStandUpright,
+            ""
+        )
+        c.rukuSeenInCurrent && c.sajdasInCurrent == 0 && p == Posture.QIYAM -> Triple(
+            AppTheme.NeonCyan,
+            strings.standingStraighten,
+            ""
+        )
+        p == Posture.QIYAM -> Triple(
+            AppTheme.NeonCyan,
+            strings.standingStandingUpright,
             ""
         )
         c.match == MatchStatus.MATCHED -> Triple(
@@ -1370,7 +1384,7 @@ fun StandingInstructionBanner(
                 if (!state.personVisible) {
                     Text("!", color = iconColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 } else {
-                    PostureMiniAvatar(posture = state.posture, modifier = Modifier.size(16.dp), color = iconColor)
+                    PostureMiniAvatar(posture = p, modifier = Modifier.size(16.dp), color = iconColor)
                 }
             }
 

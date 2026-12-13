@@ -131,16 +131,18 @@ class ActivityGate(
         val nowMs = frame.timestampMs
         var reasons = ActivityGateReason.NONE
 
-        val gyroMag = if (frame.hasGyro) {
+        val rawGyroMag = if (frame.hasGyro && frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()) {
             sqrt(frame.wx * frame.wx + frame.wy * frame.wy + frame.wz * frame.wz)
         } else {
             0f
         }
-        val linMag = if (frame.hasLinearAccel) {
+        val gyroMag = if (rawGyroMag.isFinite()) rawGyroMag else 0f
+        val rawLinMag = if (frame.hasLinearAccel && frame.linDevX.isFinite() && frame.linDevY.isFinite() && frame.linDevZ.isFinite()) {
             sqrt(frame.linDevX * frame.linDevX + frame.linDevY * frame.linDevY + frame.linDevZ * frame.linDevZ)
         } else {
             0f
         }
+        val linMag = if (rawLinMag.isFinite()) rawLinMag else 0f
 
         // 1. Update walking detectors (STEP_DETECTOR + 4 s cadence autocorrelation)
         if (frame.stepEventsSinceLastFrame > 0) {
@@ -167,7 +169,7 @@ class ActivityGate(
         } else {
             0f
         }
-        accelResidualRing[ringHead] = residual
+        accelResidualRing[ringHead] = if (residual.isFinite()) residual else 0f
         ringHead = (ringHead + 1) % cadenceWindowSamples
         if (ringCount < cadenceWindowSamples) ringCount += 1
 
@@ -219,11 +221,21 @@ class ActivityGate(
         // 3. HANDLING evaluation
         var isHandling = false
         if (mode.isPocket) {
-            if (angles.hingeLearned && abs(angles.lateralDeg) > config.handlingLeanDeg) {
+            // Loose trouser pockets can shift laterally/twist > 35 deg when sitting into Jalsa/Tashahhud
+            // without phone-in-hand pickup; allow up to 48 deg while stably enclosed and not spinning fast.
+            val lateralTwistLimitDeg = if (mode == TrackingMode.POCKET_TROUSER &&
+                isEnclosed &&
+                gyroMag <= config.handlingGyro
+            ) {
+                maxOf(config.handlingLeanDeg, TROUSER_ENCLOSED_HANDLING_LEAN_DEG)
+            } else {
+                config.handlingLeanDeg
+            }
+            if (angles.hingeLearned && angles.lateralDeg.isFinite() && abs(angles.lateralDeg) > lateralTwistLimitDeg) {
                 isHandling = true
                 reasons = reasons or ActivityGateReason.HANDLING_LATERAL_LEAN
             }
-            if (abs(angles.twistDeg) > config.handlingLeanDeg) {
+            if (angles.twistDeg.isFinite() && abs(angles.twistDeg) > lateralTwistLimitDeg) {
                 isHandling = true
                 reasons = reasons or ActivityGateReason.HANDLING_TWIST
             }
@@ -365,5 +377,9 @@ class ActivityGate(
         notEnclosedSinceMs = Long.MIN_VALUE
         blockingSinceMs = Long.MIN_VALUE
         status.reset()
+    }
+
+    companion object {
+        private const val TROUSER_ENCLOSED_HANDLING_LEAN_DEG: Float = 48f
     }
 }

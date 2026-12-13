@@ -201,6 +201,7 @@ actual object PhoneDebugRecorder {
     }
 
     actual fun stopRecording(): String? {
+        if (!debuggable) return null
         synchronized(lock) {
             recording = false
             closeWriterLocked()

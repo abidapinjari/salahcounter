@@ -5,7 +5,7 @@
 - **Working Tree State**: Clean after initial commit and push to `origin/main`.
 - **Architecture Summary**:
   - `:shared:core-detection`: Pure Kotlin stdlib KMP detection/vision/sensor-fusion core (`com.namazcounter.core.detection`, **43/43** tests) including Detection V3 (`FusionConfig`, `RawSensorEvent`, `FrameAligner`, `OrientationEstimator`, `VerticalKinematics`, `ActivityGate`, `CalibrationProfile`, `PostureEvidence`, `CameraPoseV3`).
-  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, `PrayerRecognitionEngine`, and Detection V3 `PrayerStateMachine` + `FusionEngine` (`com.namazcounter.core.prayer`, **39/39** tests).
+  - `:shared:core-prayer`: Pure Kotlin stdlib KMP prayer catalog, `RakatCounter`, `PrayerRecognitionEngine`, and Detection V3 `PrayerStateMachine` + `FusionEngine` (`com.namazcounter.core.prayer`, **45/45** tests).
   - `:shared:core-data`: KMP session state, local history, `AppPreferences`/`PlatformDateTime`/`currentTimeMillis`, and `@Serializable` v2 sync/checkpoint contracts (`com.namazcounter.core.data`, **20/20** tests).
   - `:composeApp`: Kotlin Multiplatform Compose UI & camera/sensor platform integrations re-exporting all three shared core modules via `api(...)` (**100/100** host tests).
   - `:wearApp`: Lean standalone Wear OS app module (`com.namazcounter`, `versionCode = 100002`, **1,322,565 B / 1.26 MB** release APK, **3,414,736 B / 3.26 MB** release AAB, **21/21** tests; untouched by Detection V3).
@@ -14,9 +14,9 @@
   - `:pose_model`: Android asset-pack module delivering `pose_landmarker_lite.task` via install-time delivery.
 
 ## Verified Build and Test State
-- **Unit & Replay Tests (`--rerun-tasks`)**: **230 / 230 PASSED** (`0` fail, `0` err, `0` skip):
+- **Unit & Replay Tests (`--rerun-tasks`)**: **236 / 236 PASSED** (`0` fail, `0` err, `0` skip):
   - `:shared:core-detection:jvmTest`: **43 / 43** (33 legacy + 10 V3 unit & regression tests)
-  - `:shared:core-prayer:jvmTest`: **39 / 39** (22 legacy + 17 V3 acceptance, benchmark & regression tests)
+  - `:shared:core-prayer:jvmTest`: **45 / 45** (22 legacy + 23 V3 acceptance, benchmark & regression tests)
   - `:shared:core-data:testAndroidHostTest`: **20 / 20**
   - `:composeApp:testAndroidHostTest`: **100 / 100**
   - `:tools:replay:test`: **7 / 7** (5 watch + 2 phone replay suites)
@@ -1024,6 +1024,18 @@
     - **230 / 230 unit & replay tests PASSED (`--rerun-tasks`)**: `:shared:core-detection:jvmTest` **43/43**, `:shared:core-prayer:jvmTest` **39/39** (+5 new review-fix tests), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **100/100**, `:wearApp:testDebugUnitTest` **21/21**, `:tools:replay:test` **7/7**.
     - `./gradlew test`, `./gradlew :app:assembleDebug -PbundleModel=true`, and `./gradlew :composeApp:compileKotlinIosSimulatorArm64` **ALL PASSED**.
     - Pure Kotlin stdlib invariant verified (`STDLIB OK`), zero `!!` in modified files (`ZERO_DOUBLE_BANG_OK`), `gradle/libs.versions.toml` and `:wearApp` untouched.
+- **2026-12-12 (Detection V3: mat hand-cover + camera close-range fixes)**:
+  - **Part A — Prayer Mat Hand-Cover False-Positive Fix (`PostureEvidence.kt`, `PrayerStateMachine.kt`, `FusionConfig.kt`)**:
+    - Required floor-impulse corroboration (`proxFloorCorroborated`) to score `proxNear && matShadowActive` high (`pSajda = 0.96`, `conf = 0.98`); downgraded uncorroborated `proxNear && matShadowActive` (hand covers with deep lux drop and no floor impulse) to `pSajda = 0.90`, `conf = 0.45` and tracked `matFloorCorroborated` per sajda in `PrayerStateMachine`.
+    - Capped Prayer Mat `effectiveRiseConf` at `0.70` when neither sajda was impulse-corroborated so every uncorroborated hand-cover pair scores strictly `< rakatScoreCount` (`<= 0.5425 < 0.60`, emitting `UNCERTAIN_RAKAT` and `0` counted); one impulse-corroborated sajda counts `MEDIUM`; both corroborated count `HIGH`. Documented the thick-carpet trade-off in `FusionConfig.kt`.
+  - **Part B — Camera Mode Close-Range, Occlusion & HUD Fixes (`DetectionModels.kt`, `SensorFusion.kt`, `WorshipperTracker.kt`, `CameraPoseV3.kt`, `PrayerStateMachine.kt`, `FusionEngine.kt`, `NeoTactileComponents.kt`, `App.kt`)**:
+    - `CameraContextGuard`: Removed stationary close-up torso trigger (`torso >= 0.56 && !anklesVisible`); required active approach signals (`>=45%` rapid torso growth in time-decimated 1.5 s ring, rising lowest visible body point while torso grows, or frontal large upright face with `interEyeDist > 0.12`), exempted seated/prostrating locked worshipper (`hipY >= 0.50`), and added a 2 s hard release when the locked worshipper is visible with no approach signal.
+    - `WorshipperTracker`: Preserved locked target `lastBounds`, `matAnchorX`, and `standingTorsoLen`; rejected upright smaller child/bystander (`torso < 0.60 * lockedStandingTorsoLen`) from taking over lock; re-locked within `0.25` IoU or mat region during `LOCKED_OCCLUSION_MEMORY_MS` (`12 s`) and auto-locked solo remaining person after `SOLO_AUTO_LOCK_MS` (`1.5 s`).
+    - `CameraPoseV3` + `PrayerStateMachine` + `FusionEngine`: Replaced single-frame lazy standing calibration with silent 2 s still `QIYAM` auto-capture (`pQiyam >= 0.85` with visible ankles/knees); enforced hip-height (`<= 0.15` torso-lengths of `standingHipY`) or straight knees (`> 150°` below hips) for `QIYAM` and stand-up confirmation (`cameraStandUpConfirmed`); mapped seated floor hips / bent knees (`< 110°`) to `JALSA`; dampened `lRuku` during low-hip head-below-hip Sajda; cleared pre-rakat `cycleContaminated` after a clean Qiyam hold once transient guard blocking releases.
+    - HUD & Recalibrate (`App.kt`, `NeoTactileComponents.kt`): Wired `StandingInstructionBanner`, `ActivePostureDisplayCard`, `SessionSensorBackdrop`, and `SensorDebugOverlay` to the single-source-of-truth `displayPosture` + `displayPhaseState` so banner and posture chip never disagree; added accessible `>= 48.dp` Camera `Recalibrate` button (`camera_recalibrate_button`) opening `CalibrationWizardOverlay` (`CAMERA_STAND`).
+  - **Verified Exit Gate**:
+    - **236 / 236 unit & replay tests PASSED (`--rerun-tasks`)**: `:shared:core-detection:jvmTest` **43/43**, `:shared:core-prayer:jvmTest` **45/45** (+6 new Part A/Part B acceptance tests), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **100/100**, `:wearApp:testDebugUnitTest` **21/21**, `:tools:replay:test` **7/7**.
+    - `./gradlew test`, `./gradlew :composeApp:compileKotlinIosSimulatorArm64`, and `compile_applet` **ALL PASSED**; `PURE_STDLIB_OK`, `ZERO_DOUBLE_BANG_OK`, `gradle/libs.versions.toml` and `:wearApp` untouched.
 
 
 

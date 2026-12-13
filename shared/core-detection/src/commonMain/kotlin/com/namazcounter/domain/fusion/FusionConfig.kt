@@ -122,6 +122,7 @@ data class FusionConfig(
     val matLuxRecoveryRatio: Float = 0.55f,
     val matFloorImpulseMin: Float = 0.08f,
     val matFloorImpulseMax: Float = 0.60f,
+    // Thick-carpet trade-off: two sajdas with no floor impulse at either onset emit UNCERTAIN_RAKAT rather than counting.
     val matFloorImpulseWindowMs: Long = 1_500L,
 
     // B7/B9: Trouser Ruku low-observability hold & Sajda stillness/height-drop guards

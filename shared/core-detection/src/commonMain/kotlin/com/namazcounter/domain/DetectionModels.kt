@@ -20,6 +20,10 @@ class PoseFrame(
 /** Indices in the 33-point MediaPipe pose layout. */
 object PoseIndex {
     const val NOSE = 0
+    const val LEFT_EYE = 2
+    const val RIGHT_EYE = 5
+    const val LEFT_EAR = 7
+    const val RIGHT_EAR = 8
     const val LEFT_SHOULDER = 11
     const val RIGHT_SHOULDER = 12
     const val LEFT_ELBOW = 13

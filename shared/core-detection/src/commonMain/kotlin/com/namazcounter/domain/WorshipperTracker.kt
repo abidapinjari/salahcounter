@@ -83,6 +83,9 @@ class WorshipperTracker(
         val anchorX: Float,
         val anchorY: Float,
         val posture: Posture,
+        val torsoLen: Float,
+        val shoulderWidth: Float,
+        val isUpright: Boolean,
     )
 
     private data class InternalTrack(
@@ -91,6 +94,7 @@ class WorshipperTracker(
         var anchorX: Float,
         var anchorY: Float,
         var matAnchorX: Float,
+        var standingTorsoLen: Float,
         var firstSeenMs: Long,
         var lastSeenMs: Long,
         var lastFrame: PoseFrame,
@@ -102,6 +106,9 @@ class WorshipperTracker(
     private val tracks = mutableListOf<InternalTrack>()
     private var lockedTrackId: Int? = null
     private var isManuallyLocked: Boolean = false
+    private var lockedLastBounds: NormalizedBounds? = null
+    private var lockedMatAnchorX: Float = 0.5f
+    private var lockedStandingTorsoLen: Float = 0f
     private var lastState: MultiPersonTrackState = MultiPersonTrackState()
 
     fun currentState(): MultiPersonTrackState = lastState
@@ -128,26 +135,50 @@ class WorshipperTracker(
             val track = tracks[ti]
             val isLocked = track.id == lockedTrackId
             val timeSinceSeen = (nowMs - track.lastSeenMs).coerceAtLeast(0L)
+            val isOcclusionRelockWindow = isLocked && timeSinceSeen in 1L..lockedOcclusionMemoryMs
             val maxAllowedDx = when {
                 isLocked && timeSinceSeen > 500L -> LOCKED_REACQUIRE_MAX_DX
                 isLocked -> LOCKED_FRAME_MAX_DX
                 else -> GENERAL_FRAME_MAX_DX
             }
+            val lockedRefTorso = if (isLocked) max(track.standingTorsoLen, lockedStandingTorsoLen) else 0f
             for (ci in candidates.indices) {
                 val cand = candidates[ci]
+
+                // Reject much smaller upright child/bystander (< 0.6x locked standing torso) from ever taking over lock
+                if (isLocked && lockedRefTorso > 0.08f && cand.torsoLen > 0f) {
+                    val isForeshortened = cand.torsoLen < 0.08f ||
+                        (cand.shoulderWidth > 0.05f && cand.torsoLen < cand.shoulderWidth * 0.75f)
+                    if (cand.torsoLen < CHILD_TORSO_RATIO * lockedRefTorso && cand.isUpright && !isForeshortened) {
+                        continue
+                    }
+                }
+
                 val dx = abs(cand.anchorX - track.anchorX)
-                val matDx = abs(cand.anchorX - track.matAnchorX)
+                val matDx = min(
+                    abs(cand.anchorX - track.matAnchorX),
+                    if (isLocked) abs(cand.anchorX - lockedMatAnchorX) else Float.POSITIVE_INFINITY,
+                )
                 val effectiveDx = if (isLocked) min(dx, matDx) else dx
-                if (effectiveDx > maxAllowedDx) continue
+                val iou = track.bounds.iou(cand.bounds)
+                val lastBoundsIou = if (isLocked) (lockedLastBounds?.iou(cand.bounds) ?: 0f) else 0f
+                val bestIou = max(iou, lastBoundsIou)
+                val relockByBoundsOrMat = isOcclusionRelockWindow &&
+                    (bestIou >= LOCKED_RELOCK_MIN_IOU || matDx <= LOCKED_REACQUIRE_MAX_DX)
+                if (effectiveDx > maxAllowedDx && !relockByBoundsOrMat) continue
 
                 val dy = abs(cand.anchorY - track.anchorY)
-                val iou = track.bounds.iou(cand.bounds)
                 // Prayer postures move heavily along Y (standing <-> prostration) while X stays
                 // anchored on the mussalla; weight X stability strongly to resist bystander swaps.
-                val cost = effectiveDx * 1.85f + dy * 0.40f + (1f - iou) * 0.65f
-                if (cost <= MAX_ASSOCIATION_COST) {
-                    // Slight priority bonus for the locked track so it keeps its person cleanly
-                    val adjustedCost = if (isLocked) cost - 0.08f else cost
+                val cost = effectiveDx * 1.85f + dy * 0.40f + (1f - bestIou) * 0.65f
+                if (cost <= MAX_ASSOCIATION_COST || relockByBoundsOrMat) {
+                    // Slight priority bonus only when the locked track is actively visible; during
+                    // occlusion relock rely on genuine IoU/mat geometry so an occluded locked track
+                    // cannot steal an actively-tracked bystander walking across the frame.
+                    val adjustedCost = when {
+                        isLocked && !isOcclusionRelockWindow -> cost - 0.08f
+                        else -> cost
+                    }
                     pairs.add(MatchPair(ti, ci, adjustedCost))
                 }
             }
@@ -166,6 +197,22 @@ class WorshipperTracker(
             track.anchorY = cand.anchorY
             // Slowly adapt prayer-mat X column so gentle sway stays tracked without drifting to bystanders
             track.matAnchorX = track.matAnchorX * 0.92f + cand.anchorX * 0.08f
+            if (cand.isUpright && cand.torsoLen > 0.10f) {
+                track.standingTorsoLen = if (track.standingTorsoLen <= 0.08f) {
+                    cand.torsoLen
+                } else if (cand.torsoLen >= track.standingTorsoLen * 0.72f) {
+                    track.standingTorsoLen * 0.90f + cand.torsoLen * 0.10f
+                } else {
+                    track.standingTorsoLen
+                }
+            }
+            if (track.id == lockedTrackId) {
+                lockedLastBounds = track.bounds
+                lockedMatAnchorX = track.matAnchorX
+                if (track.standingTorsoLen > 0.08f) {
+                    lockedStandingTorsoLen = track.standingTorsoLen
+                }
+            }
             track.lastSeenMs = nowMs
             track.lastFrame = cand.frame
             track.lastPosture = cand.posture
@@ -183,6 +230,7 @@ class WorshipperTracker(
                     anchorX = cand.anchorX,
                     anchorY = cand.anchorY,
                     matAnchorX = cand.anchorX,
+                    standingTorsoLen = if (cand.isUpright && cand.torsoLen > 0.10f) cand.torsoLen else 0f,
                     firstSeenMs = nowMs,
                     lastSeenMs = nowMs,
                     lastFrame = cand.frame,
@@ -203,6 +251,8 @@ class WorshipperTracker(
                 if (t.id == lockedTrackId) {
                     lockedTrackId = null
                     isManuallyLocked = false
+                    lockedLastBounds = null
+                    lockedStandingTorsoLen = 0f
                 }
                 iterator.remove()
             }
@@ -215,6 +265,9 @@ class WorshipperTracker(
             if ((nowMs - solo.firstSeenMs) >= soloAutoLockMs) {
                 lockedTrackId = solo.id
                 isManuallyLocked = false
+                lockedLastBounds = solo.bounds
+                lockedMatAnchorX = solo.matAnchorX
+                lockedStandingTorsoLen = solo.standingTorsoLen
             }
         }
 
@@ -227,6 +280,9 @@ class WorshipperTracker(
         lockedTrackId = target.id
         isManuallyLocked = true
         target.matAnchorX = target.anchorX
+        lockedLastBounds = target.bounds
+        lockedMatAnchorX = target.matAnchorX
+        lockedStandingTorsoLen = target.standingTorsoLen
         return buildState(tracks.filter { it.activeThisFrame })
     }
 
@@ -256,6 +312,8 @@ class WorshipperTracker(
     fun unlockTarget(): MultiPersonTrackState {
         lockedTrackId = null
         isManuallyLocked = false
+        lockedLastBounds = null
+        lockedStandingTorsoLen = 0f
         return buildState(tracks.filter { it.activeThisFrame })
     }
 
@@ -264,6 +322,9 @@ class WorshipperTracker(
         tracks.clear()
         lockedTrackId = null
         isManuallyLocked = false
+        lockedLastBounds = null
+        lockedMatAnchorX = 0.5f
+        lockedStandingTorsoLen = 0f
         postureClassifier.reset()
         lastState = MultiPersonTrackState()
     }
@@ -398,6 +459,42 @@ class WorshipperTracker(
         val anchorX = if (torsoCount > 0) (torsoSumX.toFloat() / torsoCount) else bounds.centerX
         val anchorY = if (torsoCount > 0) (torsoSumY.toFloat() / torsoCount) else bounds.centerY
 
+        val ls = frame[PoseIndex.LEFT_SHOULDER]?.takeIf { it.visibility >= MIN_VISIBILITY }
+        val rs = frame[PoseIndex.RIGHT_SHOULDER]?.takeIf { it.visibility >= MIN_VISIBILITY }
+        val lh = frame[PoseIndex.LEFT_HIP]?.takeIf { it.visibility >= MIN_VISIBILITY }
+        val rh = frame[PoseIndex.RIGHT_HIP]?.takeIf { it.visibility >= MIN_VISIBILITY }
+        val shoulderWidth = if (ls != null && rs != null) hypot(ls.x - rs.x, ls.y - rs.y) else 0f
+        var torsoLen = 0f
+        var isUpright = false
+        if ((ls != null || rs != null) && (lh != null || rh != null)) {
+            val shX = when {
+                ls != null && rs != null -> (ls.x + rs.x) * 0.5f
+                ls != null -> ls.x
+                rs != null -> rs.x
+                else -> 0f
+            }
+            val shY = when {
+                ls != null && rs != null -> (ls.y + rs.y) * 0.5f
+                ls != null -> ls.y
+                rs != null -> rs.y
+                else -> 0f
+            }
+            val hipX = when {
+                lh != null && rh != null -> (lh.x + rh.x) * 0.5f
+                lh != null -> lh.x
+                rh != null -> rh.x
+                else -> 0f
+            }
+            val hipY = when {
+                lh != null && rh != null -> (lh.y + rh.y) * 0.5f
+                lh != null -> lh.y
+                rh != null -> rh.y
+                else -> 0f
+            }
+            torsoLen = hypot(shX - hipX, shY - hipY)
+            isUpright = shY < hipY && abs(shX - hipX) <= (hipY - shY) * 0.70f
+        }
+
         val posture = postureClassifier.classify(frame)
         return Candidate(
             frame = frame,
@@ -405,6 +502,9 @@ class WorshipperTracker(
             anchorX = anchorX.coerceIn(0f, 1f),
             anchorY = anchorY.coerceIn(0f, 1f),
             posture = posture,
+            torsoLen = torsoLen,
+            shoulderWidth = shoulderWidth,
+            isUpright = isUpright,
         )
     }
 
@@ -414,6 +514,8 @@ class WorshipperTracker(
         const val SOLO_AUTO_LOCK_MS = 1_500L
         const val TRACK_STALE_MS = 2_500L
         const val LOCKED_OCCLUSION_MEMORY_MS = 12_000L
+        private const val LOCKED_RELOCK_MIN_IOU = 0.25f
+        private const val CHILD_TORSO_RATIO = 0.60f
         private const val GENERAL_FRAME_MAX_DX = 0.28f
         private const val LOCKED_FRAME_MAX_DX = 0.30f
         private const val LOCKED_REACQUIRE_MAX_DX = 0.22f

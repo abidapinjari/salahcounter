@@ -61,6 +61,7 @@ class PostureBelief {
     var matSajdaNearActive: Boolean = false
     var matLuxRecovered: Boolean = false
     var matProximityFar: Boolean = false
+    var matFloorCorroborated: Boolean = false
 
     fun copyFrom(other: PostureBelief) {
         pQiyam = other.pQiyam
@@ -75,6 +76,7 @@ class PostureBelief {
         matSajdaNearActive = other.matSajdaNearActive
         matLuxRecovered = other.matLuxRecovered
         matProximityFar = other.matProximityFar
+        matFloorCorroborated = other.matFloorCorroborated
     }
 
     fun reset() {
@@ -86,6 +88,7 @@ class PostureBelief {
         matSajdaNearActive = false
         matLuxRecovered = false
         matProximityFar = false
+        matFloorCorroborated = false
     }
 }
 
@@ -383,18 +386,26 @@ class PostureEvidenceEvaluator(
         // Compute Sajda probability strictly from direct observation (NEVER invent QIYAM or JALSA)
         val pSajda: Float
         val conf: Float
+        var matFloorCorroborated = false
         if (!flatOk || !stillOk) {
             pSajda = 0f
             conf = 0f
-        } else if (proxNear && matShadowActive) {
+        } else if (proxNear && matShadowActive && proxFloorCorroborated) {
             pSajda = 0.96f
-            conf = if (proxFloorCorroborated) 0.98f else 0.92f
+            conf = 0.98f
+            matFloorCorroborated = true
+        } else if (proxNear && matShadowActive) {
+            // Proximity + optical shadow without floor impulse cannot separate a hand cover from a head:
+            // keep low confidence (0.45f) so a pair of uncorroborated covers stays below rakatScoreCount.
+            pSajda = 0.90f
+            conf = 0.45f
         } else if (proxNear) {
             // Proximity-only without shadow or floor impulse may still enter Sajda, but with low
-            // confidence (<= 0.55; 0.45 yields mat pair score ~0.58 < 0.60 rakatScoreCount) so
+            // confidence (<= 0.55; 0.45 yields mat pair score < 0.60 rakatScoreCount) so
             // hand covers emit UNCERTAIN_RAKAT rather than falsely counting a rakat.
             pSajda = if (proxFloorCorroborated) 0.92f else 0.85f
             conf = if (proxFloorCorroborated) 0.94f else 0.45f
+            matFloorCorroborated = proxFloorCorroborated
         } else if (matShadowActive && !matStepDropSuspected) {
             // Optical shadow without proximity: require floor impulse corroboration on entry
             // (latched while the shadow stays active so 3-5 s Sajda holds never drop out at 1.2 s)
@@ -407,6 +418,7 @@ class PostureEvidenceEvaluator(
             } else {
                 pSajda = if (floorCorroborated) 0.88f else 0.80f
                 conf = if (floorCorroborated) 0.88f else 0.76f
+                matFloorCorroborated = floorCorroborated
             }
         } else {
             pSajda = 0f
@@ -434,6 +446,7 @@ class PostureEvidenceEvaluator(
         belief.matSajdaNearActive = pSajda >= config.enterP
         belief.matLuxRecovered = luxRecovered
         belief.matProximityFar = proxFar
+        belief.matFloorCorroborated = matFloorCorroborated
     }
 
     private fun normalizeIntoBelief(
@@ -468,6 +481,7 @@ class PostureEvidenceEvaluator(
         belief.matSajdaNearActive = false
         belief.matLuxRecovered = false
         belief.matProximityFar = false
+        belief.matFloorCorroborated = false
     }
 
     private fun collectSensorReasons(frame: FusedFrame, angles: BodyAngles): Int {

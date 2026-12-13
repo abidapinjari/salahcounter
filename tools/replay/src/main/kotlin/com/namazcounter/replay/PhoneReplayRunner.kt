@@ -4,6 +4,7 @@ import com.namazcounter.domain.Posture
 import com.namazcounter.domain.fusion.FusionConfig
 import com.namazcounter.domain.fusion.FusionEngine
 import com.namazcounter.domain.fusion.FusionEventType
+import com.namazcounter.domain.fusion.PrayerPhaseState
 import com.namazcounter.domain.fusion.RawSensorEvent
 import kotlin.math.abs
 
@@ -77,6 +78,7 @@ object PhoneReplayRunner {
         val rawEv = RawSensorEvent()
         var uncertainCount = 0
         var prevObservedPosture = Posture.UNKNOWN
+        var prevEmittedPhase: PrayerPhaseState? = null
         val predictedOnsets = mutableListOf<Pair<Long, Posture>>()
 
         val stepListener = FusionEngine.StepListener { out ->
@@ -85,10 +87,18 @@ object PhoneReplayRunner {
                 uncertainCount += 1
             }
             val obs = out.uiPosture
-            if (obs != Posture.UNKNOWN && obs != prevObservedPosture) {
-                predictedOnsets.add(nowMs to obs)
+            if (obs != Posture.UNKNOWN) {
+                // Ignore Posture.UNKNOWN so SAJDA -> UNKNOWN -> SAJDA flicker does not emit duplicate onsets,
+                // while still emitting distinct Prayer Mat Sajda 1 vs Sajda 2 phases where Jalsa maps to UNKNOWN.
+                val isDistinctMatSajda = obs == Posture.SAJDA &&
+                    prevEmittedPhase != null &&
+                    out.state != prevEmittedPhase
+                if (obs != prevObservedPosture || isDistinctMatSajda) {
+                    predictedOnsets.add(nowMs to obs)
+                    prevObservedPosture = obs
+                    prevEmittedPhase = out.state
+                }
             }
-            prevObservedPosture = obs
         }
 
         for (row in session.events) {
@@ -168,7 +178,7 @@ object PhoneReplayRunner {
         )
     }
 
-    private fun evaluateGroundTruth(
+    internal fun evaluateGroundTruth(
         gtMarkers: List<PhoneGroundTruthMarker>,
         predictedOnsets: List<Pair<Long, Posture>>,
     ): Map<Posture, StepPrecisionRecall> {

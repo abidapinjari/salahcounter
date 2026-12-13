@@ -56,14 +56,25 @@ class CameraPoseEvidenceEvaluator(
     var lastHipDropNorm: Float = 0f; private set
     var lastHeadBelowHip: Boolean = false; private set
     var lastHipDown: Float? = null; private set
+    var lastTorsoLen2D: Float = 0f; private set
+    var isCameraStandUpConfirmed: Boolean = false; private set
+
+    // Silent 2-second still Qiyam standing-reference auto-capture accumulators
+    private var autoCalibHoldMs: Long = 0L
+    private var autoCalibHipSum: Float = 0f
+    private var autoCalibTorsoSum: Float = 0f
+    private var autoCalibCount: Int = 0
+    private var prevAutoCalibHipDown: Float = Float.NaN
+    private var prevAutoCalibTorso: Float = Float.NaN
 
     /** Reusable output belief updated in-place by [evaluate]. */
     val belief: PostureBelief = PostureBelief()
 
     fun setStandingHipReference(hipY: Float, torsoLen: Float = standingTorsoLen) {
         standingHipY = hipY.coerceIn(0.15f, 0.85f)
-        standingTorsoLen = torsoLen.coerceIn(0.08f, 0.45f)
+        standingTorsoLen = torsoLen.coerceIn(0.08f, 0.75f)
         hasStandingCalibration = true
+        resetAutoCalibAccumulators()
     }
 
     /**
@@ -142,6 +153,9 @@ class CameraPoseEvidenceEvaluator(
         val hipVis = maxOf(lh.visibility, rh.visibility)
         if (shVis < minVis || hipVis < minVis) {
             lastHipDown = null
+            lastTorsoLen2D = 0f
+            isCameraStandUpConfirmed = false
+            resetAutoCalibAccumulators()
             belief.reset()
             belief.observedMask = PostureObservedMask.ALL
             return belief
@@ -165,6 +179,7 @@ class CameraPoseEvidenceEvaluator(
         val t2Dx = hipNX - shNX
         val t2Dy = hipNY - shNY
         val torsoLen2D = sqrt(t2Dx * t2Dx + t2Dy * t2Dy).coerceAtLeast(1e-4f)
+        lastTorsoLen2D = torsoLen2D
         val t2Right = t2Dx * right2X + t2Dy * right2Y
         val t2Down = t2Dx * down2X + t2Dy * down2Y
         val torsoIncl2D = acos((t2Down / torsoLen2D).coerceIn(-1f, 1f)) * radToDeg
@@ -248,22 +263,44 @@ class CameraPoseEvidenceEvaluator(
             }
         }
 
-        // Lazy standing calibration when person stands upright with straight knees
-        if (!hasStandingCalibration && torsoInclDeg < 22f && (!hasAnkle || kneeAngleDeg > 145f)) {
-            standingHipY = hipDown.coerceIn(0.20f, 0.80f)
-            standingTorsoLen = torsoLen2D.coerceIn(0.10f, 0.40f)
-            hasStandingCalibration = true
-        } else if (hasStandingCalibration && torsoInclDeg < 18f && (!hasAnkle || kneeAngleDeg > 155f) &&
-            hipDown < standingHipY + standingTorsoLen * 0.15f
-        ) {
-            // Very gentle standing baseline refinement
-            standingHipY = standingHipY * 0.99f + hipDown * 0.01f
-            standingTorsoLen = standingTorsoLen * 0.99f + torsoLen2D * 0.01f
+        // Image-space de-rotated knee height (always evaluated when knees are visible, even with worldLandmarks)
+        var kneeBelowHip = false
+        if (kneeVis >= minVis) {
+            val knNXImg = avgVisibleCoord(normX, PoseIndex.LEFT_KNEE, PoseIndex.RIGHT_KNEE, 0, lk.visibility, rk.visibility, minVis)
+            val knNYImg = avgVisibleCoord(normX, PoseIndex.LEFT_KNEE, PoseIndex.RIGHT_KNEE, 1, lk.visibility, rk.visibility, minVis)
+            val kneeDown = 0.5f + (knNXImg - 0.5f) * down2X + (knNYImg - 0.5f) * down2Y
+            kneeBelowHip = (kneeDown - hipDown) > maxOf(0.08f, torsoLen2D * 0.25f)
         }
 
         // Relative hip drop normalized by standing torso length (~0 standing, ~0.1 Ruku, ~0.8+ Jalsa/Sajda)
         val refScale = standingTorsoLen.coerceAtLeast(0.10f)
         val hipDropNorm = ((hipDown - standingHipY) / refScale).coerceIn(-0.4f, 2.5f)
+
+        // Standing vs seated leg & hip-height rules:
+        // - Standing requires hip height within 0.15 torso-lengths of standingHipY (when calibrated),
+        //   OR knees visible below the hips with straight knee angle (> 150 deg).
+        // - Seated (hips near floor with tucked legs, or knees bent < 110 deg with horizontal thighs)
+        //   must map to JALSA and never QIYAM.
+        val straightKneesBelowHip = hasKnee && kneeBelowHip && hasAnkle && kneeAngleDeg > 150f
+        val hipNearStandingRef = hasStandingCalibration && abs(hipDropNorm) <= 0.15f
+        val bentSeatedKnees = hasKnee && ((hasAnkle && kneeAngleDeg < 110f && hipFlexDeg > 55f) ||
+            (!kneeBelowHip && hipFlexDeg > 55f))
+        val floorSeatedHips = !straightKneesBelowHip && !hipNearStandingRef &&
+            !headBelowHip && torsoInclDeg <= 35f &&
+            (hipDown >= 0.65f || (hasStandingCalibration && hipDropNorm >= 0.30f))
+        val seatedLegEvidence = bentSeatedKnees || floorSeatedHips
+
+        // Auto-calibration candidate: still upright standing with ankles or straight knees visible
+        val autoCalibLegsStanding = straightKneesBelowHip ||
+            (hasKnee && !hasAnkle && kneeBelowHip && hipFlexDeg < 25f && hipDown < 0.62f)
+        val autoCalibStandingCandidate = !hasStandingCalibration &&
+            torsoInclDeg < 24f && !headBelowHip && !seatedLegEvidence && autoCalibLegsStanding
+
+        val standingRuleSatisfied = torsoInclDeg < 28f &&
+            !headBelowHip &&
+            !seatedLegEvidence &&
+            (hipNearStandingRef || straightKneesBelowHip)
+        isCameraStandUpConfirmed = standingRuleSatisfied
 
         lastTorsoInclinationDeg = torsoInclDeg
         lastHipFlexionDeg = hipFlexDeg
@@ -272,19 +309,20 @@ class CameraPoseEvidenceEvaluator(
         lastHeadBelowHip = headBelowHip
 
         // 4. Gaussian feature likelihoods across the 4 observable postures
-        // QIYAM: upright torso (~0..20°), straight hips (~0..20°), straight knees (~170°), hipDrop ~ 0
+        // QIYAM: upright torso (~0..20 deg), straight hips, straight knees, hipDrop ~ 0
+        val qiyamHipDropForEval = if (autoCalibStandingCandidate) 0.0f else hipDropNorm
         var lQiyam = gaussian(torsoInclDeg, 8f, 18f) *
-            gaussian(hipDropNorm, 0.0f, 0.32f)
-        // RUKU: horizontal torso (~75..95°), flexed hips (~85°), straight knees (~165°), hipDrop ~ 0.10
+            gaussian(qiyamHipDropForEval, 0.0f, 0.32f)
+        // RUKU: horizontal torso (~75..95 deg), flexed hips (~85 deg), straight knees (~165 deg), hipDrop ~ 0.10
         var lRuku = gaussian(torsoInclDeg, 84f, 20f) *
             gaussian(hipDropNorm, 0.12f, 0.35f)
-        // SAJDA: deep torso inclination (~100..150°) OR head below hip, folded knees (~55°), low hips (~0.95)
+        // SAJDA: deep torso inclination (~100..150 deg) OR head below hip, folded knees (~55 deg), low hips (~0.95)
         var lSajda = gaussian(torsoInclDeg, 120f, 26f) *
             gaussian(hipDropNorm, 0.95f, 0.45f)
-        if (headBelowHip && hipDropNorm >= 0.35f) {
-            lSajda = maxOf(lSajda, 0.72f * gaussian(hipDropNorm, 0.90f, 0.50f))
+        if (headBelowHip && (hipDropNorm >= 0.35f || hipDown >= 0.62f)) {
+            lSajda = maxOf(lSajda, 0.72f * gaussian(if (hasStandingCalibration) hipDropNorm else 0.90f, 0.90f, 0.50f))
         }
-        // JALSA: upright torso (~0..28°), flexed hips (~95°), folded knees (~55°), low hips (~0.90)
+        // JALSA: upright torso (~0..28 deg), flexed hips (~95 deg), folded knees (~55 deg), low hips (~0.90)
         var lJalsa = gaussian(torsoInclDeg, 14f, 20f) *
             gaussian(hipDropNorm, 0.90f, 0.40f)
 
@@ -305,10 +343,24 @@ class CameraPoseEvidenceEvaluator(
         if (headBelowHip) {
             lJalsa *= 0.15f
             lQiyam *= 0.05f
+            if (hipDropNorm >= 0.35f || hipDown >= 0.62f) {
+                lRuku *= 0.20f
+            }
         }
         // Prevent upright seated Jalsa (chest clearly above hip) from being swallowed by Sajda
-        if (!headBelowHip && torsoInclDeg <= 32f && hipDropNorm >= 0.45f) {
+        if (!headBelowHip && torsoInclDeg <= 32f && (hipDropNorm >= 0.45f || seatedLegEvidence)) {
             lSajda *= 0.15f
+        }
+        // Enforce standing vs seated disambiguation:
+        // Never allow torso uprightness alone to score QIYAM when standing rule is not satisfied,
+        // and map seated hips / bent knees cleanly to JALSA even before standing calibration.
+        if (autoCalibStandingCandidate) {
+            lJalsa *= 0.10f
+        } else if (!standingRuleSatisfied) {
+            lQiyam *= 0.05f
+            if (seatedLegEvidence && !headBelowHip && torsoInclDeg <= 35f) {
+                lJalsa = maxOf(lJalsa, gaussian(torsoInclDeg, 14f, 22f) * 0.90f)
+            }
         }
 
         val lTransition = 0.02f
@@ -335,6 +387,37 @@ class CameraPoseEvidenceEvaluator(
         belief.matSajdaNearActive = false
         belief.matLuxRecovered = false
         belief.matProximityFar = false
+        belief.matFloorCorroborated = false
+
+        // 5. Silent 2-second standing-reference auto-capture during still QIYAM with ankles or knees visible
+        val dtMs = (dtSec * 1000f).toLong().coerceAtLeast(1L)
+        if (!hasStandingCalibration) {
+            val isStill = (!prevAutoCalibHipDown.isFinite() || abs(hipDown - prevAutoCalibHipDown) <= 0.025f) &&
+                (!prevAutoCalibTorso.isFinite() || abs(torsoLen2D - prevAutoCalibTorso) <= 0.03f)
+            if (autoCalibStandingCandidate && (hasAnkle || hasKnee) && belief.pQiyam >= 0.85f && isStill) {
+                autoCalibHoldMs += dtMs
+                autoCalibHipSum += hipDown
+                autoCalibTorsoSum += torsoLen2D
+                autoCalibCount += 1
+                prevAutoCalibHipDown = hipDown
+                prevAutoCalibTorso = torsoLen2D
+                if (autoCalibHoldMs >= AUTO_CALIB_HOLD_MS && autoCalibCount >= 10) {
+                    standingHipY = (autoCalibHipSum / autoCalibCount).coerceIn(0.15f, 0.85f)
+                    standingTorsoLen = (autoCalibTorsoSum / autoCalibCount).coerceIn(0.10f, 0.75f)
+                    hasStandingCalibration = true
+                    resetAutoCalibAccumulators()
+                }
+            } else {
+                resetAutoCalibAccumulators()
+            }
+        } else if (standingRuleSatisfied && torsoInclDeg < 18f && abs(hipDropNorm) <= 0.15f &&
+            (!hasAnkle || kneeAngleDeg > 155f)
+        ) {
+            // Very gentle standing baseline refinement during confirmed upright QIYAM
+            standingHipY = (standingHipY * 0.99f + hipDown * 0.01f).coerceIn(0.15f, 0.85f)
+            standingTorsoLen = (standingTorsoLen * 0.99f + torsoLen2D * 0.01f).coerceIn(0.10f, 0.75f)
+        }
+
         return belief
     }
 
@@ -434,6 +517,15 @@ class CameraPoseEvidenceEvaluator(
         return exp(-0.5f * z * z)
     }
 
+    private fun resetAutoCalibAccumulators() {
+        autoCalibHoldMs = 0L
+        autoCalibHipSum = 0f
+        autoCalibTorsoSum = 0f
+        autoCalibCount = 0
+        prevAutoCalibHipDown = Float.NaN
+        prevAutoCalibTorso = Float.NaN
+    }
+
     fun reset(keepCalibration: Boolean = false) {
         for (i in 0 until LANDMARK_COUNT) {
             normInit[i] = false
@@ -445,16 +537,20 @@ class CameraPoseEvidenceEvaluator(
             standingHipY = 0.50f
             standingTorsoLen = 0.22f
         }
+        resetAutoCalibAccumulators()
         lastTorsoInclinationDeg = 0f
         lastHipFlexionDeg = 0f
         lastKneeAngleDeg = 175f
         lastHipDropNorm = 0f
         lastHeadBelowHip = false
         lastHipDown = null
+        lastTorsoLen2D = 0f
+        isCameraStandUpConfirmed = false
         belief.reset()
     }
 
     companion object {
         private const val LANDMARK_COUNT: Int = 33
+        private const val AUTO_CALIB_HOLD_MS: Long = 2_000L
     }
 }

@@ -149,4 +149,133 @@ class PhoneReplayRunnerTest {
             assertTrue(sajda.precision >= 0.98, "Sajda precision ${sajda.precision} < 0.98")
         }
     }
+
+    @Test
+    fun loaderFromFilesHandlesOutOfOrderNaNCommentsMarkersAndEscapedMeta() {
+        val csvFile = File.createTempFile("namaz_replay_test_", ".csv")
+        val metaFile = File.createTempFile("namaz_replay_test_", ".meta.json")
+        try {
+            csvFile.writeText(
+                """
+                # Comment header line
+                t_ns,type,v0,v1,v2,v3,accuracy
+                2000000000,PROXIMITY,1,0,0,0,3
+                1000000000,PROXIMITY,0,0,0,0,3
+                1500000000,PROXIMITY,NaN,0,0,0,3
+                1600000000,LIGHT,Infinity,0,0,0,3
+                1700000000,ACCEL,0.1,bad,9.8,0,3
+                1800000000,GAME_ROTATION_VECTOR,0,0,0,NaN,3
+                1900000000,gt,M,0,0,0,3
+                1200000000,gt,S,0,0,0,3
+                """.trimIndent()
+            )
+            metaFile.writeText(
+                """
+                {
+                  "sessionId": "test_escaped_meta",
+                  "mode": "POCKET_TROUSER",
+                  "prayer": "Maghrib",
+                  "expectedRakats": 3,
+                  "isNegative": TRUE,
+                  "deviceModel": "Pixel 9 \"Pro\" \\ Fold"
+                }
+                """.trimIndent()
+            )
+
+            val session = PhoneReplayLoader.loadFromFiles(csvFile, metaFile)
+            assertEquals("test_escaped_meta", session.metadata.sessionId)
+            assertEquals(TrackingMode.POCKET_TROUSER, session.metadata.mode)
+            assertEquals("Maghrib", session.metadata.prayer)
+            assertEquals(3, session.metadata.expectedRakats)
+            assertEquals(true, session.metadata.isNegative)
+            assertEquals("Pixel 9 \"Pro\" \\ Fold", session.metadata.deviceModel)
+
+            // Only the 2 finite valid sensor rows survive, sorted chronologically (1000 ms then 2000 ms)
+            assertEquals(2, session.events.size, "Malformed and NaN/Infinity rows must be skipped, never coerced to 0f")
+            assertEquals(1_000_000_000L, session.events[0].timestampNanos)
+            assertEquals(0f, session.events[0].v0)
+            assertEquals(2_000_000_000L, session.events[1].timestampNanos)
+            assertEquals(1f, session.events[1].v0)
+
+            // Ground-truth markers sorted chronologically; 'M' preserved with null posture
+            assertEquals(2, session.groundTruth.size)
+            assertEquals("S", session.groundTruth[0].label)
+            assertEquals(Posture.SAJDA, session.groundTruth[0].posture)
+            assertEquals("M", session.groundTruth[1].label)
+            assertEquals(null, session.groundTruth[1].posture)
+        } finally {
+            csvFile.delete()
+            metaFile.delete()
+        }
+    }
+
+    @Test
+    fun evaluateGroundTruthTracksTpFpFnAndIgnoresManualMMarker() {
+        val gt = listOf(
+            PhoneGroundTruthMarker(10_000L, "Q", Posture.QIYAM),
+            PhoneGroundTruthMarker(20_000L, "R", Posture.RUKU),
+            PhoneGroundTruthMarker(30_000L, "S", Posture.SAJDA),
+            PhoneGroundTruthMarker(35_000L, "M", null), // Generic manual marker -> ignored
+            PhoneGroundTruthMarker(40_000L, "S", Posture.SAJDA),
+        )
+        val predicted = listOf(
+            10_400L to Posture.QIYAM, // TP (within 1800 ms)
+            25_000L to Posture.RUKU,  // FP (> 1800 ms from 20_000) -> RUKU has 1 FP, 1 FN
+            30_200L to Posture.SAJDA, // TP for first Sajda
+            30_900L to Posture.SAJDA, // Extra duplicate Sajda -> FP
+            // Second Sajda at 40_000 missed -> FN
+        )
+
+        val stats = PhoneReplayRunner.evaluateGroundTruth(gt, predicted)
+        val qiyam = stats[Posture.QIYAM]!!
+        assertEquals(1, qiyam.truePositives)
+        assertEquals(0, qiyam.falsePositives)
+        assertEquals(0, qiyam.falseNegatives)
+
+        val ruku = stats[Posture.RUKU]!!
+        assertEquals(0, ruku.truePositives)
+        assertEquals(1, ruku.falsePositives)
+        assertEquals(1, ruku.falseNegatives)
+
+        val sajda = stats[Posture.SAJDA]!!
+        assertEquals(1, sajda.truePositives)
+        assertEquals(1, sajda.falsePositives)
+        assertEquals(1, sajda.falseNegatives)
+    }
+
+    @Test
+    fun replaySessionDoesNotDuplicateOnsetOnSajdaUnknownSajdaFlicker() {
+        // Prayer Mat session: Sajda 1 -> 2.0 s sensor gap (GAP_FROZEN -> IDLE/UNKNOWN) -> resume Sajda 1
+        val sb = StringBuilder()
+        sb.append("t_ns,type,v0,v1,v2,v3,accuracy\n")
+        var tMs = 1_000L
+        fun emitMat(proxNear: Boolean, lux: Float, az: Float) {
+            val tsNs = tMs * 1_000_000L
+            sb.append("$tsNs,ACCEL,0,0,${9.80665f + az},0,3\n")
+            sb.append("$tsNs,LINEAR_ACCEL,0,0,$az,0,3\n")
+            sb.append("$tsNs,PROXIMITY,${if (proxNear) 1 else 0},0,0,0,3\n")
+            sb.append("$tsNs,LIGHT,$lux,0,0,0,3\n")
+            tMs += 20L
+        }
+        // Baseline room lux for 1 s
+        repeat(50) { emitMat(proxNear = false, lux = 120f, az = 0f) }
+        // First Sajda 1 hold (2.0 s) with ground truth marker
+        sb.append("${(tMs + 1_500L) * 1_000_000L},gt,S,0,0,0,3\n")
+        repeat(100) { i -> emitMat(proxNear = true, lux = 8f, az = if (i == 2) 0.35f else 0f) }
+        // Inject 2.0 s sensor gap (triggers GAP_FROZEN -> IDLE/UNKNOWN) then resume same Sajda 1 hold
+        tMs += 2_000L
+        repeat(100) { i -> emitMat(proxNear = true, lux = 8f, az = if (i == 2) 0.35f else 0f) }
+
+        val (events, gt) = PhoneReplayLoader.parseCsv(sb.toString())
+        val meta = PhoneReplayMetadata(
+            sessionId = "mat_flicker",
+            mode = TrackingMode.PRAYER_MAT,
+            expectedRakats = 0,
+            isNegative = true,
+        )
+        val outcome = PhoneReplayRunner.replaySession(RecordedPhoneSession(meta, events, gt))
+        val sajdaStats = outcome.stepStats[Posture.SAJDA]!!
+        assertEquals(1, sajdaStats.truePositives, "First Sajda onset must match ground truth")
+        assertEquals(0, sajdaStats.falsePositives, "SAJDA_1 -> UNKNOWN -> SAJDA_1 flicker must not emit a duplicate onset")
+    }
 }
