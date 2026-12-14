@@ -1036,6 +1036,34 @@
   - **Verified Exit Gate**:
     - **236 / 236 unit & replay tests PASSED (`--rerun-tasks`)**: `:shared:core-detection:jvmTest` **43/43**, `:shared:core-prayer:jvmTest` **45/45** (+6 new Part A/Part B acceptance tests), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **100/100**, `:wearApp:testDebugUnitTest` **21/21**, `:tools:replay:test` **7/7**.
     - `./gradlew test`, `./gradlew :composeApp:compileKotlinIosSimulatorArm64`, and `compile_applet` **ALL PASSED**; `PURE_STDLIB_OK`, `ZERO_DOUBLE_BANG_OK`, `gradle/libs.versions.toml` and `:wearApp` untouched.
+- **2026-12-13 (Detection V3: production accuracy (tempo, occlusion, real-data gate))**:
+  - **Part 1 — Event-Driven Entry & Personal `TempoModel`**:
+    - Added pure-stdlib zero-allocation `TempoModel.kt` (rolling 8-sample medians per mode across `QIYAM`, `RUKU`, `ITIDAL`, `SAJDA`, `JALSA`, `RAKAT`, `SAJDA_PAIR_SPAN`; updated **only** from `HIGH`-confidence rakats; persisted per mode in `AppPreferences` via `FusionPreferences`).
+    - Replaced fixed prayer-speed hold assumptions in `PrayerStateMachine.kt` and `FusionConfig.kt` with event-driven settle (`settleMs = 150 ms`, `cameraSettleSpeedNormPerSec = 0.28f`) + minimal physiological floors (`physioFloorQiyamMs = 250 ms`, `physioFloorRukuMs = 300 ms`, `physioFloorSajdaMs = 350 ms`, `physioFloorJalsaMs = 200 ms`, `riseMinMs = 200 ms`, `standUpHoldMs = 250 ms`).
+    - Made dwell/timeout guards relative to `TempoModel` (`slowBound = max(3*median, 120s)`, `minRakatMs = max(4s, 0.35*median)`, `matMinPairSpanMs = max(1.8s, 0.40*median)`, `matPairGapMaxMs = max(20s, 4*medianJalsa)`, `rukuQiyamExpiryMs = max(25s, 3*medianQiyam)`), removed upper dwell guards on `QIYAM`/`TASHAHHUD` for Taraweeh safety, kept timing strictly as a `0.10` weighted score term (never penalizing the first rakat on a fresh install), and added smoothed no-gyro angular-rate stillness fallback (`fallbackRateRadEma`, `0.30 rad/s`) in `VerticalKinematics.kt`.
+  - **Part 2 — Occlusion, Objects In Between, & Bystanders**:
+    - Added `OcclusionState.kt` (`FULL`, `LOWER_OCCLUDED`, `UPPER_ONLY`, `TARGET_OCCLUDED`, `LOST`) and wired `CameraPoseV3.kt` to classify `LOWER_OCCLUDED` without knee/ankle cues, `UPPER_ONLY` via head/shoulder geometry, fast torso-scale-normalized body settle velocity (`updateBodyVelocityTorsoPerSec`), and one-time first-5s lower-occlusion setup tip.
+    - Added bounded single-step camera occlusion bridging in `PrayerStateMachine.kt` (`<= 1.5 * expected(step)`, never bridging Sajda, capped at `MEDIUM` with `BRIDGED_OCCLUSION`) while surfacing longer/multi-step occlusions as `UNCERTAIN_RAKAT (OCCLUDED)`.
+    - Anchored `WorshipperTracker.kt` `matAnchorX` & `LOCKED_MAT_HARD_MAX_DX = 0.15f` strictly on pelvis `hipAnchorX` (preserved across auto-lock and manual tap lock) so close-range side-profile leans stay locked while side-by-side bystanders are rejected.
+    - Added Prayer Mat object-cover guard (`MAT_PHONE_COVERED` after `max(60s, 5*medianSajda)` proximity near or `> 60s` `< 5%` room lux) with pause/auto-resume, and transient pocket `ActivityState.BUMP` (`< 400 ms`, `<= 15°` orientation shift) without cycle contamination.
+  - **Part 3 — Real-Data Recording, Camera Replay, `ConfigTuner`, & Gate Test**:
+    - Extended `PhoneDebugRecorder` (common/Android/iOS) to record `POSE` / `POSE_OCCLUDED` camera frames and metadata tags (`tempo`, `occlusion`, `placement`, `expectedRakats`, `isNegative`) cleanly gated behind debug builds.
+    - Extended `PhoneReplayLoader.kt` and `PhoneReplayRunner.kt` to replay camera pose CSVs alongside sensor CSVs, tracking `silentMisses` and `byTag` summaries (`mode:*`, `tempo:*`, `occlusion:*`, `placement:*`).
+    - Added offline leave-one-session-out coordinate-descent `ConfigTuner.kt` (hard `0` negative false-rakat constraint, writes only to `tools/replay/tuned/`, never mutates `FusionConfig.kt`), `RealRecordingsGateTest.kt` (`>= 98%` exact, `0` negative false rakats, `0` silent misses once real recordings are added to `tools/replay/recordings/phone/`), and `CameraReplayAndTunerTest.kt`.
+  - **Part 4 & 5 — User-Facing Safety, Hardening, 4-Locale Parity, & Release Readiness**:
+    - Added per-step tactile/audio feedback (`StepFeedbackMode`: `OFF` / `VIBRATE` / `SOUND_AND_VIBRATE`; default `VIBRATE` Pocket & Mat, `OFF` Camera) in `PlatformFeedback` and `SettingsScreen.kt` (and wiped persisted per-mode tempo/calibration profiles in `performDeleteAllLocalData`).
+    - Added `Sajda Sahw` detection (`TASHAHHUD -> SAJDA -> JALSA -> SAJDA -> TASHAHHUD`, `0` extra rakats), target-overshoot banner (`Extra rakat beyond target`), per-rakat review timeline with auto-scroll on uncertain/bridged/missed-sujood events in `CompanionFeaturesUi.kt`, worker crash/NaN recovery (`FusionPipelineHost.markWorkerDegradedAndRecover()`, `FusionEngine.selfCheckAndRecover()`), live sensor Hz / camera FPS metrics in `SensorDebugOverlay.kt`, R8 keepnames for `com.namazcounter.domain.fusion.**`, and all 16 new UI strings translated across `EN`, `UR`, `HI`, `AR`.
+  - **Intentionally Updated Legacy Fixed-Timeout Tests (2)**:
+    - `FusionScenarioAcceptanceTest.scenario4_quickBendsUnder8sAndSingleSujoodTilawah`: Updated sub-minimum quick-bend inputs from old fixed `< 8 s` (`POCKET_TROUSER`) / `~4.9 s` (`PRAYER_MAT`) to test the new physiological floors (`< 4.0 s` full rakat, `< 1.8 s` mat pair span) since valid fast prayers can now count faster than the removed fixed 8 s / 3.5 s holds.
+    - `FusionScenarioAcceptanceTest.prayerMatEdgeCasesOpticalOnlyImpulseOnlyShortSpanAndCleanReleaseLift`: Updated short-span check from `2.9 s` (old fixed `3.5 s` guard) to `1.46 s` against the new `1.8 s` (`TempoModel.MIN_MAT_PAIR_SPAN_FLOOR_MS`) physiological floor.
+  - **Verified Exit Gate (Line-by-Line Reviewed, Zero Compiler Warnings)**:
+    - **262 / 262 unit & replay tests PASSED (0 failures, 0 errors, 0 skipped)**: `:shared:core-detection:jvmTest` **47/47**, `:shared:core-prayer:jvmTest` **61/61** (including 11/11 new `ProductionAccuracyV3Test` cases), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **100/100**, `:tools:replay:test` **13/13**, `:wearApp:testDebugUnitTest` **21/21**.
+    - `./gradlew :shared:core-detection:jvmTest :shared:core-prayer:jvmTest :tools:replay:test`: **PASSED**.
+    - `./gradlew test`: **PASSED**.
+    - `./gradlew :app:assembleRelease -PbundleModel=true`: **PASSED** (R8 + `lintVitalRelease` + resource shrinking).
+    - `./gradlew :composeApp:compileKotlinIosSimulatorArm64`: **PASSED**.
+    - Invariant audit: `PURE_STDLIB_OK`, `ZERO_BANG_BANG_OK`, `MERGED_RELEASE_MANIFEST_CLEAN_OK` (`INTERNET`/`ACCESS_NETWORK_STATE`/`HIGH_SAMPLING_RATE_SENSORS`/`datatransport` absent), `:wearApp` untouched.
+
 
 
 

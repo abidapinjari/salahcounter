@@ -82,6 +82,7 @@ class WorshipperTracker(
         val bounds: NormalizedBounds,
         val anchorX: Float,
         val anchorY: Float,
+        val hipAnchorX: Float,
         val posture: Posture,
         val torsoLen: Float,
         val shoulderWidth: Float,
@@ -155,16 +156,23 @@ class WorshipperTracker(
                 }
 
                 val dx = abs(cand.anchorX - track.anchorX)
+                val lockedMatDx = abs(cand.hipAnchorX - lockedMatAnchorX)
+                // Hard mat-anchor X gate for locked target: uses pelvis/hip column so side-profile
+                // close-range Ruku/Sajda torso leans never drop lock while rejecting side-by-side bystanders.
+                if (isLocked && lockedMatDx > LOCKED_MAT_HARD_MAX_DX) {
+                    continue
+                }
                 val matDx = min(
-                    abs(cand.anchorX - track.matAnchorX),
-                    if (isLocked) abs(cand.anchorX - lockedMatAnchorX) else Float.POSITIVE_INFINITY,
+                    abs(cand.hipAnchorX - track.matAnchorX),
+                    if (isLocked) lockedMatDx else Float.POSITIVE_INFINITY,
                 )
                 val effectiveDx = if (isLocked) min(dx, matDx) else dx
                 val iou = track.bounds.iou(cand.bounds)
                 val lastBoundsIou = if (isLocked) (lockedLastBounds?.iou(cand.bounds) ?: 0f) else 0f
                 val bestIou = max(iou, lastBoundsIou)
                 val relockByBoundsOrMat = isOcclusionRelockWindow &&
-                    (bestIou >= LOCKED_RELOCK_MIN_IOU || matDx <= LOCKED_REACQUIRE_MAX_DX)
+                    lockedMatDx <= LOCKED_MAT_HARD_MAX_DX &&
+                    (bestIou >= LOCKED_RELOCK_MIN_IOU || matDx <= LOCKED_MAT_HARD_MAX_DX)
                 if (effectiveDx > maxAllowedDx && !relockByBoundsOrMat) continue
 
                 val dy = abs(cand.anchorY - track.anchorY)
@@ -195,8 +203,8 @@ class WorshipperTracker(
             track.bounds = cand.bounds
             track.anchorX = cand.anchorX
             track.anchorY = cand.anchorY
-            // Slowly adapt prayer-mat X column so gentle sway stays tracked without drifting to bystanders
-            track.matAnchorX = track.matAnchorX * 0.92f + cand.anchorX * 0.08f
+            // Slowly adapt prayer-mat X column on pelvis/hip anchor so torso leans never drift matAnchorX
+            track.matAnchorX = track.matAnchorX * 0.92f + cand.hipAnchorX * 0.08f
             if (cand.isUpright && cand.torsoLen > 0.10f) {
                 track.standingTorsoLen = if (track.standingTorsoLen <= 0.08f) {
                     cand.torsoLen
@@ -229,7 +237,7 @@ class WorshipperTracker(
                     bounds = cand.bounds,
                     anchorX = cand.anchorX,
                     anchorY = cand.anchorY,
-                    matAnchorX = cand.anchorX,
+                    matAnchorX = cand.hipAnchorX,
                     standingTorsoLen = if (cand.isUpright && cand.torsoLen > 0.10f) cand.torsoLen else 0f,
                     firstSeenMs = nowMs,
                     lastSeenMs = nowMs,
@@ -279,7 +287,6 @@ class WorshipperTracker(
         val target = tracks.firstOrNull { it.id == trackId } ?: return lastState
         lockedTrackId = target.id
         isManuallyLocked = true
-        target.matAnchorX = target.anchorX
         lockedLastBounds = target.bounds
         lockedMatAnchorX = target.matAnchorX
         lockedStandingTorsoLen = target.standingTorsoLen
@@ -495,12 +502,20 @@ class WorshipperTracker(
             isUpright = shY < hipY && abs(shX - hipX) <= (hipY - shY) * 0.70f
         }
 
+        val hipAnchorX = when {
+            lh != null && rh != null -> (lh.x + rh.x) * 0.5f
+            lh != null -> lh.x
+            rh != null -> rh.x
+            else -> anchorX
+        }
+
         val posture = postureClassifier.classify(frame)
         return Candidate(
             frame = frame,
             bounds = bounds,
             anchorX = anchorX.coerceIn(0f, 1f),
             anchorY = anchorY.coerceIn(0f, 1f),
+            hipAnchorX = hipAnchorX.coerceIn(0f, 1f),
             posture = posture,
             torsoLen = torsoLen,
             shoulderWidth = shoulderWidth,
@@ -517,8 +532,9 @@ class WorshipperTracker(
         private const val LOCKED_RELOCK_MIN_IOU = 0.25f
         private const val CHILD_TORSO_RATIO = 0.60f
         private const val GENERAL_FRAME_MAX_DX = 0.28f
-        private const val LOCKED_FRAME_MAX_DX = 0.30f
-        private const val LOCKED_REACQUIRE_MAX_DX = 0.22f
+        private const val LOCKED_FRAME_MAX_DX = 0.15f
+        private const val LOCKED_REACQUIRE_MAX_DX = 0.15f
+        const val LOCKED_MAT_HARD_MAX_DX = 0.15f
         private const val MAX_ASSOCIATION_COST = 1.15f
         private const val TAP_SNAP_RADIUS = 0.18f
         private val TORSO_ANCHOR_INDICES = intArrayOf(

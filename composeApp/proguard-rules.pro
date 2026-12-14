@@ -89,6 +89,7 @@
 -keepnames,allowoptimization class com.namazcounter.domain.RecognitionSnapshot
 -keepnames,allowoptimization class com.namazcounter.domain.EngineStepResult
 -keepnames,allowoptimization class com.namazcounter.domain.PrayerSessionResult
+-keepnames,allowoptimization class com.namazcounter.domain.fusion.**
 
 # Eliminate compiler-inserted Kotlin parameter/expression null-check overhead in release hot loops
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {

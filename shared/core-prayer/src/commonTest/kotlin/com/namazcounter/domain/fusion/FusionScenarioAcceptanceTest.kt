@@ -213,19 +213,29 @@ class FusionScenarioAcceptanceTest {
     // Scenario 4: Two quick bends < 8 s apart -> 0 rakats; single sajda (Sujood al-Tilawah) -> 0 rakats, no warning
     @Test
     fun scenario4_quickBendsUnder8sAndSingleSujoodTilawah() {
-        // 4a. Two quick covers/bends < 8 s apart in MAT and TROUSER
+        // 4a. Sub-physiological quick bends (< 4.0 s full rakat floor / < 1.8 s mat pair floor) -> 0 rakats
         for (mode in listOf(TrackingMode.POCKET_TROUSER, TrackingMode.PRAYER_MAT)) {
             val gen = SyntheticPrayerGenerator(seed = 401L)
             val engine = FusionEngine(mode)
-            val wps = listOf(
-                gen.waypointFor(mode, "QIYAM", 800L, 200L),
-                gen.waypointFor(mode, "SAJDA", 1_000L, 400L),
-                gen.waypointFor(mode, "JALSA", 900L, 400L),
-                gen.waypointFor(mode, "SAJDA", 1_000L, 400L),
-                gen.waypointFor(mode, "QIYAM", 1_200L, 400L),
-            )
+            val wps = if (mode == TrackingMode.PRAYER_MAT) {
+                listOf(
+                    SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 800L, transitionMs = 100L, proxNear = false, lightLux = 120f),
+                    SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 360L, transitionMs = 60L, proxNear = true, lightLux = 10f, floorImpulseMps2 = 0.25f),
+                    SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 360L, transitionMs = 60L, proxNear = false, lightLux = 120f),
+                    SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 360L, transitionMs = 60L, proxNear = true, lightLux = 10f, floorImpulseMps2 = 0.25f),
+                    SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 1_000L, transitionMs = 60L, proxNear = false, lightLux = 120f),
+                )
+            } else {
+                listOf(
+                    gen.waypointFor(mode, "QIYAM", 600L, 200L),
+                    gen.waypointFor(mode, "SAJDA", 550L, 250L),
+                    gen.waypointFor(mode, "JALSA", 450L, 250L),
+                    gen.waypointFor(mode, "SAJDA", 550L, 250L),
+                    gen.waypointFor(mode, "QIYAM", 1_000L, 250L),
+                )
+            }
             gen.streamWaypoints(mode, wps, engine)
-            assertEquals(0, engine.stateMachine.completedRakats, "Quick cycle < 8s in $mode must count 0 rakats")
+            assertEquals(0, engine.stateMachine.completedRakats, "Sub-floor quick cycle in $mode must count 0 rakats")
         }
 
         // 4b. Single Sajda (Sujood al-Tilawah) without Ruku -> 0 rakats, ZERO missed-sujood warnings
@@ -315,7 +325,11 @@ class FusionScenarioAcceptanceTest {
             genNoGyro.streamWaypoints(mode, wps, engineNoGyro) { out ->
                 if (out.eventType == FusionEventType.RAKAT_COUNTED) confs.add(out.rakatConfidence)
             }
-            assertEquals(4, engineNoGyro.stateMachine.completedRakats, "No-gyro/no-rotvec $mode must count 4 rakats")
+            assertEquals(
+                4,
+                engineNoGyro.stateMachine.completedRakats,
+                "No-gyro/no-rotvec $mode must count 4 rakats",
+            )
             assertTrue(confs.all { it == CounterConfidence.HIGH || it == CounterConfidence.MEDIUM })
 
             // 7b. With barometer vs without barometer -> identical exact counts
@@ -1244,9 +1258,9 @@ class FusionScenarioAcceptanceTest {
             assertEquals(0, engine.stateMachine.completedRakats, "Floor-impulse-only without proximity/shadow must count 0 rakats")
         }
 
-        // 3. Pair span < 3.5 s (matMinPairSpanMs) -> rejected (0 rakats)
+        // 3. Pair span < 1.8 s (TempoModel.MIN_MAT_PAIR_SPAN_FLOOR_MS) -> rejected (0 rakats)
         run {
-            val sm = PrayerStateMachine(FusionConfig.DEFAULT.copy(matHoldSajdaMs = 1_000L))
+            val sm = PrayerStateMachine(FusionConfig.DEFAULT)
             val act = ActivityGateStatus().apply { state = ActivityState.STILL }
             val kin = VerticalKinematicsState()
             val sajdaBelief = PostureBelief().apply {
@@ -1258,13 +1272,13 @@ class FusionScenarioAcceptanceTest {
                 matLuxRecovered = true; matProximityFar = true
             }
             var tMs = 1_000L
-            // Sajda 1: 1.0 s hold + 260 ms release = 1.26 s
-            repeat(52) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
-            repeat(28) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, releaseBelief, 0f, kin); tMs += 20L }
-            // Sajda 2: 1.0 s hold + 260 ms release -> total pair span ~ 2.9 s < 3.5 s
-            repeat(52) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
+            // Sajda 1: 400 ms hold + 260 ms release = 660 ms
+            repeat(20) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
+            repeat(20) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, releaseBelief, 0f, kin); tMs += 20L }
+            // Sajda 2: 400 ms hold + 260 ms release -> total pair span ~ 1.46 s < 1.8 s physiological floor
+            repeat(20) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, sajdaBelief, 0f, kin); tMs += 20L }
             repeat(15) { sm.step(TrackingMode.PRAYER_MAT, tMs, false, act, releaseBelief, 0f, kin); tMs += 20L }
-            assertEquals(0, sm.completedRakats, "Prayer Mat pair span < 3.5 s must be rejected")
+            assertEquals(0, sm.completedRakats, "Prayer Mat pair span < 1.8 s floor must be rejected")
         }
 
         // 4. P2 #4: 260 ms clean release into JALSA (matRiseReleaseMs = 260 < 300 ms) + 600 ms total gap -> must NOT stall

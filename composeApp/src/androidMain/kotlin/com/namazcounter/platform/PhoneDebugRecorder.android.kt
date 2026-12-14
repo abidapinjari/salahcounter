@@ -23,6 +23,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.namazcounter.domain.PoseFrame
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.fusion.RawSensorEvent
 import java.io.BufferedWriter
@@ -111,6 +112,11 @@ actual object PhoneDebugRecorder {
         prayerName: String,
         expectedRakats: Int,
         calibrationProfileEncoded: String,
+        tempo: String,
+        placement: String,
+        occlusion: String,
+        negative: Boolean,
+        participant: String,
     ): Boolean {
         val ctx = appContext ?: return false
         if (!debuggable) return false
@@ -130,13 +136,22 @@ actual object PhoneDebugRecorder {
                 val safePrayer = escapeJson(prayerName)
                 val safeDevice = escapeJson("${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})")
                 val safeProfile = escapeJson(calibrationProfileEncoded)
+                val safeTempo = escapeJson(tempo)
+                val safePlacement = escapeJson(placement)
+                val safeOcclusion = escapeJson(occlusion)
+                val safeParticipant = escapeJson(participant)
                 val metaJson = buildString {
                     append("{\n")
                     append("  \"sessionId\": \"$sessionId\",\n")
                     append("  \"mode\": \"${mode.name}\",\n")
+                    append("  \"placement\": \"$safePlacement\",\n")
+                    append("  \"tempo\": \"$safeTempo\",\n")
+                    append("  \"occlusion\": \"$safeOcclusion\",\n")
                     append("  \"prayer\": \"$safePrayer\",\n")
                     append("  \"expectedRakats\": $expectedRakats,\n")
-                    append("  \"isNegative\": false,\n")
+                    append("  \"negative\": $negative,\n")
+                    append("  \"isNegative\": $negative,\n")
+                    append("  \"participant\": \"$safeParticipant\",\n")
                     append("  \"deviceModel\": \"$safeDevice\",\n")
                     append("  \"calibrationProfile\": \"$safeProfile\"\n")
                     append("}\n")
@@ -182,6 +197,83 @@ actual object PhoneDebugRecorder {
                 }
             } catch (_: Throwable) {
                 // Non-fatal debug logging I/O error
+            }
+        }
+    }
+
+    actual fun recordPoseFrame(
+        frame: PoseFrame,
+        gravityX: Float,
+        gravityY: Float,
+        gravityZ: Float,
+    ) {
+        if (!debuggable || !recording) return
+        if (frame.landmarks.size < 33) return
+        val tsNs = frame.timestampMs * 1_000_000L
+        synchronized(lock) {
+            val bw = writer ?: return
+            try {
+                bw.write(tsNs.toString())
+                bw.write(",POSE,")
+                bw.write(gravityX.toString())
+                bw.write(",")
+                bw.write(gravityY.toString())
+                bw.write(",")
+                bw.write(gravityZ.toString())
+                val world = frame.worldLandmarks
+                val hasWorld = world != null && world.size >= 33
+                bw.write(if (hasWorld) ",1" else ",0")
+                for (i in 0 until 33) {
+                    val lm = frame.landmarks[i]
+                    bw.write(",")
+                    bw.write(lm.x.toString())
+                    bw.write(",")
+                    bw.write(lm.y.toString())
+                    bw.write(",")
+                    bw.write(lm.z.toString())
+                    bw.write(",")
+                    bw.write(lm.visibility.toString())
+                }
+                if (world != null && world.size >= 33) {
+                    for (i in 0 until 33) {
+                        val wl = world[i]
+                        bw.write(",")
+                        bw.write(wl.x.toString())
+                        bw.write(",")
+                        bw.write(wl.y.toString())
+                        bw.write(",")
+                        bw.write(wl.z.toString())
+                    }
+                }
+                bw.write("\n")
+                rowCounter += 1
+                if (rowCounter % 30 == 0) {
+                    bw.flush()
+                }
+            } catch (_: Throwable) {
+                // Non-fatal debug logging I/O error
+            }
+        }
+    }
+
+    actual fun recordPoseOccluded(
+        timestampMs: Long,
+        targetMemoryActive: Boolean,
+    ) {
+        if (!debuggable || !recording) return
+        val tsNs = timestampMs * 1_000_000L
+        synchronized(lock) {
+            val bw = writer ?: return
+            try {
+                bw.write(tsNs.toString())
+                bw.write(",POSE_OCCLUDED,")
+                bw.write(if (targetMemoryActive) "1" else "0")
+                bw.write(",0,0,0,3\n")
+                rowCounter += 1
+                if (rowCounter % 30 == 0) {
+                    bw.flush()
+                }
+            } catch (_: Throwable) {
             }
         }
     }

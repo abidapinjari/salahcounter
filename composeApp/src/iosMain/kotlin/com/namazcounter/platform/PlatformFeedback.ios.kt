@@ -1,6 +1,7 @@
 package com.namazcounter.platform
 
 import com.namazcounter.domain.Posture
+import com.namazcounter.domain.TrackingMode
 import platform.AudioToolbox.AudioServicesPlaySystemSound
 import platform.Foundation.NSThread
 import platform.UIKit.UIImpactFeedbackGenerator
@@ -35,6 +36,60 @@ actual object PlatformFeedback {
                 val gen = UIImpactFeedbackGenerator(style)
                 gen.prepare()
                 gen.impactOccurred()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    actual fun stepRuku(trackingMode: TrackingMode) {
+        val stepMode = PhoneStepFeedbackPreferences.effectiveMode(trackingMode)
+        if (stepMode == StepFeedbackMode.OFF) return
+        val globalMode = PhoneFeedbackPreferences.current()
+        runOnMain {
+            try {
+                if (stepMode.allowsHaptics && globalMode.allowsHaptics) {
+                    val gen = UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleMedium)
+                    gen.prepare()
+                    gen.impactOccurred()
+                }
+                if (stepMode.allowsAudio && globalMode.allowsAudio) {
+                    AudioServicesPlaySystemSound(1104u)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    actual fun stepSajda(trackingMode: TrackingMode) {
+        val stepMode = PhoneStepFeedbackPreferences.effectiveMode(trackingMode)
+        if (stepMode == StepFeedbackMode.OFF) return
+        val globalMode = PhoneFeedbackPreferences.current()
+        runOnMain {
+            try {
+                if (stepMode.allowsHaptics && globalMode.allowsHaptics) {
+                    val gen = UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleHeavy)
+                    gen.prepare()
+                    gen.impactOccurred()
+                }
+                if (stepMode.allowsAudio && globalMode.allowsAudio) {
+                    AudioServicesPlaySystemSound(1105u)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    actual fun stepRakatCounted(trackingMode: TrackingMode) {
+        val stepMode = PhoneStepFeedbackPreferences.effectiveMode(trackingMode)
+        if (stepMode == StepFeedbackMode.OFF) return
+        val globalMode = PhoneFeedbackPreferences.current()
+        runOnMain {
+            try {
+                if (stepMode.allowsHaptics && globalMode.allowsHaptics) {
+                    val gen = UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleRigid)
+                    gen.prepare()
+                    gen.impactOccurred()
+                }
+                if (stepMode.allowsAudio && globalMode.allowsAudio) {
+                    AudioServicesPlaySystemSound(1057u)
+                }
             } catch (_: Throwable) {}
         }
     }

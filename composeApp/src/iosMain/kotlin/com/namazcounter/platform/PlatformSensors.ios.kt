@@ -150,11 +150,13 @@ actual fun SensorStreamEffect(
     fusionHost: FusionPipelineHost?,
     onFusionStatus: ((FusionStatus) -> Unit)?,
     onWizardProgress: ((CalibrationWizardProgress) -> Unit)?,
+    onWorkerDegraded: (() -> Unit)?,
     onSample: (SensorSnapshot) -> Unit,
 ) {
     val latestOnSample by rememberUpdatedState(onSample)
     val latestOnFusionStatus by rememberUpdatedState(onFusionStatus)
     val latestOnWizardProgress by rememberUpdatedState(onWizardProgress)
+    val latestOnWorkerDegraded by rememberUpdatedState(onWorkerDegraded)
 
     DisposableEffect(enabled, keepAliveWhenLocked, walkingGuardEnabled, fusionHost) {
         if (!enabled) return@DisposableEffect onDispose { }
@@ -270,6 +272,9 @@ actual fun SensorStreamEffect(
             }
         }
 
+        var rateWindowStartNs = 0L
+        var rateEventCount = 0
+
         fun dispatchFusionEvent(
             type: RawSensorType,
             v0: Float,
@@ -283,12 +288,33 @@ actual fun SensorStreamEffect(
                 PhoneDebugRecorder.recordRawEvent(rawEv)
             }
             val host = fusionHost ?: return
-            host.withEngine { engine ->
-                activeEngineForStep = engine
-                try {
-                    engine.onRawEvent(rawEv, reusableStepListener)
-                } finally {
-                    activeEngineForStep = null
+            if (rateWindowStartNs == 0L) {
+                rateWindowStartNs = tsNs
+            }
+            rateEventCount += 1
+            val elapsedNs = tsNs - rateWindowStartNs
+            if (elapsedNs >= 1_000_000_000L) {
+                val rate = ((rateEventCount * 1_000_000_000L) / elapsedNs.coerceAtLeast(1L)).toInt()
+                host.updateSensorEventsPerSec(rate)
+                rateWindowStartNs = tsNs
+                rateEventCount = 0
+            }
+            try {
+                host.withEngine { engine ->
+                    activeEngineForStep = engine
+                    try {
+                        engine.onRawEvent(rawEv, reusableStepListener)
+                    } finally {
+                        activeEngineForStep = null
+                    }
+                }
+            } catch (t: Throwable) {
+                val logFirst = host.markWorkerDegradedAndRecover()
+                if (logFirst && PhoneDebugRecorder.isDebugBuild) {
+                    println("NamazFusionWorker(iOS) recovered from error: ${t.message}")
+                }
+                dispatch_async(dispatch_get_main_queue()) {
+                    if (!shared.disposed) latestOnWorkerDegraded?.invoke()
                 }
             }
         }

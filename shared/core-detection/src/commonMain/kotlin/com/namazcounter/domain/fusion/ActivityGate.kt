@@ -13,6 +13,8 @@ enum class ActivityState {
     STILL,
     /** Device is undergoing a clean prayer posture transition within allowed bounds. */
     PRAYER_MOVE,
+    /** Brief transient pocket bump (< 400 ms, <= 15 deg orientation shift); does not contaminate cycle. */
+    BUMP,
     /** Walking detected via hardware STEP events or 1.4-2.4 Hz acceleration cadence autocorrelation. */
     WALKING,
     /** Phone is being handled, twisted, leaned sideways, or pulled out of pocket. */
@@ -21,7 +23,7 @@ enum class ActivityState {
     NOT_IN_PLACE;
 
     val allowsStateAdvance: Boolean
-        get() = this == STILL || this == PRAYER_MOVE
+        get() = this == STILL || this == PRAYER_MOVE || this == BUMP
 }
 
 /**
@@ -38,6 +40,7 @@ object ActivityGateReason {
     const val NOT_IN_PLACE_POCKET: Int = 1 shl 6
     const val NOT_IN_PLACE_MAT_TILT: Int = 1 shl 7
     const val NOT_IN_PLACE_CAMERA_GUARD: Int = 1 shl 8
+    const val POCKET_BUMP: Int = 1 shl 9
 }
 
 /**
@@ -104,6 +107,12 @@ class ActivityGate(
     private var notEnclosedSinceMs: Long = Long.MIN_VALUE
     private var blockingSinceMs: Long = Long.MIN_VALUE
     private var pocketBaselineLux: Float = 8f
+
+    // Transient pocket bump tracker (e.g., keys jingling or light touch in pocket < 400 ms, <= 15 deg)
+    private var bumpStartMs: Long = Long.MIN_VALUE
+    private var bumpRefFlexDeg: Float = 0f
+    private var bumpRefLatDeg: Float = 0f
+    private var bumpRefTwistDeg: Float = 0f
 
     /** Reusable status updated in-place by [step]. */
     val status: ActivityGateStatus = ActivityGateStatus()
@@ -280,11 +289,48 @@ class ActivityGate(
             }
         }
 
+        // 3b. Transient pocket bump classification (< pocketBumpMaxMs with <= pocketBumpMaxOrientDeg shift while enclosed)
+        var isTransientBump = false
+        if (mode.isPocket && isEnclosed && !isNotInPlace && !isWalking) {
+            val flex = if (angles.flexionDeg.isFinite()) angles.flexionDeg else 0f
+            val lat = if (angles.lateralDeg.isFinite()) angles.lateralDeg else 0f
+            val twist = if (angles.twistDeg.isFinite()) angles.twistDeg else 0f
+            val spikeActive = gyroMag >= config.stillGyro || linMag >= BUMP_LIN_THRESHOLD || isHandling
+            if (spikeActive) {
+                if (bumpStartMs == Long.MIN_VALUE) {
+                    bumpStartMs = nowMs
+                    bumpRefFlexDeg = flex
+                    bumpRefLatDeg = lat
+                    bumpRefTwistDeg = twist
+                }
+                val bumpElapsed = (nowMs - bumpStartMs).coerceAtLeast(0L)
+                val orientShiftDeg = maxOf(
+                    abs(flex - bumpRefFlexDeg),
+                    abs(lat - bumpRefLatDeg),
+                    abs(twist - bumpRefTwistDeg),
+                )
+                val withinBumpBounds = bumpElapsed < config.pocketBumpMaxMs &&
+                    orientShiftDeg <= config.pocketBumpMaxOrientDeg
+                val strongImpulse = linMag >= BUMP_LIN_THRESHOLD || gyroMag > config.handlingGyro
+                if (withinBumpBounds && strongImpulse && (reasons and ActivityGateReason.HANDLING_POCKET_REMOVED) == 0) {
+                    // Brief enclosed impulse without significant orientation shift -> BUMP (not sustained handling)
+                    isTransientBump = true
+                    isHandling = false
+                    reasons = (reasons and ActivityGateReason.HANDLING_SIG_MOTION.inv()) or ActivityGateReason.POCKET_BUMP
+                }
+            } else {
+                bumpStartMs = Long.MIN_VALUE
+            }
+        } else {
+            bumpStartMs = Long.MIN_VALUE
+        }
+
         // 5. Prioritize blocking state over prayer states
         val newState = when {
             isNotInPlace -> ActivityState.NOT_IN_PLACE
             isWalking -> ActivityState.WALKING
             isHandling -> ActivityState.HANDLING
+            isTransientBump -> ActivityState.BUMP
             gyroMag < config.stillGyro && linMag < config.stillLin -> ActivityState.STILL
             else -> ActivityState.PRAYER_MOVE
         }
@@ -376,10 +422,15 @@ class ActivityGate(
         lastWalkReasonBit = ActivityGateReason.WALK_CADENCE_ACF
         notEnclosedSinceMs = Long.MIN_VALUE
         blockingSinceMs = Long.MIN_VALUE
+        bumpStartMs = Long.MIN_VALUE
+        bumpRefFlexDeg = 0f
+        bumpRefLatDeg = 0f
+        bumpRefTwistDeg = 0f
         status.reset()
     }
 
     companion object {
         private const val TROUSER_ENCLOSED_HANDLING_LEAN_DEG: Float = 48f
+        private const val BUMP_LIN_THRESHOLD: Float = 1.2f
     }
 }

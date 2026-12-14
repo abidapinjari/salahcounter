@@ -35,6 +35,9 @@ object EvidenceReason {
     const val CHEST_HEIGHT_DISAMBIGUATED: Int = 1 shl 7
     const val TROUSER_RUKU_LOW_OBS: Int = 1 shl 8
     const val CAMERA_WORLD_LANDMARKS: Int = 1 shl 9
+    const val CAMERA_LOWER_OCCLUDED: Int = 1 shl 10
+    const val CAMERA_UPPER_ONLY: Int = 1 shl 11
+    const val MAT_PHONE_COVERED: Int = 1 shl 12
 }
 
 /**
@@ -62,6 +65,7 @@ class PostureBelief {
     var matLuxRecovered: Boolean = false
     var matProximityFar: Boolean = false
     var matFloorCorroborated: Boolean = false
+    var matPhoneCovered: Boolean = false
 
     fun copyFrom(other: PostureBelief) {
         pQiyam = other.pQiyam
@@ -77,6 +81,7 @@ class PostureBelief {
         matLuxRecovered = other.matLuxRecovered
         matProximityFar = other.matProximityFar
         matFloorCorroborated = other.matFloorCorroborated
+        matPhoneCovered = other.matPhoneCovered
     }
 
     fun reset() {
@@ -89,6 +94,7 @@ class PostureBelief {
         matLuxRecovered = false
         matProximityFar = false
         matFloorCorroborated = false
+        matPhoneCovered = false
     }
 }
 
@@ -124,6 +130,9 @@ class PostureEvidenceEvaluator(
     private var lastFloorImpulseMs: Long = Long.MIN_VALUE
     private var prevMatLux: Float = -1f
     private var matStepDropSuspected: Boolean = false
+    private var matProxHoldMs: Long = 0L
+    private var matDeepDarkHoldMs: Long = 0L
+    private var matPhoneCoveredLatched: Boolean = false
     private var prevTimestampMs: Long = Long.MIN_VALUE
 
     /**
@@ -140,6 +149,7 @@ class PostureEvidenceEvaluator(
         kinematics: VerticalKinematicsState,
         anchors: OnlineAnchorAdapter,
         comingFromSajda: Boolean = false,
+        matCoverTimeoutMs: Long = config.matCoverMinMs,
     ): PostureBelief {
         val dtMs = if (prevTimestampMs != Long.MIN_VALUE && frame.timestampMs > prevTimestampMs) {
             (frame.timestampMs - prevTimestampMs).coerceIn(1L, 250L)
@@ -151,7 +161,7 @@ class PostureEvidenceEvaluator(
         when (mode) {
             TrackingMode.POCKET_CHEST -> evaluateChest(frame, angles, kinematics, anchors, comingFromSajda)
             TrackingMode.POCKET_TROUSER -> evaluateTrouser(frame, angles, kinematics, anchors, dtMs)
-            TrackingMode.PRAYER_MAT -> evaluatePrayerMat(frame, kinematics, anchors)
+            TrackingMode.PRAYER_MAT -> evaluatePrayerMat(frame, kinematics, anchors, dtMs, matCoverTimeoutMs)
             TrackingMode.CAMERA -> {
                 belief.reset()
                 belief.observedMask = PostureObservedMask.ALL
@@ -291,6 +301,8 @@ class PostureEvidenceEvaluator(
         frame: FusedFrame,
         kinematics: VerticalKinematicsState,
         anchors: OnlineAnchorAdapter,
+        dtMs: Long,
+        matCoverTimeoutMs: Long,
     ) {
         val nowMs = frame.timestampMs
         var reasons = EvidenceReason.NONE
@@ -363,6 +375,43 @@ class PostureEvidenceEvaluator(
         if (matStepDropSuspected && !proxNear) reasons = reasons or EvidenceReason.MAT_LIGHT_SWITCH_REJECTED
 
         val luxRecovered = !frame.hasLight || frame.lightLux >= roomLux * config.matLuxRecoveryRatio
+
+        // Sustained object-cover guard: cloth/object covering the mat phone while flat & still
+        // (> max(60 s, 5 * medianSajda) proximity near OR > 60 s deep dark < 5% room lux).
+        val deepDark = frame.hasLight && frame.lightLux < roomLux * config.matCoverLuxRatio
+        if (flatOk && stillOk && proxNear) {
+            matProxHoldMs += dtMs
+        } else {
+            matProxHoldMs = 0L
+        }
+        if (flatOk && stillOk && deepDark) {
+            matDeepDarkHoldMs += dtMs
+        } else {
+            matDeepDarkHoldMs = 0L
+        }
+        if (matProxHoldMs > matCoverTimeoutMs || matDeepDarkHoldMs > config.matCoverMinMs) {
+            matPhoneCoveredLatched = true
+        } else if (matPhoneCoveredLatched && proxFar && luxRecovered) {
+            matPhoneCoveredLatched = false
+        }
+        if (matPhoneCoveredLatched) {
+            reasons = reasons or EvidenceReason.MAT_PHONE_COVERED
+            belief.pQiyam = 0f
+            belief.pRuku = 0f
+            belief.pJalsa = 0f
+            belief.pSajda = 0f
+            belief.pTransition = 0f
+            belief.pUnknown = 1f
+            belief.observedMask = PostureObservedMask.SAJDA
+            belief.confidence = 0f
+            belief.reasonBits = reasons
+            belief.matSajdaNearActive = false
+            belief.matLuxRecovered = luxRecovered
+            belief.matProximityFar = proxFar
+            belief.matFloorCorroborated = false
+            belief.matPhoneCovered = true
+            return
+        }
 
         if (proxNear) {
             if (!matProxActive) {
@@ -447,6 +496,7 @@ class PostureEvidenceEvaluator(
         belief.matLuxRecovered = luxRecovered
         belief.matProximityFar = proxFar
         belief.matFloorCorroborated = matFloorCorroborated
+        belief.matPhoneCovered = false
     }
 
     private fun normalizeIntoBelief(
@@ -482,6 +532,7 @@ class PostureEvidenceEvaluator(
         belief.matLuxRecovered = false
         belief.matProximityFar = false
         belief.matFloorCorroborated = false
+        belief.matPhoneCovered = false
     }
 
     private fun collectSensorReasons(frame: FusedFrame, angles: BodyAngles): Int {
@@ -526,6 +577,9 @@ class PostureEvidenceEvaluator(
         lastFloorImpulseMs = Long.MIN_VALUE
         prevMatLux = -1f
         matStepDropSuspected = false
+        matProxHoldMs = 0L
+        matDeepDarkHoldMs = 0L
+        matPhoneCoveredLatched = false
         prevTimestampMs = Long.MIN_VALUE
         belief.reset()
     }

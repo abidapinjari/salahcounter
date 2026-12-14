@@ -519,6 +519,24 @@ fun JanazahUnsupportedBanner(modifier: Modifier = Modifier) {
     }
 }
 
+/** Classification of a timeline entry shown in [PhonePostSessionReviewModal]. */
+enum class SessionReviewTimelineKind {
+    RAKAT_HIGH,
+    RAKAT_MEDIUM,
+    RAKAT_BRIDGED,
+    UNCERTAIN,
+    MISSED_SUJOOD,
+    SAJDA_SAHW,
+}
+
+/** Per-rakat / per-event timeline row surfaced in post-session review so no miss is ever silent. */
+data class SessionReviewTimelineEntry(
+    val title: String,
+    val detail: String? = null,
+    val kind: SessionReviewTimelineKind,
+    val timestampMs: Long,
+)
+
 /**
  * Phone Post-Session Review modal with large `>= 48.dp` `[ - ]` / `[ + ]` buttons creating
  * non-destructive [CorrectionEvent]s while preserving the raw detected count.
@@ -535,16 +553,25 @@ fun PhonePostSessionReviewModal(
     initialCorrections: List<CorrectionEvent> = emptyList(),
     taraweehSetNumber: Int = 0,
     taraweehPriorCumulativeRakats: Int = 0,
+    timelineEntries: List<SessionReviewTimelineEntry> = emptyList(),
+    autoScrollToTimeline: Boolean = false,
     onResume: (editedRakats: Int, editedCorrections: List<CorrectionEvent>) -> Unit = { _, _ -> },
     onSave: (finalRakats: Int, corrections: List<CorrectionEvent>) -> Unit,
     onDiscard: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val scrollState = rememberScrollState()
     var adjustedRakats by remember(sessionId, initialAdjustedRakats) {
         mutableStateOf(initialAdjustedRakats.coerceIn(0, 20))
     }
     var corrections by remember(sessionId, initialCorrections) {
         mutableStateOf(initialCorrections)
+    }
+
+    LaunchedEffect(autoScrollToTimeline, timelineEntries.size) {
+        if (autoScrollToTimeline && timelineEntries.isNotEmpty()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
 
     fun applyDelta(delta: Int) {
@@ -567,7 +594,7 @@ fun PhonePostSessionReviewModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .testTag("phone_post_session_review_modal")
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -586,7 +613,7 @@ fun PhonePostSessionReviewModal(
             )
 
             // Confidence badge
-            val isUncertain = confidence == CounterConfidence.UNCERTAIN
+            val isUncertain = confidence == CounterConfidence.UNCERTAIN || autoScrollToTimeline
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
@@ -697,6 +724,67 @@ fun PhonePostSessionReviewModal(
                         fontWeight = FontWeight.ExtraBold,
                         color = AppTheme.ElectricBlueTop,
                     )
+                }
+            }
+
+            // Per-rakat confidence & occlusion/Sajda Sahw timeline
+            if (timelineEntries.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("review_rakat_timeline")
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AppTheme.PillBackground)
+                        .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = strings.reviewTimelineTitle,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AppTheme.TextPrimary,
+                    )
+                    timelineEntries.forEachIndexed { idx, entry ->
+                        val accent = when (entry.kind) {
+                            SessionReviewTimelineKind.RAKAT_HIGH -> AppTheme.AccentEmerald
+                            SessionReviewTimelineKind.RAKAT_MEDIUM,
+                            SessionReviewTimelineKind.RAKAT_BRIDGED,
+                            SessionReviewTimelineKind.UNCERTAIN,
+                            SessionReviewTimelineKind.MISSED_SUJOOD -> AppTheme.AccentAmber
+                            SessionReviewTimelineKind.SAJDA_SAHW -> AppTheme.ElectricBlueTop
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("review_timeline_entry_$idx"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AppTheme.TextPrimary,
+                                )
+                                if (!entry.detail.isNullOrBlank()) {
+                                    Text(
+                                        text = entry.detail,
+                                        fontSize = 11.sp,
+                                        color = accent,
+                                        lineHeight = 14.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

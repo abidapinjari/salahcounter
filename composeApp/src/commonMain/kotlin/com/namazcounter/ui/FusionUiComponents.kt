@@ -51,18 +51,21 @@ import com.namazcounter.domain.fusion.CalibrationStep
 import com.namazcounter.domain.fusion.CalibrationWizardProgress
 import com.namazcounter.domain.fusion.DetectionEngineVersion
 import com.namazcounter.domain.fusion.FusionStatus
+import com.namazcounter.domain.fusion.UncertainRakatReason
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.rememberActivityRecognitionPermissionState
 import kotlin.math.roundToInt
 
 /**
  * Persistence helpers for Detection V3 settings (`DetectionEngineVersion`, per-mode
- * [CalibrationProfile], and opt-in Pocket Walking Guard).
+ * [CalibrationProfile], per-mode [com.namazcounter.domain.fusion.TempoModel], and opt-in
+ * Pocket Walking Guard).
  */
 object FusionPreferences {
     private const val PREF_ENGINE_VERSION = "detection_engine_version"
     private const val PREF_WALKING_GUARD = "pocket_walking_guard_enabled"
     private const val PREF_CALIB_PREFIX = "fusion_calib_v1_"
+    private const val PREF_TEMPO_PREFIX = "fusion_tempo_v1_"
 
     /** Defaults to [DetectionEngineVersion.V3] for both new installs and existing users. */
     fun loadEngineVersion(): DetectionEngineVersion =
@@ -89,6 +92,13 @@ object FusionPreferences {
 
     fun saveCalibrationProfile(profile: CalibrationProfile) {
         AppPreferences.setString(PREF_CALIB_PREFIX + profile.mode.storageKey, profile.encodeToString())
+    }
+
+    fun loadTempoModelEncoded(mode: TrackingMode): String =
+        AppPreferences.getString(PREF_TEMPO_PREFIX + mode.storageKey, "")
+
+    fun saveTempoModelEncoded(mode: TrackingMode, encoded: String) {
+        AppPreferences.setString(PREF_TEMPO_PREFIX + mode.storageKey, encoded)
     }
 }
 
@@ -125,8 +135,21 @@ fun localizedActivityHoldReason(status: FusionStatus?, strings: AppStrings): Str
         ActivityState.WALKING -> strings.fusionHoldWalking
         ActivityState.HANDLING -> strings.fusionHoldPhoneMoved
         ActivityState.NOT_IN_PLACE -> strings.fusionHoldNotInPlace
-        ActivityState.STILL, ActivityState.PRAYER_MOVE -> null
+        ActivityState.STILL, ActivityState.PRAYER_MOVE, ActivityState.BUMP -> null
     }
+}
+
+/**
+ * Returns a localized, user-facing explanation for an [UncertainRakatReason] bitmask so every
+ * uncertain or bridged rakat surfaces a clear reason rather than failing silently.
+ */
+fun localizedUncertainReason(bits: Int, strings: AppStrings): String? = when {
+    (bits and UncertainRakatReason.OCCLUDED) != 0 -> strings.fusionUncertainOccluded
+    (bits and UncertainRakatReason.BRIDGED_OCCLUSION) != 0 -> strings.fusionBridgedOcclusionLabel
+    (bits and UncertainRakatReason.RUKU_NOT_OBSERVED) != 0 -> strings.fusionUncertainRukuNotObserved
+    (bits and UncertainRakatReason.CONTAMINATED) != 0 -> strings.fusionUncertainContaminated
+    bits != UncertainRakatReason.NONE -> strings.fusionUncertainLowScore
+    else -> null
 }
 
 /**
@@ -137,6 +160,56 @@ fun localizedCountedConfidenceLabel(confidence: CounterConfidence, strings: AppS
     CounterConfidence.HIGH -> strings.fusionConfidenceHigh
     CounterConfidence.MEDIUM -> strings.fusionConfidenceMedium
     CounterConfidence.UNCERTAIN -> null
+}
+
+/**
+ * Compact, accessible HUD notice banner for non-blocking session advisories (lower-body
+ * obstruction tip, prayer-mat phone-covered alert, extra rakat beyond target, or tappable
+ * worker recovery).
+ */
+@Composable
+fun SessionNoticeBanner(
+    visible: Boolean,
+    text: String,
+    accent: Color,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    AnimatedVisibility(
+        visible = visible && text.isNotBlank(),
+        modifier = modifier,
+        enter = fadeIn(tween(AppTheme.MotionFastMs)) + expandVertically(tween(AppTheme.MotionFastMs)),
+        exit = fadeOut(tween(AppTheme.MotionFastMs)) + shrinkVertically(tween(AppTheme.MotionFastMs)),
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 400.dp)
+                .then(if (onClick != null) Modifier.defaultMinSize(minHeight = 48.dp) else Modifier)
+                .testTag(testTag)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (AppTheme.isDark) Color(0xEE111827) else Color(0xF5FFFBEB))
+                .border(1.2.dp, accent.copy(alpha = 0.82f), RoundedCornerShape(14.dp))
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (AppTheme.isDark) Color.White else AppTheme.TextPrimary,
+                lineHeight = 16.sp,
+            )
+        }
+    }
 }
 
 /**

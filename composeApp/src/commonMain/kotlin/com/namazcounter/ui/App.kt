@@ -280,7 +280,12 @@ private fun PrayerPickerScreen(
     var showManualEntry by remember { mutableStateOf(false) }
     var selectedHistoryRecord by remember { mutableStateOf<PrayerHistoryRecord?>(null) }
     var walkingGuardEnabled by remember { mutableStateOf(FusionPreferences.loadWalkingGuardEnabled()) }
-    var pickerEngineVersion by remember { mutableStateOf(FusionPreferences.loadEngineVersion()) }
+    var pickerEngineVersion by remember {
+        mutableStateOf(
+            if (PhoneDebugRecorder.isDebugBuild) FusionPreferences.loadEngineVersion()
+            else DetectionEngineVersion.V3
+        )
+    }
 
     LaunchedEffect(watchState.isSupported) {
         if (!watchState.isSupported && isWatchSelected) {
@@ -1377,9 +1382,13 @@ private fun PrayerPickerScreen(
             onClearLogs = { pickerLogs = pickerLogBuffer.clear() },
             onClose = { showPickerSensorDebug = false },
             engineVersion = pickerEngineVersion,
-            onEngineVersionChange = { next ->
-                pickerEngineVersion = next
-                FusionPreferences.saveEngineVersion(next)
+            onEngineVersionChange = if (PhoneDebugRecorder.isDebugBuild) {
+                { next ->
+                    pickerEngineVersion = next
+                    FusionPreferences.saveEngineVersion(next)
+                }
+            } else {
+                null
             },
         )
     }
@@ -1527,7 +1536,12 @@ private fun SessionScreen(
     val sensorClassifier = remember(session, trackingMode) {
         SensorFusionPostureClassifier(trackingMode)
     }
-    var engineVersion by remember { mutableStateOf(FusionPreferences.loadEngineVersion()) }
+    var engineVersion by remember {
+        mutableStateOf(
+            if (PhoneDebugRecorder.isDebugBuild) FusionPreferences.loadEngineVersion()
+            else DetectionEngineVersion.V3
+        )
+    }
     val isV3 = engineVersion == DetectionEngineVersion.V3
     val walkingGuardEnabled = remember { FusionPreferences.loadWalkingGuardEnabled() }
     var savedProfile by remember(trackingMode) {
@@ -1535,9 +1549,13 @@ private fun SessionScreen(
     }
     val fusionHost = remember(session, trackingMode) {
         val loaded = FusionPreferences.loadCalibrationProfile(trackingMode)
+        val loadedTempo = FusionPreferences.loadTempoModelEncoded(trackingMode)
         FusionPipelineHost(
             FusionEngine(initialMode = trackingMode).apply {
                 applyCalibrationProfile(loaded)
+                if (loadedTempo.isNotBlank()) {
+                    loadTempoModel(loadedTempo)
+                }
                 val currentCompleted = session.state.value.counter.completed
                 if (currentCompleted > 0) {
                     setCompletedRakats(currentCompleted)
@@ -1547,6 +1565,12 @@ private fun SessionScreen(
     }
     val v3PocketDetector = remember(session, trackingMode) { PocketEnclosureDetector() }
     var fusionStatus by remember(session, trackingMode) { mutableStateOf<FusionStatus?>(null) }
+    var workerDegraded by remember(session, trackingMode) { mutableStateOf(false) }
+    var lowerOcclusionTipDismissed by remember(session, trackingMode) { mutableStateOf(false) }
+    var cameraFps by remember(session) { mutableStateOf(0) }
+    val cameraFpsWindow = remember(session) { LongArray(2) }
+    var reviewTimelineEntries by remember(session) { mutableStateOf<List<SessionReviewTimelineEntry>>(emptyList()) }
+    var hasReviewAttentionEvents by remember(session) { mutableStateOf(false) }
     var wizardActive by remember(session, trackingMode, isV3) {
         mutableStateOf(
             isV3 && !trackingMode.usesCamera && !FusionPreferences.loadCalibrationProfile(trackingMode).isUserCalibrated
@@ -1617,6 +1641,7 @@ private fun SessionScreen(
         val currentCompleted = session.state.value.counter.completed
         return currentCompleted > activeMasbuqOffset ||
             hasPerformedProgress ||
+            hasReviewAttentionEvents ||
             (isTaraweeh && taraweehCumulativeRakats > 0)
     }
 
@@ -1698,9 +1723,14 @@ private fun SessionScreen(
     // Wired directly to PrayerSession.onEvent so everything fires synchronously even while screen is locked!
     DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp, taraweehSetNumber, isV3) {
         session.onEvent = { event ->
+            val s = latestStrings
             when (event) {
                 is SessionEvent.PostureChanged -> {
-                    PlatformFeedback.postureTransition(event.current)
+                    when (event.current) {
+                        Posture.RUKU -> PlatformFeedback.stepRuku(trackingMode)
+                        Posture.SAJDA -> PlatformFeedback.stepSajda(trackingMode)
+                        else -> PlatformFeedback.postureTransition(event.current)
+                    }
                     val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
                     debugLogs = debugLogBuffer.add(
                         category = "POSTURE",
@@ -1708,7 +1738,6 @@ private fun SessionScreen(
                         timestampMs = ts
                     )
                     if (!trackingMode.usesCamera) {
-                        val s = latestStrings
                         val snap = session.state.value.counter
                         updateLockScreenSensorStatus(
                             title = "${currentLocalizedPrayerTitle(s)} • ${snap.completed}/${snap.target} ${s.rakatsLabel}",
@@ -1724,7 +1753,7 @@ private fun SessionScreen(
                     if (event.reachedTarget) {
                         PlatformFeedback.prayerCompleted()
                     } else {
-                        PlatformFeedback.rakatCounted()
+                        PlatformFeedback.stepRakatCounted(trackingMode)
                     }
                     val latest = session.state.value.counter
                     persistCurrentSessionSnapshot(
@@ -1734,6 +1763,25 @@ private fun SessionScreen(
                         confidenceName = latest.confidence.name,
                     )
                     val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
+                    val entryKind = when {
+                        event.isBridgedOcclusion -> SessionReviewTimelineKind.RAKAT_BRIDGED
+                        event.confidence == CounterConfidence.HIGH -> SessionReviewTimelineKind.RAKAT_HIGH
+                        else -> SessionReviewTimelineKind.RAKAT_MEDIUM
+                    }
+                    if (event.isBridgedOcclusion) {
+                        hasReviewAttentionEvents = true
+                    }
+                    val titleSuffix = if (event.isExtraBeyondTarget) " • ${s.sessionExtraRakatBeyondTarget}" else ""
+                    val entryDetail = when {
+                        event.isBridgedOcclusion -> s.fusionBridgedOcclusionLabel
+                        else -> localizedCountedConfidenceLabel(event.confidence, s)
+                    }
+                    reviewTimelineEntries = reviewTimelineEntries + SessionReviewTimelineEntry(
+                        title = "#${event.completed} ${s.rakatsLabel}$titleSuffix",
+                        detail = entryDetail,
+                        kind = entryKind,
+                        timestampMs = ts,
+                    )
                     debugLogs = debugLogBuffer.add(
                         category = "RAKAT",
                         message = "Rakat ${event.completed}/${event.target} completed" +
@@ -1741,7 +1789,6 @@ private fun SessionScreen(
                         timestampMs = ts
                     )
                     if (!trackingMode.usesCamera) {
-                        val s = latestStrings
                         val baseDetail = if (event.reachedTarget) {
                             s.notifTargetCompleted
                         } else {
@@ -1759,10 +1806,46 @@ private fun SessionScreen(
                 is SessionEvent.UncertainRakat -> {
                     uncertainToastReasonBits = event.reasonBits
                     uncertainToastNonce += 1
+                    hasReviewAttentionEvents = true
                     val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
+                    reviewTimelineEntries = reviewTimelineEntries + SessionReviewTimelineEntry(
+                        title = s.fusionConfidenceUncertain,
+                        detail = localizedUncertainReason(event.reasonBits, s),
+                        kind = SessionReviewTimelineKind.UNCERTAIN,
+                        timestampMs = ts,
+                    )
                     debugLogs = debugLogBuffer.add(
                         category = "RAKAT",
                         message = "Uncertain rakat (score=${(event.score * 100f).roundToInt()}%, ${event.reason})",
+                        timestampMs = ts,
+                    )
+                }
+                is SessionEvent.MissedSujood -> {
+                    hasReviewAttentionEvents = true
+                    val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
+                    reviewTimelineEntries = reviewTimelineEntries + SessionReviewTimelineEntry(
+                        title = s.fusionConfidenceUncertain,
+                        detail = s.reviewMissedSujoodLabel,
+                        kind = SessionReviewTimelineKind.MISSED_SUJOOD,
+                        timestampMs = ts,
+                    )
+                    debugLogs = debugLogBuffer.add(
+                        category = "RAKAT",
+                        message = "Missed second Sajda warning",
+                        timestampMs = ts,
+                    )
+                }
+                is SessionEvent.SajdaSahwDetected -> {
+                    val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
+                    reviewTimelineEntries = reviewTimelineEntries + SessionReviewTimelineEntry(
+                        title = s.sajdaSahwLabel,
+                        detail = null,
+                        kind = SessionReviewTimelineKind.SAJDA_SAHW,
+                        timestampMs = ts,
+                    )
+                    debugLogs = debugLogBuffer.add(
+                        category = "RAKAT",
+                        message = "Sajda Sahw detected (0 extra rakats)",
                         timestampMs = ts,
                     )
                 }
@@ -1943,6 +2026,10 @@ private fun SessionScreen(
         fusionHost = if (isV3 && !trackingMode.usesCamera) fusionHost else null,
         onFusionStatus = { fs ->
             fusionStatus = fs
+            if (fs.tempoUpdated) {
+                val encodedTempo = fusionHost.withEngine { it.encodeTempoModel() }
+                FusionPreferences.saveTempoModelEncoded(trackingMode, encodedTempo)
+            }
             val projected = projectFusionToSensorStatus(fs)
             if (shouldEmitSensorStatus(sensorStatus, projected, showSensorDebug, pocketShieldActive)) {
                 sensorStatus = projected
@@ -1965,6 +2052,9 @@ private fun SessionScreen(
             ) {
                 pocketShieldActive = true
             }
+        },
+        onWorkerDegraded = {
+            workerDegraded = true
         },
         onWizardProgress = { prog ->
             wizardProgress = prog
@@ -2159,6 +2249,16 @@ private fun SessionScreen(
         val handleCameraPoses: (List<com.namazcounter.domain.PoseFrame>) -> Unit = { poses ->
             if (!session.state.value.paused) {
                 val now = currentTimeMillis()
+                if (cameraFpsWindow[0] == 0L) {
+                    cameraFpsWindow[0] = now
+                }
+                cameraFpsWindow[1] += 1L
+                val fpsElapsed = now - cameraFpsWindow[0]
+                if (fpsElapsed >= 1000L) {
+                    cameraFps = ((cameraFpsWindow[1] * 1000L) / fpsElapsed.coerceAtLeast(1L)).toInt()
+                    cameraFpsWindow[0] = now
+                    cameraFpsWindow[1] = 0L
+                }
                 val updatedTrack = worshipperTracker.update(poses, now)
                 trackState = updatedTrack
                 val targetFrame = updatedTrack.lockedFrame
@@ -2169,51 +2269,73 @@ private fun SessionScreen(
                     val gx = if (front) -rawGx else rawGx
                     val gy = g?.y ?: 9.81f
                     val gz = g?.z ?: 0f
-                    if (wizardActive) {
-                        val prog = fusionHost.withEngine {
-                            it.stepCameraCalibration(targetFrame, gx, gy, gz, timestampMs = now)
+                    if (PhoneDebugRecorder.isRecording) {
+                        if (targetFrame != null) {
+                            PhoneDebugRecorder.recordPoseFrame(targetFrame, gx, gy, gz)
+                        } else {
+                            PhoneDebugRecorder.recordPoseOccluded(now, targetMemoryActive = updatedTrack.isTargetTemporarilyLost)
                         }
-                        if (prog != null) {
-                            wizardProgress = prog
-                            val done = prog.completedProfile
-                            if (done != null) {
-                                FusionPreferences.saveCalibrationProfile(done)
-                                savedProfile = done
-                                wizardActive = false
-                                PlatformFeedback.calibrated()
+                    }
+                    try {
+                        if (wizardActive) {
+                            val prog = fusionHost.withEngine {
+                                it.stepCameraCalibration(targetFrame, gx, gy, gz, timestampMs = now)
                             }
-                        }
-                    } else if (updatedTrack.needsSelection) {
-                        targetLostSinceMs = -1L
-                        session.holdForContextGuard()
-                    } else if (updatedTrack.isTargetTemporarilyLost) {
-                        if (targetLostSinceMs < 0L) targetLostSinceMs = now
-                        val lostDurationMs = (now - targetLostSinceMs).coerceAtLeast(0L)
-                        if (lostDurationMs >= CAMERA_TARGET_LOST_GRACE_MS) {
+                            if (prog != null) {
+                                wizardProgress = prog
+                                val done = prog.completedProfile
+                                if (done != null) {
+                                    FusionPreferences.saveCalibrationProfile(done)
+                                    savedProfile = done
+                                    wizardActive = false
+                                    PlatformFeedback.calibrated()
+                                }
+                            }
+                        } else if (updatedTrack.needsSelection) {
+                            targetLostSinceMs = -1L
                             session.holdForContextGuard()
-                        }
-                    } else {
-                        targetLostSinceMs = -1L
-                        val isTargetLocked = updatedTrack.lockedTrackId != null && targetFrame != null
-                        val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now, isLockedTarget = isTargetLocked)
-                        guardState = updatedGuard
-                        if (updatedGuard.isBlockingCounting) {
-                            if (targetFrame != null) {
+                        } else if (updatedTrack.isTargetTemporarilyLost || targetFrame == null) {
+                            if (targetLostSinceMs < 0L) targetLostSinceMs = now
+                            val fs = fusionHost.withEngine {
+                                it.stepCameraTargetOccluded(
+                                    timestampMs = now,
+                                    targetMemoryActive = updatedTrack.isTargetTemporarilyLost,
+                                )
+                                it.snapshotStatus()
+                            }
+                            fusionStatus = fs
+                            session.onFusionResult(fs)
+                        } else {
+                            targetLostSinceMs = -1L
+                            val isTargetLocked = updatedTrack.lockedTrackId != null
+                            val updatedGuard = cameraGuard.onPoseFrame(targetFrame, now, isLockedTarget = isTargetLocked)
+                            guardState = updatedGuard
+                            if (updatedGuard.isBlockingCounting) {
                                 val fs = fusionHost.withEngine {
                                     it.stepCameraPose(targetFrame, gx, gy, gz, cameraGuardBlocked = true)
                                     it.snapshotStatus()
                                 }
                                 fusionStatus = fs
+                                session.holdForContextGuard()
+                            } else {
+                                val fs = fusionHost.withEngine {
+                                    it.stepCameraPose(targetFrame, gx, gy, gz, cameraGuardBlocked = false)
+                                    it.snapshotStatus()
+                                }
+                                fusionStatus = fs
+                                if (fs.tempoUpdated) {
+                                    val encodedTempo = fusionHost.withEngine { it.encodeTempoModel() }
+                                    FusionPreferences.saveTempoModelEncoded(trackingMode, encodedTempo)
+                                }
+                                session.onFusionResult(fs)
                             }
-                            session.holdForContextGuard()
-                        } else if (targetFrame != null) {
-                            val fs = fusionHost.withEngine {
-                                it.stepCameraPose(targetFrame, gx, gy, gz, cameraGuardBlocked = false)
-                                it.snapshotStatus()
-                            }
-                            fusionStatus = fs
-                            session.onFusionResult(fs)
                         }
+                    } catch (t: Throwable) {
+                        val logFirst = fusionHost.markWorkerDegradedAndRecover()
+                        if (logFirst && PhoneDebugRecorder.isDebugBuild) {
+                            debugLogs = debugLogBuffer.add("ERR", "Camera worker recovered: ${t.message}", now)
+                        }
+                        workerDegraded = true
                     }
                 } else {
                     if (updatedTrack.needsSelection) {
@@ -2640,6 +2762,51 @@ private fun SessionScreen(
                     )
                 }
 
+                // Tappable worker recovery banner ("Count held — tap to resume")
+                SessionNoticeBanner(
+                    visible = workerDegraded,
+                    text = strings.fusionWorkerDegradedResume,
+                    accent = AppTheme.AccentRose,
+                    testTag = "fusion_worker_degraded_banner",
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    onClick = {
+                        fusionHost.clearWorkerDegraded()
+                        workerDegraded = false
+                        session.resume()
+                    },
+                )
+
+                // Target overshoot notice (keep counting beyond target with explicit banner)
+                SessionNoticeBanner(
+                    visible = c.completed > c.target,
+                    text = strings.sessionExtraRakatBeyondTarget,
+                    accent = AppTheme.AccentAmber,
+                    testTag = "session_extra_rakat_banner",
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+
+                // Prayer Mat phone-covered guard banner
+                SessionNoticeBanner(
+                    visible = isV3 && trackingMode == TrackingMode.PRAYER_MAT && fusionStatus?.isMatPhoneCovered == true,
+                    text = strings.matPhoneCoveredBanner,
+                    accent = AppTheme.AccentAmber,
+                    testTag = "mat_phone_covered_banner",
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+
+                // One-time camera lower-body obstruction setup tip
+                SessionNoticeBanner(
+                    visible = isV3 &&
+                        trackingMode.usesCamera &&
+                        fusionStatus?.showLowerOcclusionSetupTip == true &&
+                        !lowerOcclusionTipDismissed,
+                    text = strings.cameraLowerOcclusionTip,
+                    accent = AppTheme.ElectricBlueTop,
+                    testTag = "camera_lower_occlusion_tip_banner",
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    onClick = { lowerOcclusionTipDismissed = true },
+                )
+
                 UncertainRakatToast(
                     visible = showUncertainToast,
                     onAddOne = {
@@ -2659,20 +2826,16 @@ private fun SessionScreen(
                                 newCompleted = updated.completed,
                                 reason = "uncertain_rakat_toast_confirm",
                             )
-                            if (updated.completed >= updated.target) {
+                            if (updated.completed == updated.target) {
                                 PlatformFeedback.prayerCompleted()
                             } else {
-                                PlatformFeedback.rakatCounted()
+                                PlatformFeedback.stepRakatCounted(trackingMode)
                             }
                         }
                     },
                     onDismiss = { showUncertainToast = false },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
-                    reasonHint = if ((uncertainToastReasonBits and UncertainRakatReason.RUKU_NOT_OBSERVED) != 0) {
-                        strings.fusionUncertainRukuNotObserved
-                    } else {
-                        null
-                    },
+                    reasonHint = localizedUncertainReason(uncertainToastReasonBits, strings),
                 )
             }
             }
@@ -3187,6 +3350,8 @@ private fun SessionScreen(
                                 autoDetectedRakats = activeMasbuqOffset
                                 hasPerformedProgress = false
                                 liveCorrectionEvents = emptyList()
+                                reviewTimelineEntries = emptyList()
+                                hasReviewAttentionEvents = false
                                 cameraGuard.reset()
                                 guardState = CameraGuardState()
                                 worshipperTracker.reset()
@@ -3693,15 +3858,19 @@ private fun SessionScreen(
                 onClearLogs = { debugLogs = debugLogBuffer.clear() },
                 onClose = { showSensorDebug = false },
                 engineVersion = engineVersion,
-                onEngineVersionChange = { next ->
-                    engineVersion = next
-                    FusionPreferences.saveEngineVersion(next)
-                    fusionHost.withEngine {
-                        it.reset(keepCalibration = true)
-                        it.setCompletedRakats(session.state.value.counter.completed)
+                onEngineVersionChange = if (PhoneDebugRecorder.isDebugBuild) {
+                    { next ->
+                        engineVersion = next
+                        FusionPreferences.saveEngineVersion(next)
+                        fusionHost.withEngine {
+                            it.reset(keepCalibration = true)
+                            it.setCompletedRakats(session.state.value.counter.completed)
+                        }
+                        sensorClassifier.reset()
+                        debugLogs = debugLogBuffer.add("ENGINE", "Switched to ${next.name}", currentTimeMillis())
                     }
-                    sensorClassifier.reset()
-                    debugLogs = debugLogBuffer.add("ENGINE", "Switched to ${next.name}", currentTimeMillis())
+                } else {
+                    null
                 },
                 fusionStatus = if (isV3) fusionStatus else null,
                 isRecordingCsv = isRecordingCsv,
@@ -3731,6 +3900,8 @@ private fun SessionScreen(
                 onShareRecordedCsv = {
                     PhoneDebugRecorder.shareLastRecording()
                 },
+                sensorEventsPerSec = fusionHost.sensorEventsPerSec,
+                cameraFps = cameraFps,
             )
         }
 
@@ -3747,6 +3918,8 @@ private fun SessionScreen(
                 initialCorrections = liveCorrectionEvents,
                 taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
                 taraweehPriorCumulativeRakats = if (isTaraweeh) taraweehCumulativeRakats else 0,
+                timelineEntries = reviewTimelineEntries,
+                autoScrollToTimeline = hasReviewAttentionEvents,
                 onResume = { editedRakats, editedCorrections ->
                     val delta = editedRakats - session.state.value.counter.completed
                     if (delta != 0) {

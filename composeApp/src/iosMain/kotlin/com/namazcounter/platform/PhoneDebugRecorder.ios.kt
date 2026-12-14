@@ -2,6 +2,7 @@ package com.namazcounter.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import com.namazcounter.domain.PoseFrame
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.fusion.RawSensorEvent
 import platform.CoreMotion.CMAuthorizationStatusAuthorized
@@ -30,9 +31,26 @@ actual object PhoneDebugRecorder {
         prayerName: String,
         expectedRakats: Int,
         calibrationProfileEncoded: String,
+        tempo: String,
+        placement: String,
+        occlusion: String,
+        negative: Boolean,
+        participant: String,
     ): Boolean = false
 
     actual fun recordRawEvent(event: RawSensorEvent) = Unit
+
+    actual fun recordPoseFrame(
+        frame: PoseFrame,
+        gravityX: Float,
+        gravityY: Float,
+        gravityZ: Float,
+    ) = Unit
+
+    actual fun recordPoseOccluded(
+        timestampMs: Long,
+        targetMemoryActive: Boolean,
+    ) = Unit
 
     actual fun markGroundTruth(label: String) = Unit
 

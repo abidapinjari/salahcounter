@@ -524,6 +524,24 @@ interface AppStrings {
     val debugV3Angles: String
     val debugV3Height: String
     val debugV3Observed: String
+
+    // Step Feedback, Occlusion / Obstruction Safety, Sajda Sahw, Target Overshoot & Review Timeline
+    val settingsStepFeedbackTitle: String
+    val settingsStepFeedbackSubtitle: String
+    val settingsStepFeedbackOff: String
+    val settingsStepFeedbackVibrate: String
+    val settingsStepFeedbackSoundVibrate: String
+    val cameraLowerOcclusionTip: String
+    val matPhoneCoveredBanner: String
+    val fusionUncertainOccluded: String
+    val fusionBridgedOcclusionLabel: String
+    val fusionWorkerDegradedResume: String
+    val sessionExtraRakatBeyondTarget: String
+    val sajdaSahwLabel: String
+    val reviewTimelineTitle: String
+    val reviewMissedSujoodLabel: String
+    val fusionUncertainContaminated: String
+    val fusionUncertainLowScore: String
 }
 
 /**

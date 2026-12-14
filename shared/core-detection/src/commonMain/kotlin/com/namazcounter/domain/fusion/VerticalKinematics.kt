@@ -93,6 +93,8 @@ class VerticalKinematics(
 
     private var prevTimestampMs: Long = Long.MIN_VALUE
     private var continuousStillMs: Long = 0L
+    // Smoothed angular-rate fallback (rad/s) when hardware gyro is absent (zero allocations)
+    private var fallbackRateRadEma: Float = 0f
 
     /** Reusable output state updated in-place on each [step]. */
     val state: VerticalKinematicsState = VerticalKinematicsState()
@@ -144,13 +146,28 @@ class VerticalKinematics(
             0f
         }
         val gyroMag = if (rawGyroMag.isFinite()) rawGyroMag else 0f
+        val gyroStill = if (frame.hasGyro && gyroFinite) {
+            fallbackRateRadEma = 0f
+            gyroMag < config.stillGyro
+        } else {
+            // No hardware gyro: smooth |flexionRateDps| to keep transition windows open during active rotation
+            // while absorbing quiescent gravity-vector noise (< 0.08 rad/s after EMA).
+            val instRad = if (orientation.angles.flexionRateDps.isFinite()) {
+                kotlin.math.abs(orientation.angles.flexionRateDps) * DEG_TO_RAD
+            } else {
+                0f
+            }
+            val ema = 0.25f * instRad.coerceIn(0f, 8f) + 0.75f * fallbackRateRadEma
+            fallbackRateRadEma = if (ema.isFinite()) ema else 0f
+            fallbackRateRadEma < NO_GYRO_STILL_RAD_PER_SEC
+        }
         val rawLinMag = if (frame.hasLinearAccel && linFinite) {
             sqrt(frame.linDevX * frame.linDevX + frame.linDevY * frame.linDevY + frame.linDevZ * frame.linDevZ)
         } else {
             0f
         }
         val linMag = if (rawLinMag.isFinite()) rawLinMag else 0f
-        val isStill = gyroMag < config.stillGyro && linMag < config.stillLin
+        val isStill = gyroStill && linMag < config.stillLin
         if (isStill) {
             continuousStillMs += dtMs
         } else {
@@ -381,6 +398,7 @@ class VerticalKinematics(
         previewDisp = 0f
         prevTimestampMs = Long.MIN_VALUE
         continuousStillMs = 0L
+        fallbackRateRadEma = 0f
         baroHead = 0
         baroCount = 0
         baroInitialized = false
@@ -389,5 +407,10 @@ class VerticalKinematics(
         lastBaroAgeMs = Long.MAX_VALUE
         lastBaroSampleTsMs = Long.MIN_VALUE
         state.reset()
+    }
+
+    companion object {
+        private const val DEG_TO_RAD: Float = 0.017453292f
+        private const val NO_GYRO_STILL_RAD_PER_SEC: Float = 0.30f
     }
 }

@@ -34,16 +34,48 @@ class MainActivity : ComponentActivity() {
         setContent { App() }
     }
 
+    private var volumeUpLongPressed: Boolean = false
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
             PhoneDebugRecorder.isDebugBuild &&
             PhoneDebugRecorder.isRecording
         ) {
-            PhoneDebugRecorder.markGroundTruth("M")
-            PlatformFeedback.calibrated()
+            if (event != null && event.repeatCount == 0) {
+                volumeUpLongPressed = false
+                event.startTracking()
+            }
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+            PhoneDebugRecorder.isDebugBuild &&
+            PhoneDebugRecorder.isRecording
+        ) {
+            volumeUpLongPressed = true
+            PhoneDebugRecorder.markGroundTruth("RAKAT_DONE")
+            PlatformFeedback.rakatCounted()
+            return true
+        }
+        return super.onKeyLongPress(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+            PhoneDebugRecorder.isDebugBuild &&
+            PhoneDebugRecorder.isRecording
+        ) {
+            if (!volumeUpLongPressed && (event == null || !event.isCanceled)) {
+                PhoneDebugRecorder.markGroundTruth("M")
+                PlatformFeedback.calibrated()
+            }
+            volumeUpLongPressed = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onResume() {

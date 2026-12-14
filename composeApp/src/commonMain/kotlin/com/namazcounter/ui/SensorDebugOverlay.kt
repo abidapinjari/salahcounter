@@ -157,6 +157,8 @@ fun SensorDebugOverlay(
     onToggleRecordCsv: (() -> Unit)? = null,
     onMarkGroundTruth: ((String) -> Unit)? = null,
     onShareRecordedCsv: (() -> Unit)? = null,
+    sensorEventsPerSec: Int = 0,
+    cameraFps: Int = 0,
 ) {
     BackHandler { onClose() }
 
@@ -287,10 +289,11 @@ fun SensorDebugOverlay(
                     }
                 }
 
-                // 0. Detection Engine Switch (V3 Fusion / Legacy) & Live V3 Telemetry
-                if (onEngineVersionChange != null || fusionStatus != null) {
+                // 0. Detection Engine Switch (debug builds only) & Live V3 Telemetry
+                val showEngineToggle = PhoneDebugRecorder.isDebugBuild && onEngineVersionChange != null
+                if (showEngineToggle || fusionStatus != null) {
                     DebugSectionCard(title = strings.debugSectionV3Engine) {
-                        if (onEngineVersionChange != null) {
+                        if (PhoneDebugRecorder.isDebugBuild && onEngineVersionChange != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,6 +394,24 @@ fun SensorDebugOverlay(
                                     value = observedSummary,
                                     valueColor = Color.White,
                                 )
+                                if (mode.usesCamera) {
+                                    DebugMetricChip(
+                                        title = "FPS",
+                                        value = "$cameraFps fps",
+                                        valueColor = if (cameraFps >= 12) AppTheme.AccentEmerald else AppTheme.AccentAmber,
+                                    )
+                                    DebugMetricChip(
+                                        title = "View",
+                                        value = fusionStatus.occlusionState.name,
+                                        valueColor = if (fusionStatus.occlusionState.name == "FULL") AppTheme.AccentEmerald else AppTheme.AccentAmber,
+                                    )
+                                } else {
+                                    DebugMetricChip(
+                                        title = "Rate",
+                                        value = "$sensorEventsPerSec ev/s",
+                                        valueColor = if (sensorEventsPerSec >= 30) AppTheme.AccentEmerald else AppTheme.AccentAmber,
+                                    )
+                                }
                             }
 
                             Spacer(Modifier.height(4.dp))

@@ -19,6 +19,36 @@ class FusionPipelineHost(
     val engine: FusionEngine,
     val lock: PlatformLock = PlatformLock(),
 ) {
+    private var _sensorEventsPerSec: Int = 0
+    private var _workerDegraded: Boolean = false
+    private var _degradedLoggedOnce: Boolean = false
+
+    val sensorEventsPerSec: Int
+        get() = lock.withLock { _sensorEventsPerSec }
+
+    val workerDegraded: Boolean
+        get() = lock.withLock { _workerDegraded }
+
+    fun updateSensorEventsPerSec(rate: Int) {
+        lock.withLock { _sensorEventsPerSec = rate }
+    }
+
+    /** Records a worker exception, triggers [FusionEngine.selfCheckAndRecover], and returns true the first time to log once. */
+    fun markWorkerDegradedAndRecover(): Boolean = lock.withLock {
+        engine.selfCheckAndRecover()
+        _workerDegraded = true
+        val first = !_degradedLoggedOnce
+        _degradedLoggedOnce = true
+        first
+    }
+
+    fun clearWorkerDegraded() {
+        lock.withLock {
+            _workerDegraded = false
+            _degradedLoggedOnce = false
+        }
+    }
+
     inline fun <T> withEngine(crossinline block: (FusionEngine) -> T): T = lock.withLock { block(engine) }
 }
 
@@ -42,6 +72,7 @@ expect fun SensorStreamEffect(
     fusionHost: FusionPipelineHost? = null,
     onFusionStatus: ((FusionStatus) -> Unit)? = null,
     onWizardProgress: ((CalibrationWizardProgress) -> Unit)? = null,
+    onWorkerDegraded: (() -> Unit)? = null,
     onSample: (SensorSnapshot) -> Unit,
 )
 

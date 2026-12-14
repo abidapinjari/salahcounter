@@ -118,6 +118,7 @@ internal class RawSensorEventRingBuffer(
 internal interface FusionResultSink {
     fun onFusionStatus(status: FusionStatus)
     fun onWizardProgress(progress: CalibrationWizardProgress)
+    fun onWorkerDegraded() {}
 }
 
 /**
@@ -352,6 +353,9 @@ internal class AndroidMultiSensorEngine(
             }
         }
 
+        var rateWindowStartNs = 0L
+        var rateEventCount = 0
+
         val drainRunnable = Runnable {
             drainScheduled.set(false)
             if (!running) return@Runnable
@@ -365,20 +369,42 @@ internal class AndroidMultiSensorEngine(
             }
 
             if (host != null) {
-                host.withEngine { engine ->
-                    activeEngineForStep = engine
-                    activeSinkForStep = sink
-                    try {
-                        ringBuffer.drain { ev ->
-                            if (recording) {
-                                PhoneDebugRecorder.recordRawEvent(ev)
+                try {
+                    host.withEngine { engine ->
+                        activeEngineForStep = engine
+                        activeSinkForStep = sink
+                        try {
+                            val drained = ringBuffer.drain { ev ->
+                                if (recording) {
+                                    PhoneDebugRecorder.recordRawEvent(ev)
+                                }
+                                engine.onRawEvent(ev, reusableStepListener)
                             }
-                            engine.onRawEvent(ev, reusableStepListener)
+                            if (drained > 0) {
+                                val nowNs = SystemClock.elapsedRealtimeNanos()
+                                if (rateWindowStartNs == 0L) {
+                                    rateWindowStartNs = nowNs
+                                }
+                                rateEventCount += drained
+                                val elapsedNs = nowNs - rateWindowStartNs
+                                if (elapsedNs >= 1_000_000_000L) {
+                                    val rate = ((rateEventCount * 1_000_000_000L) / elapsedNs.coerceAtLeast(1L)).toInt()
+                                    host.updateSensorEventsPerSec(rate)
+                                    rateWindowStartNs = nowNs
+                                    rateEventCount = 0
+                                }
+                            }
+                        } finally {
+                            activeEngineForStep = null
+                            activeSinkForStep = null
                         }
-                    } finally {
-                        activeEngineForStep = null
-                        activeSinkForStep = null
                     }
+                } catch (t: Throwable) {
+                    val logFirst = host.markWorkerDegradedAndRecover()
+                    if (logFirst && PhoneDebugRecorder.isDebugBuild) {
+                        android.util.Log.e("NamazFusionWorker", "Recovered from sensor worker error", t)
+                    }
+                    sink?.onWorkerDegraded()
                 }
             } else {
                 ringBuffer.drain { ev ->

@@ -10,13 +10,23 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Real-time transition events emitted immediately even when the screen is locked. */
 sealed interface SessionEvent {
     data class PostureChanged(val previous: Posture, val current: Posture, val nowMs: Long) : SessionEvent
-    data class RakatCompleted(val completed: Int, val target: Int, val reachedTarget: Boolean, val nowMs: Long) : SessionEvent
+    data class RakatCompleted(
+        val completed: Int,
+        val target: Int,
+        val reachedTarget: Boolean,
+        val nowMs: Long,
+        val confidence: CounterConfidence = CounterConfidence.HIGH,
+        val isBridgedOcclusion: Boolean = false,
+        val isExtraBeyondTarget: Boolean = false,
+    ) : SessionEvent
     data class UncertainRakat(
         val score: Float,
         val reason: String,
         val nowMs: Long,
         val reasonBits: Int = UncertainRakatReason.NONE,
     ) : SessionEvent
+    data class MissedSujood(val nowMs: Long) : SessionEvent
+    data class SajdaSahwDetected(val nowMs: Long) : SessionEvent
 }
 
 data class SessionState(
@@ -228,6 +238,14 @@ class PrayerSession(
                 inTashahhudLock = result.inTashahhudLock,
                 confidence = CounterConfidence.UNCERTAIN,
             )
+            FusionEventType.SAJDA_SAHW_DETECTED -> counter.applyFusionUpdate(
+                sajdasInCurrent = 0,
+                rukuSeenInCurrent = false,
+                qiyamSeenInCurrent = false,
+                jalsaSeenInCurrent = false,
+                inTashahhudLock = true,
+                confidence = result.lastRakatConfidence,
+            )
             FusionEventType.NONE -> counter.applyFusionUpdate(
                 sajdasInCurrent = result.sajdasInCurrent,
                 rukuSeenInCurrent = result.rukuSeenInCurrent,
@@ -244,17 +262,42 @@ class PrayerSession(
             personVisible = visible,
         )
 
-        if (result.eventType == FusionEventType.UNCERTAIN_RAKAT) {
-            onEvent?.invoke(
-                SessionEvent.UncertainRakat(
-                    score = result.lastRakatScore,
-                    reason = UncertainRakatReason.describe(result.uncertainReasonBits),
-                    nowMs = nowMs,
-                    reasonBits = result.uncertainReasonBits,
+        when (result.eventType) {
+            FusionEventType.UNCERTAIN_RAKAT -> {
+                onEvent?.invoke(
+                    SessionEvent.UncertainRakat(
+                        score = result.lastRakatScore,
+                        reason = UncertainRakatReason.describe(result.uncertainReasonBits),
+                        nowMs = nowMs,
+                        reasonBits = result.uncertainReasonBits,
+                    )
                 )
-            )
-        } else {
-            emitTransitions(prevPosture, nextPosture, prevCompleted, c, nowMs)
+            }
+            FusionEventType.MISSED_SUJOOD_WARNING -> {
+                onEvent?.invoke(SessionEvent.MissedSujood(nowMs = nowMs))
+            }
+            FusionEventType.SAJDA_SAHW_DETECTED -> {
+                onEvent?.invoke(SessionEvent.SajdaSahwDetected(nowMs = nowMs))
+            }
+            FusionEventType.RAKAT_COUNTED -> {
+                if (c.completed > prevCompleted) {
+                    onEvent?.invoke(
+                        SessionEvent.RakatCompleted(
+                            completed = c.completed,
+                            target = c.target,
+                            reachedTarget = c.completed == c.target,
+                            nowMs = nowMs,
+                            confidence = result.lastRakatConfidence,
+                            isBridgedOcclusion = result.isBridgedOcclusion ||
+                                (result.uncertainReasonBits and UncertainRakatReason.BRIDGED_OCCLUSION) != 0,
+                            isExtraBeyondTarget = c.completed > c.target,
+                        )
+                    )
+                }
+            }
+            else -> {
+                emitTransitions(prevPosture, nextPosture, prevCompleted, c, nowMs)
+            }
         }
     }
 

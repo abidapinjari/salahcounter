@@ -50,9 +50,15 @@ data class FusionStatus(
     val jalsaSeenInCurrent: Boolean = false,
     val inTashahhudLock: Boolean = false,
     val completedRakats: Int = 0,
+    val sajdaSahwCount: Int = 0,
     val rakatWithoutRuku: Boolean = false,
+    val isBridgedOcclusion: Boolean = false,
     val gapDetected: Boolean = false,
     val isUserCalibrated: Boolean = false,
+    val occlusionState: OcclusionState = OcclusionState.FULL,
+    val isMatPhoneCovered: Boolean = false,
+    val showLowerOcclusionSetupTip: Boolean = false,
+    val tempoUpdated: Boolean = false,
 )
 
 /**
@@ -85,7 +91,8 @@ class FusionEngine(
     val pocketMatEvidence: PostureEvidenceEvaluator = PostureEvidenceEvaluator(config)
     val cameraEvidence: CameraPoseEvidenceEvaluator = CameraPoseEvidenceEvaluator(config)
     val anchors: OnlineAnchorAdapter = OnlineAnchorAdapter(config)
-    val stateMachine: PrayerStateMachine = PrayerStateMachine(config)
+    val tempoModel: TempoModel = TempoModel(config)
+    val stateMachine: PrayerStateMachine = PrayerStateMachine(config, tempoModel)
 
     private var activeProfile: CalibrationProfile = CalibrationProfile.defaultFor(initialMode)
     var lastFrameTimestampMs: Long = 0L
@@ -118,17 +125,30 @@ class FusionEngine(
         applyCalibrationProfile(activeProfile)
     }
 
-    /** Switches tracking mode, loads [profile] (or mode defaults), and resets runtime state cleanly. */
+    /** Switches tracking mode, loads [profile] (or mode defaults) and optional [tempoEncoded], and resets runtime state cleanly. */
     fun configure(
         newMode: TrackingMode,
         profile: CalibrationProfile? = null,
+        tempoEncoded: String? = null,
     ) {
+        val sameMode = mode == newMode
         mode = newMode
         activeWizard = null
         lastWizardProgress = null
-        reset(keepCalibration = false)
+        reset(keepCalibration = false, keepTempoModel = sameMode && tempoEncoded == null)
+        if (tempoEncoded != null) {
+            tempoModel.loadFromString(tempoEncoded)
+        }
         applyCalibrationProfile(profile ?: CalibrationProfile.defaultFor(newMode))
     }
+
+    /** Loads a persisted per-mode [TempoModel] string into this engine. */
+    fun loadTempoModel(encoded: String?) {
+        tempoModel.loadFromString(encoded)
+    }
+
+    /** Encodes the current personal [TempoModel] for per-mode persistence. */
+    fun encodeTempoModel(): String = tempoModel.encodeToString()
 
     /** Starts a guided calibration wizard or 2-second quick Qiyam re-anchor. */
     fun startCalibrationWizard(quickReanchorOnly: Boolean = false) {
@@ -231,6 +251,7 @@ class FusionEngine(
             kinematics = kin,
             anchors = anchors,
             comingFromSajda = stateMachine.isInPostSajdaPhase,
+            matCoverTimeoutMs = tempoModel.matCoverTimeoutMs(),
         )
 
         lastSensorQuality = computeSensorQuality(frame, angles)
@@ -311,6 +332,7 @@ class FusionEngine(
         gravityY: Float = config.gravityEarthMps2,
         gravityZ: Float = 0f,
         cameraGuardBlocked: Boolean = false,
+        targetMemoryActive: Boolean = false,
     ): StateMachineStepOutput {
         val camDtMs = if (prevCameraPoseMs != Long.MIN_VALUE && poseFrame.timestampMs > prevCameraPoseMs) {
             (poseFrame.timestampMs - prevCameraPoseMs).coerceIn(1L, 500L)
@@ -321,7 +343,13 @@ class FusionEngine(
         lastFrameTimestampMs = poseFrame.timestampMs
         lastGapDetected = false
 
-        val camBelief = cameraEvidence.evaluate(poseFrame, gravityX, gravityY, gravityZ)
+        val camBelief = cameraEvidence.evaluate(
+            frame = poseFrame,
+            gravityX = gravityX,
+            gravityY = gravityY,
+            gravityZ = gravityZ,
+            targetMemoryActive = targetMemoryActive,
+        )
         pocketMatEvidence.belief.copyFrom(camBelief)
         lastSensorQuality = camBelief.confidence
 
@@ -347,11 +375,82 @@ class FusionEngine(
             kinematics = kinematics.state,
             hasLinearAccel = false,
             cameraStandUpConfirmed = cameraEvidence.isCameraStandUpConfirmed,
+            cameraSettled = cameraEvidence.isCameraSettled,
+            occlusionState = cameraEvidence.lastOcclusionState,
         )
         if (out.clearCycleContamination) {
             activityGate.clearCycleContamination()
         }
         return out
+    }
+
+    /**
+     * Feeds a missing-target camera frame (`TARGET_OCCLUDED` when [targetMemoryActive] is true,
+     * else `LOST`) so the state machine freezes cleanly and can bridge bounded single-step occlusions
+     * or emit `UNCERTAIN_RAKAT (OCCLUDED)` when the target returns.
+     */
+    fun stepCameraTargetOccluded(
+        timestampMs: Long,
+        targetMemoryActive: Boolean = true,
+        cameraGuardBlocked: Boolean = false,
+    ): StateMachineStepOutput {
+        prevCameraPoseMs = timestampMs
+        lastFrameTimestampMs = timestampMs
+        lastGapDetected = false
+        cameraEvidence.markTargetMissing(targetMemoryActive)
+        pocketMatEvidence.belief.copyFrom(cameraEvidence.belief)
+        lastSensorQuality = 0f
+
+        activityGate.status.state = if (cameraGuardBlocked) ActivityState.NOT_IN_PLACE else ActivityState.STILL
+        activityGate.status.reasonBits = if (cameraGuardBlocked) ActivityGateReason.NOT_IN_PLACE_CAMERA_GUARD else ActivityGateReason.NONE
+
+        return stateMachine.step(
+            mode = TrackingMode.CAMERA,
+            nowMs = timestampMs,
+            gapDetected = false,
+            activity = activityGate.status,
+            belief = cameraEvidence.belief,
+            effectiveFlexDeg = cameraEvidence.lastTorsoInclinationDeg,
+            kinematics = kinematics.state,
+            hasLinearAccel = false,
+            cameraStandUpConfirmed = false,
+            cameraSettled = false,
+            occlusionState = cameraEvidence.lastOcclusionState,
+        )
+    }
+
+    /**
+     * Verifies internal floating-point fusion state across all subsystems and resets corrupted
+     * filters cleanly (preserving calibration, completed rakats, and learned [tempoModel]) if any
+     * `NaN` or `Infinity` is detected.
+     *
+     * @return `true` if corruption was found and recovered; `false` if healthy.
+     */
+    fun selfCheckAndRecover(): Boolean {
+        val a = orientation.angles
+        val k = kinematics.state
+        val b = if (mode == TrackingMode.CAMERA) cameraEvidence.belief else pocketMatEvidence.belief
+        val corrupted = !a.flexionDeg.isFinite() || !a.lateralDeg.isFinite() || !a.twistDeg.isFinite() ||
+            !a.flexionRateDps.isFinite() ||
+            !k.heightRelQiyamM.isFinite() || !k.lastTransitionDeltaM.isFinite() || !k.worldAzMps2.isFinite() ||
+            !b.pQiyam.isFinite() || !b.pRuku.isFinite() || !b.pSajda.isFinite() || !b.pJalsa.isFinite() ||
+            !b.confidence.isFinite() ||
+            cameraEvidence.hasNonFiniteState() ||
+            stateMachine.hasNonFiniteState()
+        if (!corrupted) return false
+
+        val savedRakats = stateMachine.completedRakats
+        frameAligner.reset()
+        orientation.reset(keepQiyamAnchor = true)
+        kinematics.reset()
+        activityGate.reset()
+        pocketMatEvidence.reset()
+        cameraEvidence.reset(keepCalibration = true)
+        stateMachine.reset(keepTempoModel = true)
+        stateMachine.setCompletedRakats(savedRakats)
+        lastGapDetected = false
+        lastSensorQuality = 0f
+        return true
     }
 
     fun stopSession() {
@@ -401,9 +500,15 @@ class FusionEngine(
             jalsaSeenInCurrent = out.jalsaSeenInCurrent,
             inTashahhudLock = out.inTashahhudLock,
             completedRakats = out.completedRakats,
+            sajdaSahwCount = out.sajdaSahwCount,
             rakatWithoutRuku = out.rakatWithoutRuku,
+            isBridgedOcclusion = out.isBridgedOcclusion,
             gapDetected = lastGapDetected,
             isUserCalibrated = activeProfile.isUserCalibrated,
+            occlusionState = if (mode == TrackingMode.CAMERA) cameraEvidence.lastOcclusionState else OcclusionState.FULL,
+            isMatPhoneCovered = out.isMatPhoneCovered || b.matPhoneCovered,
+            showLowerOcclusionSetupTip = mode == TrackingMode.CAMERA && cameraEvidence.setupLowerOcclusionTipTriggered,
+            tempoUpdated = out.tempoUpdated,
         )
     }
 
@@ -419,14 +524,14 @@ class FusionEngine(
         return angles.quality.weight
     }
 
-    fun reset(keepCalibration: Boolean = true) {
+    fun reset(keepCalibration: Boolean = true, keepTempoModel: Boolean = true) {
         frameAligner.reset()
         orientation.reset(keepQiyamAnchor = keepCalibration)
         kinematics.reset()
         activityGate.reset()
         pocketMatEvidence.reset()
         cameraEvidence.reset(keepCalibration = keepCalibration)
-        stateMachine.reset()
+        stateMachine.reset(keepTempoModel = keepTempoModel)
         lastFrameTimestampMs = 0L
         prevCameraPoseMs = Long.MIN_VALUE
         lastGapDetected = false

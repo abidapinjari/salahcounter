@@ -1,5 +1,7 @@
 package com.namazcounter.replay
 
+import com.namazcounter.domain.Landmark
+import com.namazcounter.domain.PoseFrame
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.fusion.CalibrationProfile
@@ -23,9 +25,22 @@ data class PhoneReplayRawRow(
 )
 
 /**
- * Ground-truth marker row (`t_ns,gt,<Q|R|S|J|M>,0,0,0,3`).
- * Generic manual event markers (`M`, e.g. hardware Volume-Up tap) are preserved with `posture = null`
- * and intentionally excluded from posture-specific step precision/recall scoring.
+ * Single parsed Camera-mode pose row (`t_ns,POSE,gx,gy,gz,hasWorld,<33*4 x,y,z,vis>[,<33*3 wx,wy,wz>]`)
+ * or occluded-frame marker (`t_ns,POSE_OCCLUDED,<targetMemoryActive>`).
+ */
+data class PhoneReplayPoseRow(
+    val timestampNanos: Long,
+    val frame: PoseFrame?,
+    val gravityX: Float = 0f,
+    val gravityY: Float = 9.80665f,
+    val gravityZ: Float = 0f,
+    val targetMemoryActive: Boolean = true,
+)
+
+/**
+ * Ground-truth marker row (`t_ns,gt,<Q|R|S|J|M|RAKAT_DONE>,0,0,0,3`).
+ * Generic manual event markers (`M`, `RAKAT_DONE`) are preserved with `posture = null`
+ * and excluded from posture-specific step precision/recall scoring.
  */
 data class PhoneGroundTruthMarker(
     val timestampMs: Long,
@@ -42,31 +57,38 @@ data class PhoneReplayMetadata(
     val isNegative: Boolean = false,
     val deviceModel: String = "unknown",
     val calibrationProfile: CalibrationProfile? = null,
+    val tempo: String = "normal",
+    val placement: String = mode.storageKey,
+    val occlusion: String = "none",
+    val participant: String = "unknown",
 )
 
-/** Complete recorded phone session (metadata + raw sensor events + optional ground-truth markers). */
+/** Complete recorded phone session (metadata + raw sensor events + optional camera poses + ground-truth markers). */
 data class RecordedPhoneSession(
     val metadata: PhoneReplayMetadata,
     val events: List<PhoneReplayRawRow>,
     val groundTruth: List<PhoneGroundTruthMarker>,
+    val poseFrames: List<PhoneReplayPoseRow> = emptyList(),
 )
 
 /**
  * Pure Kotlin stdlib loader for Detection V3 phone debug recordings (`<sessionId>.csv` + `<sessionId>.meta.json`).
+ * Supports both sensor-mode recordings and Camera-mode `POSE` / `POSE_OCCLUDED` recordings.
  *
- * Units: `t_ns` in monotonic `ns`, sensor values in SI units.
- * Frame: device hardware sensor frame.
+ * Units: `t_ns` in monotonic `ns`, sensor values in SI units, pose coords normalized `[0, 1]`.
+ * Frame: device hardware sensor frame & camera image/world pose frame.
  */
 object PhoneReplayLoader {
 
     fun loadDirectory(directory: File): List<RecordedPhoneSession> {
         if (!directory.isDirectory) return emptyList()
-        val csvFiles = directory.listFiles { f -> f.isFile && f.name.endsWith(".csv") }
-            ?.sortedBy { it.name }
-            ?: return emptyList()
+        val csvFiles = directory.walkTopDown()
+            .filter { f -> f.isFile && f.name.endsWith(".csv") }
+            .sortedBy { it.path }
+            .toList()
         return csvFiles.map { csvFile ->
             val baseName = csvFile.name.removeSuffix(".csv")
-            val metaFile = File(directory, "$baseName.meta.json")
+            val metaFile = File(csvFile.parentFile, "$baseName.meta.json")
             loadFromFiles(csvFile, metaFile)
         }
     }
@@ -78,21 +100,38 @@ object PhoneReplayLoader {
         } else {
             PhoneReplayMetadata(sessionId = fallbackId)
         }
-        val (events, gt) = parseCsv(csvFile.readText())
+        val parsed = parseCsvFull(csvFile.readText())
         return RecordedPhoneSession(
             metadata = metadata,
-            events = events,
-            groundTruth = gt,
+            events = parsed.events,
+            groundTruth = parsed.groundTruth,
+            poseFrames = parsed.poseFrames,
         )
     }
 
+    /** Full parsed CSV bundle including raw sensors, camera pose frames, and ground-truth markers. */
+    data class ParsedPhoneCsv(
+        val events: List<PhoneReplayRawRow>,
+        val groundTruth: List<PhoneGroundTruthMarker>,
+        val poseFrames: List<PhoneReplayPoseRow>,
+    )
+
     /**
-     * Parses CSV content with header `t_ns,type,v0,v1,v2,v3,accuracy` (including `gt` rows).
-     * Returns `(rawEvents, groundTruthMarkers)` sorted by timestamp.
+     * Backward-compatible helper returning `(rawEvents, groundTruthMarkers)`.
      */
     fun parseCsv(content: String): Pair<List<PhoneReplayRawRow>, List<PhoneGroundTruthMarker>> {
+        val parsed = parseCsvFull(content)
+        return parsed.events to parsed.groundTruth
+    }
+
+    /**
+     * Parses CSV content including raw sensor rows, `POSE` rows (33 landmarks + optional world landmarks),
+     * `POSE_OCCLUDED` rows, and `gt` ground-truth markers (`Q|R|S|J|M|RAKAT_DONE`).
+     */
+    fun parseCsvFull(content: String): ParsedPhoneCsv {
         val events = ArrayList<PhoneReplayRawRow>()
         val markers = ArrayList<PhoneGroundTruthMarker>()
+        val poses = ArrayList<PhoneReplayPoseRow>()
 
         for (rawLine in content.lineSequence()) {
             val line = rawLine.trim()
@@ -109,7 +148,7 @@ object PhoneReplayLoader {
                     "R", "RUKU" -> Posture.RUKU
                     "S", "SAJDA" -> Posture.SAJDA
                     "J", "JALSA" -> Posture.JALSA
-                    "M" -> null // Manual generic bookmark (Volume-Up tap); preserved for timeline inspection only
+                    "M", "RAKAT_DONE" -> null
                     else -> null
                 }
                 markers.add(
@@ -117,6 +156,23 @@ object PhoneReplayLoader {
                         timestampMs = tsNs / 1_000_000L,
                         label = label,
                         posture = posture,
+                    )
+                )
+                continue
+            }
+
+            if (typeStr.equals("POSE", ignoreCase = true)) {
+                parsePoseRow(tsNs, cols)?.let { poses.add(it) }
+                continue
+            }
+
+            if (typeStr.equals("POSE_OCCLUDED", ignoreCase = true)) {
+                val mem = cols.getOrNull(2)?.trim() != "0"
+                poses.add(
+                    PhoneReplayPoseRow(
+                        timestampNanos = tsNs,
+                        frame = null,
+                        targetMemoryActive = mem,
                     )
                 )
                 continue
@@ -152,11 +208,66 @@ object PhoneReplayLoader {
             }
             if (!sorted) events.sortBy { it.timestampNanos }
         }
+        if (poses.size > 1) {
+            poses.sortBy { it.timestampNanos }
+        }
         if (markers.size > 1) {
             markers.sortBy { it.timestampMs }
         }
 
-        return events to markers
+        return ParsedPhoneCsv(events = events, groundTruth = markers, poseFrames = poses)
+    }
+
+    private fun parsePoseRow(tsNs: Long, cols: List<String>): PhoneReplayPoseRow? {
+        // Format: t_ns,POSE,gx,gy,gz,hasWorld,<33*4 x,y,z,vis>[,<33*3 wx,wy,wz>]
+        if (cols.size < 6 + 33 * 4) return null
+        val gx = parseFiniteFloatOrNull(cols, 2, required = true) ?: return null
+        val gy = parseFiniteFloatOrNull(cols, 3, required = true) ?: return null
+        val gz = parseFiniteFloatOrNull(cols, 4, required = true) ?: return null
+        val hasWorldFlag = cols[5].trim() == "1"
+
+        val landmarks = ArrayList<Landmark>(33)
+        var offset = 6
+        for (i in 0 until 33) {
+            val x = parseFiniteFloatOrNull(cols, offset, required = true) ?: return null
+            val y = parseFiniteFloatOrNull(cols, offset + 1, required = true) ?: return null
+            val z = parseFiniteFloatOrNull(cols, offset + 2, required = true) ?: return null
+            val vis = parseFiniteFloatOrNull(cols, offset + 3, required = true) ?: return null
+            landmarks.add(Landmark(x = x, y = y, z = z, visibility = vis))
+            offset += 4
+        }
+
+        val worldLandmarks = if (hasWorldFlag && cols.size >= offset + 33 * 3) {
+            val world = ArrayList<Landmark>(33)
+            var ok = true
+            for (i in 0 until 33) {
+                val wx = parseFiniteFloatOrNull(cols, offset, required = true)
+                val wy = parseFiniteFloatOrNull(cols, offset + 1, required = true)
+                val wz = parseFiniteFloatOrNull(cols, offset + 2, required = true)
+                if (wx == null || wy == null || wz == null) {
+                    ok = false
+                    break
+                }
+                world.add(Landmark(x = wx, y = wy, z = wz, visibility = landmarks[i].visibility))
+                offset += 3
+            }
+            if (ok) world else null
+        } else {
+            null
+        }
+
+        return PhoneReplayPoseRow(
+            timestampNanos = tsNs,
+            frame = PoseFrame(
+                timestampMs = tsNs / 1_000_000L,
+                landmarks = landmarks,
+                worldLandmarks = worldLandmarks,
+            ),
+            gravityX = gx,
+            gravityY = gy,
+            gravityZ = gz,
+            targetMemoryActive = true,
+        )
     }
 
     fun parseMetaJson(content: String, fallbackSessionId: String = "phone_session"): PhoneReplayMetadata {
@@ -171,7 +282,8 @@ object PhoneReplayLoader {
         val expectedRakats = extractInt(content, "expectedRakats")
             ?: extractInt(content, "expected_rakats")
             ?: 2
-        val isNegative = extractBoolean(content, "isNegative")
+        val isNegative = extractBoolean(content, "negative")
+            ?: extractBoolean(content, "isNegative")
             ?: extractBoolean(content, "is_negative")
             ?: (expectedRakats == 0)
         val deviceModel = extractString(content, "deviceModel")
@@ -180,6 +292,10 @@ object PhoneReplayLoader {
         val profileEncoded = extractString(content, "calibrationProfile")
             ?: extractString(content, "calibration_profile")
         val profile = profileEncoded?.takeIf { it.isNotBlank() }?.let { CalibrationProfile.decodeFromString(it) }
+        val tempo = extractString(content, "tempo")?.lowercase() ?: "normal"
+        val placement = extractString(content, "placement")?.lowercase() ?: mode.storageKey
+        val occlusion = extractString(content, "occlusion")?.lowercase() ?: "none"
+        val participant = extractString(content, "participant") ?: "unknown"
 
         return PhoneReplayMetadata(
             sessionId = sessionId,
@@ -189,6 +305,10 @@ object PhoneReplayLoader {
             isNegative = isNegative,
             deviceModel = deviceModel,
             calibrationProfile = profile,
+            tempo = tempo,
+            placement = placement,
+            occlusion = occlusion,
+            participant = participant,
         )
     }
 

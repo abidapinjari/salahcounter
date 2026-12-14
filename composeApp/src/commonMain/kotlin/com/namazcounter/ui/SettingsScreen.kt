@@ -55,8 +55,10 @@ import com.namazcounter.domain.TrackingMode
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.FeedbackMode
 import com.namazcounter.platform.PhoneFeedbackPreferences
+import com.namazcounter.platform.PhoneStepFeedbackPreferences
 import com.namazcounter.platform.PhoneWatchSyncBridge
 import com.namazcounter.platform.PlatformStoreActions
+import com.namazcounter.platform.StepFeedbackMode
 import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.probeDeviceSensorHealth
 
@@ -104,6 +106,10 @@ internal fun performDeleteAllLocalData() {
     AppPreferences.setString(PREF_PICKER_CUSTOM_RAKATS, "2")
     AppPreferences.setString(PREF_PICKER_WITR_RAKATS, "3")
     AppPreferences.setString(PREF_PICKER_TARAWEEH_SET_SIZE, "2")
+    for (mode in TrackingMode.entries) {
+        FusionPreferences.saveTempoModelEncoded(mode, "")
+        AppPreferences.setString("fusion_calib_v1_${mode.storageKey}", "")
+    }
 }
 
 /**
@@ -130,6 +136,8 @@ fun SettingsScreen(
 
     val syncedProfile by SessionAuditRepository.syncedCalibrationProfile.collectAsState()
     val feedbackMode by PhoneFeedbackPreferences.mode.collectAsState()
+    val stepFeedbackOverride by PhoneStepFeedbackPreferences.overrideMode.collectAsState()
+    val stepFeedbackDisplayMode = stepFeedbackOverride ?: StepFeedbackMode.VIBRATE
     val isUpdateDownloaded by PlatformStoreActions.isUpdateDownloaded.collectAsState()
     val sensorHealth = remember { probeDeviceSensorHealth() }
 
@@ -294,6 +302,7 @@ fun SettingsScreen(
                                 strings = strings,
                                 chevron = chevron,
                                 feedbackMode = feedbackMode,
+                                stepFeedbackMode = stepFeedbackDisplayMode,
                                 syncedProfile = syncedProfile,
                                 sensorHealth = sensorHealth,
                                 onOpenCalibrationCoach = { showCalibrationCoach = true },
@@ -348,6 +357,7 @@ fun SettingsScreen(
                                         strings = strings,
                                         chevron = chevron,
                                         feedbackMode = feedbackMode,
+                                        stepFeedbackMode = stepFeedbackDisplayMode,
                                         syncedProfile = syncedProfile,
                                         sensorHealth = sensorHealth,
                                         onOpenCalibrationCoach = { showCalibrationCoach = true },
@@ -395,6 +405,7 @@ fun SettingsScreen(
                                     strings = strings,
                                     chevron = chevron,
                                     feedbackMode = feedbackMode,
+                                    stepFeedbackMode = stepFeedbackDisplayMode,
                                     syncedProfile = syncedProfile,
                                     sensorHealth = sensorHealth,
                                     onOpenCalibrationCoach = { showCalibrationCoach = true },
@@ -580,6 +591,7 @@ private fun TrackingAndSensorsCard(
     strings: AppStrings,
     chevron: String,
     feedbackMode: FeedbackMode,
+    stepFeedbackMode: StepFeedbackMode,
     syncedProfile: CalibrationProfile?,
     sensorHealth: SensorHealthReport,
     onOpenCalibrationCoach: () -> Unit,
@@ -641,6 +653,72 @@ private fun TrackingAndSensorsCard(
                             fontSize = 11.sp,
                             fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
                             color = if (active) AppTheme.ElectricBlueTop else AppTheme.TextSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Per-step tactile/audio feedback 3-way segmented pill (Off / Vibrate / Sound + Vibrate)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_step_feedback_row")
+                .clip(RoundedCornerShape(16.dp))
+                .background(AppTheme.PillBackground)
+                .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = strings.settingsStepFeedbackTitle,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppTheme.TextPrimary,
+            )
+            Text(
+                text = strings.settingsStepFeedbackSubtitle,
+                fontSize = 11.5.sp,
+                color = AppTheme.TextSecondary,
+                lineHeight = 16.sp,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val stepModes = listOf(
+                    Triple(StepFeedbackMode.OFF, strings.settingsStepFeedbackOff, "settings_step_feedback_off"),
+                    Triple(StepFeedbackMode.VIBRATE, strings.settingsStepFeedbackVibrate, "settings_step_feedback_vibrate"),
+                    Triple(StepFeedbackMode.SOUND_AND_VIBRATE, strings.settingsStepFeedbackSoundVibrate, "settings_step_feedback_sound_vibrate"),
+                )
+                stepModes.forEach { (mode, label, tag) ->
+                    val active = stepFeedbackMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag(tag)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (active) AppTheme.SanctuaryGold.copy(alpha = 0.22f)
+                                else AppTheme.NeoGlassBackground,
+                            )
+                            .border(
+                                width = if (active) 1.4.dp else 1.dp,
+                                color = if (active) AppTheme.SanctuaryGold else AppTheme.PillBorder,
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .clickable { PhoneStepFeedbackPreferences.setMode(mode) }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = if (active) AppTheme.SanctuaryGold else AppTheme.TextSecondary,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                         )

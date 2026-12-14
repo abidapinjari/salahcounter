@@ -25,12 +25,14 @@ actual fun SensorStreamEffect(
     fusionHost: FusionPipelineHost?,
     onFusionStatus: ((FusionStatus) -> Unit)?,
     onWizardProgress: ((CalibrationWizardProgress) -> Unit)?,
+    onWorkerDegraded: (() -> Unit)?,
     onSample: (SensorSnapshot) -> Unit,
 ) {
     val context = LocalContext.current
     val latestOnSample by rememberUpdatedState(onSample)
     val latestOnFusionStatus by rememberUpdatedState(onFusionStatus)
     val latestOnWizardProgress by rememberUpdatedState(onWizardProgress)
+    val latestOnWorkerDegraded by rememberUpdatedState(onWorkerDegraded)
     val latestWalkingGuard by rememberUpdatedState(walkingGuardEnabled)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -90,6 +92,16 @@ actual fun SensorStreamEffect(
                         mainHandler.post {
                             if (active.get()) {
                                 latestOnWizardProgress?.invoke(progress)
+                            }
+                        }
+                    }
+                }
+
+                override fun onWorkerDegraded() {
+                    if (active.get()) {
+                        mainHandler.post {
+                            if (active.get()) {
+                                latestOnWorkerDegraded?.invoke()
                             }
                         }
                     }

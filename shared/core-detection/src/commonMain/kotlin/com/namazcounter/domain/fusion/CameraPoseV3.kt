@@ -44,6 +44,8 @@ class CameraPoseEvidenceEvaluator(
     // Standing calibration references (image-space, gravity-aligned)
     var standingHipY: Float = 0.50f
         private set
+    var standingShoulderY: Float = 0.28f
+        private set
     var standingTorsoLen: Float = 0.22f
         private set
     var hasStandingCalibration: Boolean = false
@@ -58,10 +60,30 @@ class CameraPoseEvidenceEvaluator(
     var lastHipDown: Float? = null; private set
     var lastTorsoLen2D: Float = 0f; private set
     var isCameraStandUpConfirmed: Boolean = false; private set
+    var lastOcclusionState: OcclusionState = OcclusionState.LOST; private set
+    var lastBodySpeedNormPerSec: Float = 0f; private set
+    var cameraStillDurationMs: Long = 0L; private set
+    val isCameraSettled: Boolean
+        get() = cameraStillDurationMs >= config.settleMs
+
+    // Fast EMA raw body-center velocity tracker (torso-scale normalized, zero allocations)
+    private var prevRawBodyInit: Boolean = false
+    private var prevRawShX: Float = 0f
+    private var prevRawShY: Float = 0f
+    private var prevRawHipX: Float = 0f
+    private var prevRawHipY: Float = 0f
+    private var prevRawHasHip: Boolean = false
+    private var emaBodySpeedTorsoPerSec: Float = 0f
+
+    // First-5-second static lower-body obstruction setup tip (one-time per session)
+    private var firstSessionFrameMs: Long = Long.MIN_VALUE
+    private var setupLowerOccludedStillMs: Long = 0L
+    var setupLowerOcclusionTipTriggered: Boolean = false; private set
 
     // Silent 2-second still Qiyam standing-reference auto-capture accumulators
     private var autoCalibHoldMs: Long = 0L
     private var autoCalibHipSum: Float = 0f
+    private var autoCalibShoulderSum: Float = 0f
     private var autoCalibTorsoSum: Float = 0f
     private var autoCalibCount: Int = 0
     private var prevAutoCalibHipDown: Float = Float.NaN
@@ -70,11 +92,43 @@ class CameraPoseEvidenceEvaluator(
     /** Reusable output belief updated in-place by [evaluate]. */
     val belief: PostureBelief = PostureBelief()
 
-    fun setStandingHipReference(hipY: Float, torsoLen: Float = standingTorsoLen) {
+    fun setStandingHipReference(
+        hipY: Float,
+        torsoLen: Float = standingTorsoLen,
+        shoulderY: Float = (hipY - torsoLen).coerceIn(0.05f, 0.75f),
+    ) {
         standingHipY = hipY.coerceIn(0.15f, 0.85f)
         standingTorsoLen = torsoLen.coerceIn(0.08f, 0.75f)
+        standingShoulderY = shoulderY.coerceIn(0.05f, 0.75f)
         hasStandingCalibration = true
         resetAutoCalibAccumulators()
+    }
+
+    /** Marks the current frame as missing the locked target (`TARGET_OCCLUDED` or `LOST`). */
+    fun markTargetMissing(targetMemoryActive: Boolean) {
+        lastOcclusionState = if (targetMemoryActive) OcclusionState.TARGET_OCCLUDED else OcclusionState.LOST
+        lastHipDown = null
+        lastTorsoLen2D = 0f
+        isCameraStandUpConfirmed = false
+        cameraStillDurationMs = 0L
+        prevRawBodyInit = false
+        prevRawHasHip = false
+        emaBodySpeedTorsoPerSec = 0f
+        belief.reset()
+        belief.observedMask = PostureObservedMask.ALL
+    }
+
+    /** Returns true if any One-Euro filter state or calibration reference is non-finite. */
+    fun hasNonFiniteState(): Boolean {
+        if (!standingHipY.isFinite() || !standingShoulderY.isFinite() || !standingTorsoLen.isFinite()) return true
+        for (i in 0 until normX.size) {
+            if (!normX[i].isFinite() || !normDx[i].isFinite()) return true
+        }
+        for (i in 0 until worldX.size) {
+            if (!worldX[i].isFinite() || !worldDx[i].isFinite()) return true
+        }
+        return !belief.pQiyam.isFinite() || !belief.pRuku.isFinite() ||
+            !belief.pSajda.isFinite() || !belief.pJalsa.isFinite() || !belief.confidence.isFinite()
     }
 
     /**
@@ -86,11 +140,15 @@ class CameraPoseEvidenceEvaluator(
         gravityX: Float = 0f,
         gravityY: Float = config.gravityEarthMps2,
         gravityZ: Float = 0f,
+        targetMemoryActive: Boolean = false,
     ): PostureBelief {
         if (frame.landmarks.size < LANDMARK_COUNT) {
-            belief.reset()
-            belief.observedMask = PostureObservedMask.ALL
+            markTargetMissing(targetMemoryActive)
             return belief
+        }
+
+        if (firstSessionFrameMs == Long.MIN_VALUE) {
+            firstSessionFrameMs = frame.timestampMs
         }
 
         val dtSec = if (prevTimestampMs != Long.MIN_VALUE && frame.timestampMs > prevTimestampMs) {
@@ -98,6 +156,7 @@ class CameraPoseEvidenceEvaluator(
         } else {
             1f / 30f
         }
+        val dtMs = (dtSec * 1000f).toLong().coerceAtLeast(1L)
         prevTimestampMs = frame.timestampMs
 
         val minVis = 0.25f
@@ -151,13 +210,78 @@ class CameraPoseEvidenceEvaluator(
 
         val shVis = maxOf(ls.visibility, rs.visibility)
         val hipVis = maxOf(lh.visibility, rh.visibility)
-        if (shVis < minVis || hipVis < minVis) {
+        val kneeVis = maxOf(lk.visibility, rk.visibility)
+        val ankleVis = maxOf(la.visibility, ra.visibility)
+
+        val occlusion = classifyCameraOcclusion(
+            hasTargetFrame = true,
+            targetMemoryActive = targetMemoryActive,
+            shVis = shVis,
+            hipVis = hipVis,
+            kneeVis = kneeVis,
+            ankleVis = ankleVis,
+            noseVis = nose.visibility,
+            minVis = minVis,
+        )
+        lastOcclusionState = occlusion
+
+        // Update torso-scale-normalized body velocity settle tracker (fast EMA on raw landmarks)
+        val speed = updateBodyVelocityTorsoPerSec(
+            ls = ls,
+            rs = rs,
+            lh = lh,
+            rh = rh,
+            nose = nose,
+            minVis = minVis,
+            dtSec = dtSec,
+        )
+        lastBodySpeedNormPerSec = speed
+        if (occlusion.hasUsablePose && speed < config.cameraSettleSpeedNormPerSec) {
+            cameraStillDurationMs += dtMs
+        } else {
+            cameraStillDurationMs = 0L
+        }
+
+        // First-5-second static lower-body obstruction setup tip
+        if (!setupLowerOcclusionTipTriggered &&
+            firstSessionFrameMs != Long.MIN_VALUE &&
+            (frame.timestampMs - firstSessionFrameMs) <= SETUP_OCCLUSION_TIP_WINDOW_MS
+        ) {
+            if (occlusion == OcclusionState.LOWER_OCCLUDED && speed < config.cameraSettleSpeedNormPerSec) {
+                setupLowerOccludedStillMs += dtMs
+                if (setupLowerOccludedStillMs >= SETUP_OCCLUSION_TIP_HOLD_MS) {
+                    setupLowerOcclusionTipTriggered = true
+                }
+            } else {
+                setupLowerOccludedStillMs = 0L
+            }
+        }
+
+        if (occlusion == OcclusionState.TARGET_OCCLUDED || occlusion == OcclusionState.LOST) {
             lastHipDown = null
             lastTorsoLen2D = 0f
             isCameraStandUpConfirmed = false
+            prevRawBodyInit = false
+            prevRawHasHip = false
+            emaBodySpeedTorsoPerSec = 0f
             resetAutoCalibAccumulators()
             belief.reset()
             belief.observedMask = PostureObservedMask.ALL
+            return belief
+        }
+
+        if (occlusion == OcclusionState.UPPER_ONLY) {
+            evaluateUpperOnly(
+                shVis = shVis,
+                lsVis = ls.visibility,
+                rsVis = rs.visibility,
+                noseVis = nose.visibility,
+                minVis = minVis,
+                down2X = down2X,
+                down2Y = down2Y,
+                right2X = right2X,
+                right2Y = right2Y,
+            )
             return belief
         }
 
@@ -191,10 +315,11 @@ class CameraPoseEvidenceEvaluator(
         var hasKnee = false
         var hasAnkle = false
         var headBelowHip = nose.visibility >= minVis && (noseDown >= hipDown - 0.02f)
-        var reasons = EvidenceReason.NONE
-
-        val kneeVis = maxOf(lk.visibility, rk.visibility)
-        val ankleVis = maxOf(la.visibility, ra.visibility)
+        var reasons = if (occlusion == OcclusionState.LOWER_OCCLUDED) {
+            EvidenceReason.CAMERA_LOWER_OCCLUDED
+        } else {
+            EvidenceReason.NONE
+        }
 
         if (hasWorld) {
             reasons = reasons or EvidenceReason.CAMERA_WORLD_LANDMARKS
@@ -272,34 +397,37 @@ class CameraPoseEvidenceEvaluator(
             kneeBelowHip = (kneeDown - hipDown) > maxOf(0.08f, torsoLen2D * 0.25f)
         }
 
-        // Relative hip drop normalized by standing torso length (~0 standing, ~0.1 Ruku, ~0.8+ Jalsa/Sajda)
+        // Relative hip & shoulder drop normalized by standing torso length (~0 standing, ~0.1 Ruku, ~0.8+ Jalsa/Sajda)
         val refScale = standingTorsoLen.coerceAtLeast(0.10f)
         val hipDropNorm = ((hipDown - standingHipY) / refScale).coerceIn(-0.4f, 2.5f)
+        val shoulderDropNorm = ((shDown - standingShoulderY) / refScale).coerceIn(-0.4f, 2.5f)
 
         // Standing vs seated leg & hip-height rules:
-        // - Standing requires hip height within 0.15 torso-lengths of standingHipY (when calibrated),
-        //   OR knees visible below the hips with straight knee angle (> 150 deg).
-        // - Seated (hips near floor with tucked legs, or knees bent < 110 deg with horizontal thighs)
-        //   must map to JALSA and never QIYAM.
-        val straightKneesBelowHip = hasKnee && kneeBelowHip && hasAnkle && kneeAngleDeg > 150f
-        val hipNearStandingRef = hasStandingCalibration && abs(hipDropNorm) <= 0.15f
-        val bentSeatedKnees = hasKnee && ((hasAnkle && kneeAngleDeg < 110f && hipFlexDeg > 55f) ||
+        // - In LOWER_OCCLUDED (knees & ankles hidden by a chair/table/rolled mat), never use knee/ankle cues;
+        //   classify strictly from torso inclination, hip height, shoulder height, and head-below-hip.
+        val isLowerOccluded = occlusion == OcclusionState.LOWER_OCCLUDED
+        val straightKneesBelowHip = !isLowerOccluded && hasKnee && kneeBelowHip && hasAnkle && kneeAngleDeg > 150f
+        val hipNearStandingRef = hasStandingCalibration && abs(hipDropNorm) <= (if (isLowerOccluded) 0.22f else 0.15f)
+        val shoulderNearStandingRef = !hasStandingCalibration || abs(shoulderDropNorm) <= 0.30f
+        val bentSeatedKnees = !isLowerOccluded && hasKnee && ((hasAnkle && kneeAngleDeg < 110f && hipFlexDeg > 55f) ||
             (!kneeBelowHip && hipFlexDeg > 55f))
         val floorSeatedHips = !straightKneesBelowHip && !hipNearStandingRef &&
             !headBelowHip && torsoInclDeg <= 35f &&
-            (hipDown >= 0.65f || (hasStandingCalibration && hipDropNorm >= 0.30f))
+            (hipDown >= 0.65f || (hasStandingCalibration && (hipDropNorm >= 0.30f || (isLowerOccluded && shoulderDropNorm >= 0.38f))))
         val seatedLegEvidence = bentSeatedKnees || floorSeatedHips
 
-        // Auto-calibration candidate: still upright standing with ankles or straight knees visible
+        // Auto-calibration candidate: still upright standing with ankles/knees OR uncalibrated LOWER_OCCLUDED upright above floor
         val autoCalibLegsStanding = straightKneesBelowHip ||
-            (hasKnee && !hasAnkle && kneeBelowHip && hipFlexDeg < 25f && hipDown < 0.62f)
+            (!isLowerOccluded && hasKnee && !hasAnkle && kneeBelowHip && hipFlexDeg < 25f && hipDown < 0.62f) ||
+            (isLowerOccluded && hipDown < 0.60f && shDown < 0.42f && torsoLen2D >= 0.12f)
         val autoCalibStandingCandidate = !hasStandingCalibration &&
             torsoInclDeg < 24f && !headBelowHip && !seatedLegEvidence && autoCalibLegsStanding
 
         val standingRuleSatisfied = torsoInclDeg < 28f &&
             !headBelowHip &&
             !seatedLegEvidence &&
-            (hipNearStandingRef || straightKneesBelowHip)
+            ((hipNearStandingRef && shoulderNearStandingRef) || straightKneesBelowHip ||
+                (isLowerOccluded && autoCalibStandingCandidate))
         isCameraStandUpConfirmed = standingRuleSatisfied
 
         lastTorsoInclinationDeg = torsoInclDeg
@@ -326,17 +454,24 @@ class CameraPoseEvidenceEvaluator(
         var lJalsa = gaussian(torsoInclDeg, 14f, 20f) *
             gaussian(hipDropNorm, 0.90f, 0.40f)
 
-        if (hasKnee) {
+        if (!isLowerOccluded && hasKnee) {
             lQiyam *= gaussian(hipFlexDeg, 10f, 24f)
             lRuku *= gaussian(hipFlexDeg, 85f, 24f)
             lSajda *= gaussian(hipFlexDeg, 125f, 30f)
             lJalsa *= gaussian(hipFlexDeg, 95f, 28f)
         }
-        if (hasAnkle) {
+        if (!isLowerOccluded && hasAnkle) {
             lQiyam *= gaussian(kneeAngleDeg, 172f, 22f)
             lRuku *= gaussian(kneeAngleDeg, 165f, 25f)
             lSajda *= gaussian(kneeAngleDeg, 55f, 35f)
             lJalsa *= gaussian(kneeAngleDeg, 55f, 35f)
+        }
+        if (isLowerOccluded && hasStandingCalibration) {
+            // Reinforce with shoulder height relative to calibrated standing shoulder when lower body is occluded
+            lQiyam *= gaussian(shoulderDropNorm, 0.0f, 0.35f)
+            lRuku *= gaussian(shoulderDropNorm, 0.70f, 0.45f)
+            lJalsa *= gaussian(shoulderDropNorm, 0.85f, 0.45f)
+            lSajda *= gaussian(shoulderDropNorm, 1.35f, 0.55f)
         }
 
         // Prevent head-below-hip from accidentally scoring as Jalsa or Ruku
@@ -388,21 +523,25 @@ class CameraPoseEvidenceEvaluator(
         belief.matLuxRecovered = false
         belief.matProximityFar = false
         belief.matFloorCorroborated = false
+        belief.matPhoneCovered = false
 
-        // 5. Silent 2-second standing-reference auto-capture during still QIYAM with ankles or knees visible
-        val dtMs = (dtSec * 1000f).toLong().coerceAtLeast(1L)
+        // 5. Silent standing-reference auto-capture during still QIYAM (works for FULL and LOWER_OCCLUDED)
         if (!hasStandingCalibration) {
             val isStill = (!prevAutoCalibHipDown.isFinite() || abs(hipDown - prevAutoCalibHipDown) <= 0.025f) &&
                 (!prevAutoCalibTorso.isFinite() || abs(torsoLen2D - prevAutoCalibTorso) <= 0.03f)
-            if (autoCalibStandingCandidate && (hasAnkle || hasKnee) && belief.pQiyam >= 0.85f && isStill) {
+            val holdTargetMs = if (isLowerOccluded) LOWER_OCCLUDED_AUTO_CALIB_HOLD_MS else AUTO_CALIB_HOLD_MS
+            val minSamples = if (isLowerOccluded) 5 else 10
+            if (autoCalibStandingCandidate && (hasAnkle || hasKnee || isLowerOccluded) && belief.pQiyam >= 0.82f && isStill) {
                 autoCalibHoldMs += dtMs
                 autoCalibHipSum += hipDown
+                autoCalibShoulderSum += shDown
                 autoCalibTorsoSum += torsoLen2D
                 autoCalibCount += 1
                 prevAutoCalibHipDown = hipDown
                 prevAutoCalibTorso = torsoLen2D
-                if (autoCalibHoldMs >= AUTO_CALIB_HOLD_MS && autoCalibCount >= 10) {
+                if (autoCalibHoldMs >= holdTargetMs && autoCalibCount >= minSamples) {
                     standingHipY = (autoCalibHipSum / autoCalibCount).coerceIn(0.15f, 0.85f)
+                    standingShoulderY = (autoCalibShoulderSum / autoCalibCount).coerceIn(0.05f, 0.75f)
                     standingTorsoLen = (autoCalibTorsoSum / autoCalibCount).coerceIn(0.10f, 0.75f)
                     hasStandingCalibration = true
                     resetAutoCalibAccumulators()
@@ -411,14 +550,188 @@ class CameraPoseEvidenceEvaluator(
                 resetAutoCalibAccumulators()
             }
         } else if (standingRuleSatisfied && torsoInclDeg < 18f && abs(hipDropNorm) <= 0.15f &&
-            (!hasAnkle || kneeAngleDeg > 155f)
+            (isLowerOccluded || !hasAnkle || kneeAngleDeg > 155f)
         ) {
             // Very gentle standing baseline refinement during confirmed upright QIYAM
             standingHipY = (standingHipY * 0.99f + hipDown * 0.01f).coerceIn(0.15f, 0.85f)
+            standingShoulderY = (standingShoulderY * 0.99f + shDown * 0.01f).coerceIn(0.05f, 0.75f)
             standingTorsoLen = (standingTorsoLen * 0.99f + torsoLen2D * 0.01f).coerceIn(0.10f, 0.75f)
         }
 
         return belief
+    }
+
+    /**
+     * Evaluates posture evidence when only shoulders and nose are visible (`UPPER_ONLY`).
+     * Allows Qiyam/Ruku (upper torso/head orientation) and "low" (shoulders below calibrated
+     * standing hip line), separating Jalsa vs Sajda from head height relative to shoulders.
+     */
+    private fun evaluateUpperOnly(
+        shVis: Float,
+        lsVis: Float,
+        rsVis: Float,
+        noseVis: Float,
+        minVis: Float,
+        down2X: Float,
+        down2Y: Float,
+        right2X: Float,
+        right2Y: Float,
+    ) {
+        val shNX = avgVisibleCoord(normX, PoseIndex.LEFT_SHOULDER, PoseIndex.RIGHT_SHOULDER, 0, lsVis, rsVis, minVis)
+        val shNY = avgVisibleCoord(normX, PoseIndex.LEFT_SHOULDER, PoseIndex.RIGHT_SHOULDER, 1, lsVis, rsVis, minVis)
+        val noseNX = normX[PoseIndex.NOSE * 3]
+        val noseNY = normX[PoseIndex.NOSE * 3 + 1]
+
+        val shDown = 0.5f + (shNX - 0.5f) * down2X + (shNY - 0.5f) * down2Y
+        val noseDown = 0.5f + (noseNX - 0.5f) * down2X + (noseNY - 0.5f) * down2Y
+
+        // Head-to-shoulder vector in gravity-aligned frame (negative dy = head above shoulders)
+        val hDx = noseNX - shNX
+        val hDy = noseNY - shNY
+        val headAboveShoulder = shDown - noseDown
+        val headHoriz = abs(hDx * right2X + hDy * right2Y)
+        val headLen = sqrt(headAboveShoulder * headAboveShoulder + headHoriz * headHoriz).coerceAtLeast(1e-4f)
+        val upperInclDeg = acos((headAboveShoulder / headLen).coerceIn(-1f, 1f)) * radToDeg
+
+        val shouldersLow = shDown >= (standingHipY - 0.03f)
+        var lQiyam = 0.02f
+        var lRuku = 0.02f
+        var lSajda = 0.02f
+        var lJalsa = 0.02f
+
+        if (!shouldersLow) {
+            lQiyam = gaussian(upperInclDeg, 12f, 22f) * gaussian(shDown - standingShoulderY, 0f, 0.14f)
+            lRuku = gaussian(upperInclDeg, 82f, 24f) * gaussian(shDown - standingShoulderY, standingTorsoLen * 0.65f, 0.16f)
+        } else {
+            // Shoulders below standing hip line: Sajda when head is at/below shoulders, Jalsa when head is above shoulders
+            val headLowRelativeToShoulders = noseDown >= (shDown - 0.025f)
+            if (headLowRelativeToShoulders) {
+                lSajda = 0.85f
+                lJalsa = 0.08f
+            } else {
+                lJalsa = 0.82f * gaussian(upperInclDeg, 18f, 28f)
+                lSajda = 0.10f
+            }
+        }
+
+        val lTransition = 0.05f
+        val lUnknown = 0.06f
+        val sum = lQiyam + lRuku + lSajda + lJalsa + lTransition + lUnknown
+        if (!sum.isFinite() || sum <= 1e-6f) {
+            belief.reset()
+            belief.observedMask = PostureObservedMask.ALL
+            return
+        }
+        val inv = 1f / sum
+        val meanVis = ((shVis + noseVis) * 0.5f).coerceIn(0.4f, 0.90f)
+        belief.pQiyam = lQiyam * inv
+        belief.pRuku = lRuku * inv
+        belief.pSajda = lSajda * inv
+        belief.pJalsa = lJalsa * inv
+        belief.pTransition = lTransition * inv
+        belief.pUnknown = lUnknown * inv
+        belief.observedMask = PostureObservedMask.ALL
+        val topP = maxOf(belief.pQiyam, belief.pRuku, belief.pSajda, belief.pJalsa)
+        belief.confidence = (topP * meanVis * 0.88f).coerceIn(0f, 0.85f)
+        belief.reasonBits = EvidenceReason.CAMERA_UPPER_ONLY
+        belief.matSajdaNearActive = false
+        belief.matLuxRecovered = false
+        belief.matProximityFar = false
+        belief.matFloorCorroborated = false
+        belief.matPhoneCovered = false
+
+        lastTorsoInclinationDeg = upperInclDeg
+        lastHipDropNorm = if (shouldersLow) 0.90f else 0f
+        lastHeadBelowHip = shouldersLow && noseDown >= (shDown - 0.025f)
+        lastHipDown = null
+        lastTorsoLen2D = 0f
+        isCameraStandUpConfirmed = !shouldersLow && belief.pQiyam >= config.enterP && upperInclDeg < 28f
+    }
+
+    /**
+     * Computes a fast EMA of torso-scale-normalized body speed (torso-lengths/sec) from raw visible
+     * shoulder & hip midpoints so settling responds within ~150-300 ms regardless of camera distance
+     * (close-range vs far-range) without the ~1.5 s double-pole lag of One-Euro `normDx`. Zero allocs.
+     */
+    private fun updateBodyVelocityTorsoPerSec(
+        ls: Landmark,
+        rs: Landmark,
+        lh: Landmark,
+        rh: Landmark,
+        nose: Landmark,
+        minVis: Float,
+        dtSec: Float,
+    ): Float {
+        val lsOk = ls.visibility >= minVis && ls.x.isFinite() && ls.y.isFinite()
+        val rsOk = rs.visibility >= minVis && rs.x.isFinite() && rs.y.isFinite()
+        val lhOk = lh.visibility >= minVis && lh.x.isFinite() && lh.y.isFinite()
+        val rhOk = rh.visibility >= minVis && rh.x.isFinite() && rh.y.isFinite()
+        val hasSh = lsOk || rsOk
+        val hasHip = lhOk || rhOk
+
+        val shX = when {
+            lsOk && rsOk -> 0.5f * (ls.x + rs.x)
+            lsOk -> ls.x
+            rsOk -> rs.x
+            nose.visibility >= minVis && nose.x.isFinite() -> nose.x
+            else -> return 0f
+        }
+        val shY = when {
+            lsOk && rsOk -> 0.5f * (ls.y + rs.y)
+            lsOk -> ls.y
+            rsOk -> rs.y
+            nose.visibility >= minVis && nose.y.isFinite() -> nose.y
+            else -> return 0f
+        }
+        val hipX = when {
+            lhOk && rhOk -> 0.5f * (lh.x + rh.x)
+            lhOk -> lh.x
+            rhOk -> rh.x
+            else -> shX
+        }
+        val hipY = when {
+            lhOk && rhOk -> 0.5f * (lh.y + rh.y)
+            lhOk -> lh.y
+            rhOk -> rh.y
+            else -> shY
+        }
+
+        if (!hasSh && !hasHip) {
+            prevRawBodyInit = false
+            emaBodySpeedTorsoPerSec = 0f
+            return 0f
+        }
+        if (!prevRawBodyInit) {
+            prevRawBodyInit = true
+            prevRawShX = shX; prevRawShY = shY
+            prevRawHipX = hipX; prevRawHipY = hipY
+            prevRawHasHip = hasHip
+            emaBodySpeedTorsoPerSec = 0f
+            return 0f
+        }
+
+        val scale = maxOf(standingTorsoLen, lastTorsoLen2D, 0.15f)
+        val invDtScale = 1f / (dtSec.coerceAtLeast(0.01f) * scale)
+        val shDist = sqrt((shX - prevRawShX) * (shX - prevRawShX) + (shY - prevRawShY) * (shY - prevRawShY))
+        var speedSum = shDist * invDtScale
+        var count = 1
+        if (hasHip && prevRawHasHip) {
+            val hipDist = sqrt((hipX - prevRawHipX) * (hipX - prevRawHipX) + (hipY - prevRawHipY) * (hipY - prevRawHipY))
+            speedSum += hipDist * invDtScale
+            count += 1
+        }
+        prevRawShX = shX; prevRawShY = shY
+        prevRawHipX = hipX; prevRawHipY = hipY
+        prevRawHasHip = hasHip
+
+        val instSpeed = (speedSum / count.toFloat()).coerceIn(0f, 10f)
+        val ema = if (instSpeed.isFinite()) {
+            0.55f * instSpeed + 0.45f * emaBodySpeedTorsoPerSec
+        } else {
+            emaBodySpeedTorsoPerSec * 0.5f
+        }
+        emaBodySpeedTorsoPerSec = if (ema.isFinite()) ema else 0f
+        return emaBodySpeedTorsoPerSec
     }
 
     private fun filterLandmarkSet(
@@ -520,6 +833,7 @@ class CameraPoseEvidenceEvaluator(
     private fun resetAutoCalibAccumulators() {
         autoCalibHoldMs = 0L
         autoCalibHipSum = 0f
+        autoCalibShoulderSum = 0f
         autoCalibTorsoSum = 0f
         autoCalibCount = 0
         prevAutoCalibHipDown = Float.NaN
@@ -532,9 +846,13 @@ class CameraPoseEvidenceEvaluator(
             worldInit[i] = false
         }
         prevTimestampMs = Long.MIN_VALUE
+        firstSessionFrameMs = Long.MIN_VALUE
+        setupLowerOccludedStillMs = 0L
+        setupLowerOcclusionTipTriggered = false
         if (!keepCalibration) {
             hasStandingCalibration = false
             standingHipY = 0.50f
+            standingShoulderY = 0.28f
             standingTorsoLen = 0.22f
         }
         resetAutoCalibAccumulators()
@@ -546,11 +864,20 @@ class CameraPoseEvidenceEvaluator(
         lastHipDown = null
         lastTorsoLen2D = 0f
         isCameraStandUpConfirmed = false
+        lastOcclusionState = OcclusionState.LOST
+        lastBodySpeedNormPerSec = 0f
+        cameraStillDurationMs = 0L
+        prevRawBodyInit = false
+        prevRawHasHip = false
+        emaBodySpeedTorsoPerSec = 0f
         belief.reset()
     }
 
     companion object {
         private const val LANDMARK_COUNT: Int = 33
         private const val AUTO_CALIB_HOLD_MS: Long = 2_000L
+        private const val LOWER_OCCLUDED_AUTO_CALIB_HOLD_MS: Long = 800L
+        private const val SETUP_OCCLUSION_TIP_WINDOW_MS: Long = 5_000L
+        private const val SETUP_OCCLUSION_TIP_HOLD_MS: Long = 1_000L
     }
 }

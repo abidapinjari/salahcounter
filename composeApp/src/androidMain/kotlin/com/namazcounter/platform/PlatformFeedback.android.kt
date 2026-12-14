@@ -9,11 +9,12 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import com.namazcounter.domain.Posture
+import com.namazcounter.domain.TrackingMode
 
 /**
  * Android haptic & gentle audio feedback implementation.
- * Honors [PhoneFeedbackPreferences] (`VIBRATE_AND_CHIME`, `VIBRATE_ONLY`, `SILENT`) so
- * worshippers praying in congregation can mute audio tones or disable all cues cleanly.
+ * Honors [PhoneFeedbackPreferences] (`VIBRATE_AND_CHIME`, `VIBRATE_ONLY`, `SILENT`) and
+ * per-step [PhoneStepFeedbackPreferences] (`OFF`, `VIBRATE`, `SOUND_AND_VIBRATE`).
  */
 actual object PlatformFeedback {
     private var vibrator: Vibrator? = null
@@ -22,6 +23,7 @@ actual object PlatformFeedback {
     fun init(context: Context) {
         val appContext = context.applicationContext
         PhoneFeedbackPreferences.reloadFromStorage()
+        PhoneStepFeedbackPreferences.reloadFromStorage()
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
             vm?.defaultVibrator
@@ -43,6 +45,54 @@ actual object PlatformFeedback {
             Posture.SAJDA -> vibrateOneShot(durationMs = 65L, amplitude = 150)
             Posture.JALSA -> vibrateOneShot(durationMs = 35L, amplitude = 100)
             Posture.UNKNOWN -> Unit
+        }
+    }
+
+    actual fun stepRuku(trackingMode: TrackingMode) {
+        val stepMode = PhoneStepFeedbackPreferences.effectiveMode(trackingMode)
+        if (stepMode == StepFeedbackMode.OFF) return
+        val globalMode = PhoneFeedbackPreferences.current()
+        if (stepMode.allowsHaptics && globalMode.allowsHaptics) {
+            // Distinct crisp 45 ms pulse (< 120 ms)
+            vibrateOneShot(durationMs = 45L, amplitude = 135)
+        }
+        if (stepMode.allowsAudio && globalMode.allowsAudio) {
+            try {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 70)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    actual fun stepSajda(trackingMode: TrackingMode) {
+        val stepMode = PhoneStepFeedbackPreferences.effectiveMode(trackingMode)
+        if (stepMode == StepFeedbackMode.OFF) return
+        val globalMode = PhoneFeedbackPreferences.current()
+        if (stepMode.allowsHaptics && globalMode.allowsHaptics) {
+            // Distinct 75 ms deeper pulse (< 120 ms)
+            vibrateOneShot(durationMs = 75L, amplitude = 175)
+        }
+        if (stepMode.allowsAudio && globalMode.allowsAudio) {
+            try {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 85)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    actual fun stepRakatCounted(trackingMode: TrackingMode) {
+        val stepMode = PhoneStepFeedbackPreferences.effectiveMode(trackingMode)
+        if (stepMode == StepFeedbackMode.OFF) return
+        val globalMode = PhoneFeedbackPreferences.current()
+        if (stepMode.allowsHaptics && globalMode.allowsHaptics) {
+            // Crisp double tap totaling 110 ms (< 120 ms)
+            vibrateWaveform(
+                timings = longArrayOf(0L, 40L, 30L, 40L),
+                amplitudes = intArrayOf(0, 190, 0, 225),
+            )
+        }
+        if (stepMode.allowsAudio && globalMode.allowsAudio) {
+            try {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 110)
+            } catch (_: Throwable) {}
         }
     }
 
