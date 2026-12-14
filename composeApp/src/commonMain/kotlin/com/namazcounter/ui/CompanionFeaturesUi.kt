@@ -567,6 +567,9 @@ fun PhonePostSessionReviewModal(
     var corrections by remember(sessionId, initialCorrections) {
         mutableStateOf(initialCorrections)
     }
+    var promotedSahwIndices by remember(sessionId) {
+        mutableStateOf(emptySet<Int>())
+    }
 
     LaunchedEffect(autoScrollToTimeline, timelineEntries.size) {
         if (autoScrollToTimeline && timelineEntries.isNotEmpty()) {
@@ -574,7 +577,7 @@ fun PhonePostSessionReviewModal(
         }
     }
 
-    fun applyDelta(delta: Int) {
+    fun applyDelta(delta: Int, reason: String = "phone_post_session_review") {
         val next = (adjustedRakats + delta).coerceIn(0, 20)
         if (next == adjustedRakats) return
         val ev = CorrectionEvent(
@@ -584,7 +587,7 @@ fun PhonePostSessionReviewModal(
             deltaRakats = next - adjustedRakats,
             previousCompleted = adjustedRakats,
             newCompleted = next,
-            reason = "phone_post_session_review",
+            reason = reason,
         )
         adjustedRakats = next
         corrections = corrections + ev
@@ -780,6 +783,29 @@ fun PhonePostSessionReviewModal(
                                         fontSize = 11.sp,
                                         color = accent,
                                         lineHeight = 14.sp,
+                                    )
+                                }
+                            }
+                            if (entry.kind == SessionReviewTimelineKind.SAJDA_SAHW && idx !in promotedSahwIndices) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("review_sahw_add_rakat_$idx")
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
+                                        .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            promotedSahwIndices = promotedSahwIndices + idx
+                                            applyDelta(+1, reason = "sahw_promoted_to_rakat")
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.reviewSahwAddAsRakat,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppTheme.ElectricBlueTop,
                                     )
                                 }
                             }

@@ -1556,12 +1556,16 @@ private fun SessionScreen(
                 if (loadedTempo.isNotBlank()) {
                     loadTempoModel(loadedTempo)
                 }
+                setTargetRakats(session.state.value.counter.target)
                 val currentCompleted = session.state.value.counter.completed
                 if (currentCompleted > 0) {
-                    setCompletedRakats(currentCompleted)
+                    resetCycleForNewStart(currentCompleted)
                 }
             }
         )
+    }
+    LaunchedEffect(c.target, fusionHost) {
+        fusionHost.withEngine { it.setTargetRakats(c.target) }
     }
     val v3PocketDetector = remember(session, trackingMode) { PocketEnclosureDetector() }
     var fusionStatus by remember(session, trackingMode) { mutableStateOf<FusionStatus?>(null) }
@@ -1836,6 +1840,9 @@ private fun SessionScreen(
                     )
                 }
                 is SessionEvent.SajdaSahwDetected -> {
+                    if (trackingMode == TrackingMode.PRAYER_MAT) {
+                        hasReviewAttentionEvents = true
+                    }
                     val ts = event.nowMs.takeIf { it > 0L } ?: currentTimeMillis()
                     reviewTimelineEntries = reviewTimelineEntries + SessionReviewTimelineEntry(
                         title = s.sajdaSahwLabel,
@@ -2028,7 +2035,7 @@ private fun SessionScreen(
             fusionStatus = fs
             if (fs.tempoUpdated) {
                 val encodedTempo = fusionHost.withEngine { it.encodeTempoModel() }
-                FusionPreferences.saveTempoModelEncoded(trackingMode, encodedTempo)
+                FusionPreferences.saveTempoModelEncoded(fs.mode, encodedTempo)
             }
             val projected = projectFusionToSensorStatus(fs)
             if (shouldEmitSensorStatus(sensorStatus, projected, showSensorDebug, pocketShieldActive)) {
@@ -2325,7 +2332,7 @@ private fun SessionScreen(
                                 fusionStatus = fs
                                 if (fs.tempoUpdated) {
                                     val encodedTempo = fusionHost.withEngine { it.encodeTempoModel() }
-                                    FusionPreferences.saveTempoModelEncoded(trackingMode, encodedTempo)
+                                    FusionPreferences.saveTempoModelEncoded(fs.mode, encodedTempo)
                                 }
                                 session.onFusionResult(fs)
                             }
@@ -3173,7 +3180,11 @@ private fun SessionScreen(
                                 liveCorrectionEvents = emptyList()
                                 hasPerformedProgress = false
                                 session.reset()
-                                fusionHost.withEngine { it.reset(keepCalibration = true) }
+                                fusionHost.withEngine {
+                                    it.reset(keepCalibration = true)
+                                    it.setTargetRakats(session.state.value.counter.target)
+                                    it.resetCycleForNewStart(0)
+                                }
                             }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
@@ -3372,9 +3383,8 @@ private fun SessionScreen(
                                 }
                                 fusionHost.withEngine {
                                     it.reset(keepCalibration = true)
-                                    if (activeMasbuqOffset > 0) {
-                                        it.setCompletedRakats(activeMasbuqOffset)
-                                    }
+                                    it.setTargetRakats(session.state.value.counter.target)
+                                    it.resetCycleForNewStart(activeMasbuqOffset)
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -3864,7 +3874,8 @@ private fun SessionScreen(
                         FusionPreferences.saveEngineVersion(next)
                         fusionHost.withEngine {
                             it.reset(keepCalibration = true)
-                            it.setCompletedRakats(session.state.value.counter.completed)
+                            it.setTargetRakats(session.state.value.counter.target)
+                            it.resetCycleForNewStart(session.state.value.counter.completed)
                         }
                         sensorClassifier.reset()
                         debugLogs = debugLogBuffer.add("ENGINE", "Switched to ${next.name}", currentTimeMillis())

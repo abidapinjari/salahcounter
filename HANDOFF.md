@@ -1063,6 +1063,25 @@
     - `./gradlew :app:assembleRelease -PbundleModel=true`: **PASSED** (R8 + `lintVitalRelease` + resource shrinking).
     - `./gradlew :composeApp:compileKotlinIosSimulatorArm64`: **PASSED**.
     - Invariant audit: `PURE_STDLIB_OK`, `ZERO_BANG_BANG_OK`, `MERGED_RELEASE_MANIFEST_CLEAN_OK` (`INTERNET`/`ACCESS_NETWORK_STATE`/`HIGH_SAMPLING_RATE_SENSORS`/`datatransport` absent), `:wearApp` untouched.
+- **2026-12-14 (Detection V3: Sahw gating, tempo outliers, manual adjust)**:
+  - **Sajda Sahw Target Gating (`PrayerStateMachine.kt`, `FusionEngine.kt`, `App.kt`, `FusionUiComponents.kt`, `Localization.kt`, `Locale*.kt`)**:
+    - Added `FusionEngine.setTargetRakats(target)` → `PrayerStateMachine.targetRakats` and wired it from `App.kt` on session creation, `LaunchedEffect(c.target, fusionHost)`, Taraweeh next set, Reset, and debug engine switch.
+    - Added `UncertainRakatReason.STAND_UP_NOT_OBSERVED` (`1 shl 8`, `"Standing up not seen — check count"` localized across `EN`/`UR`/`HI`/`AR`). In `TASHAHHUD`, a sajda pair without observed stand-up emits `UNCERTAIN_RAKAT(STAND_UP_NOT_OBSERVED)` (0 counted, 0 Sahw) whenever `targetRakats > 0 && completedRakats < targetRakats`, and emits `SAJDA_SAHW_DETECTED` once `completedRakats >= targetRakats`.
+  - **Prayer Mat Sajda Sahw + Review Promotion (`PrayerStateMachine.kt`, `CompanionFeaturesUi.kt`, `App.kt`)**:
+    - In Prayer Mat mode, after reaching `targetRakats`, the first corroborated extra sajda pair is classified as `SAJDA_SAHW_DETECTED` (`matSahwConsumed = true`, 0 extra rakats, no `TempoModel` update), while subsequent pairs count normally (triggering target overshoot for a following Sunnah).
+    - Added an accessible `>= 48.dp` one-tap `"+1 if this was a rakat"` button (`review_sahw_add_rakat_<idx>`, localized in all 4 languages) on `SAJDA_SAHW` timeline entries in `PhonePostSessionReviewModal` and auto-scrolled review on mat Sahw events.
+  - **`TempoModel` Outlier Clamping & Per-Mode Isolation (`TempoModel.kt`, `PrayerStateMachine.kt`, `App.kt`)**:
+    - Clamped incoming `TempoModel.pushSample` observations to `[max(physioFloor, 0.5 * median), 2.5 * median]` once `counts[slot] >= 3` while preserving exact ring round-tripping in `loadFromString` (no spurious `version` bump) and guarding `recordHighConfidenceRakat` strictly by `conf == CounterConfidence.HIGH && !cycleBridgedOcclusion`.
+    - Saved per-mode tempo strings under `fs.mode` in `App.kt` so mode transitions cannot cross-overwrite saved models.
+  - **Non-Destructive Mid-Rakat Manual Adjustment (`PrayerStateMachine.kt`, `FusionEngine.kt`, `App.kt`)**:
+    - Changed `setCompletedRakats(count)` to update only `completedRakats` (and reset `matSahwConsumed` if `< targetRakats`) without disturbing in-progress phase, cycle flags, or candidate timers; added `resetCycleForNewStart(completedCount)` for Masbuq `startFrom`, Taraweeh next set, Reset, and engine switch.
+  - **Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **269 / 269 tests PASSED (`0` failures, `0` errors, `0` skipped)**: `:shared:core-detection:jvmTest` **47/47**, `:shared:core-prayer:jvmTest` **67/67** (+6 new tests covering Sahw target gating, mat Sahw + Sunnah overshoot, `TempoModel` outlier clamping, mid-Ruku `+1`, per-mode configure/reload isolation, and combined close-range 3-rakat Witr with 2 s Jalsa bystander occlusion + end Sahw), `:shared:core-data:testAndroidHostTest` **20/20**, `:composeApp:testAndroidHostTest` **101/101** (+1 `FusionPreferences` per-mode tempo isolation & 4-locale parity test), `:tools:replay:test` **13/13**, `:wearApp:testDebugUnitTest` **21/21**.
+    - `./gradlew :shared:core-detection:jvmTest :shared:core-prayer:jvmTest :tools:replay:test`: **PASSED**.
+    - `./gradlew test`: **PASSED**.
+    - `./gradlew :app:assembleRelease -PbundleModel=true`: **PASSED**.
+    - `./gradlew :composeApp:compileKotlinIosSimulatorArm64`: **PASSED**.
+    - Invariant audit: `PURE_STDLIB_OK`, `ZERO_BANG_BANG_OK`, `MERGED_RELEASE_MANIFEST_CLEAN_OK`, `:wearApp` untouched.
 
 
 

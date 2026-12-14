@@ -55,8 +55,10 @@ object UncertainRakatReason {
     const val RUKU_NOT_OBSERVED: Int = 1 shl 5
     const val BRIDGED_OCCLUSION: Int = 1 shl 6
     const val OCCLUDED: Int = 1 shl 7
+    const val STAND_UP_NOT_OBSERVED: Int = 1 shl 8
 
     fun describe(bits: Int): String = when {
+        (bits and STAND_UP_NOT_OBSERVED) != 0 -> "Standing up not seen — check count"
         (bits and OCCLUDED) != 0 -> "View blocked — check count"
         (bits and BRIDGED_OCCLUSION) != 0 -> "Bridged brief camera occlusion"
         (bits and RUKU_NOT_OBSERVED) != 0 -> "Ruku not observed before prostrations"
@@ -159,6 +161,8 @@ class PrayerStateMachine(
         private set
     var completedRakats: Int = 0
         private set
+    var targetRakats: Int = 0
+        private set
     var sajdaSahwCount: Int = 0
         private set
     var sessionStopped: Boolean = false
@@ -169,6 +173,8 @@ class PrayerStateMachine(
         private set
     var rejectedTransitionsCount: Int = 0
         private set
+
+    private var matSahwConsumed: Boolean = false
 
     private var prevTimestampMs: Long = Long.MIN_VALUE
     private var stateEnteredMs: Long = 0L
@@ -417,16 +423,46 @@ class PrayerStateMachine(
         resetCandidateTimers()
     }
 
-    /** Synchronizes completed rakats after manual UI +1/-1 or Masbuq startFrom adjustment. */
-    fun setCompletedRakats(count: Int) {
-        completedRakats = count.coerceAtLeast(0)
-        resetCycleFlags()
-        if (currentState != PrayerPhaseState.IDLE && currentState != PrayerPhaseState.QIYAM) {
-            currentState = PrayerPhaseState.IDLE
+    /** Configures the active prayer's target rakat count (0 = unspecified) used to gate Sajda Sahw. */
+    fun setTargetRakats(target: Int) {
+        val clamped = target.coerceAtLeast(0)
+        targetRakats = clamped
+        if (clamped <= 0 || completedRakats < clamped) {
+            matSahwConsumed = false
         }
+    }
+
+    /**
+     * Synchronizes [completedRakats] after a mid-session manual `+1`/`-1` or review edit WITHOUT
+     * disturbing the in-progress rakat phase, cycle flags, or candidate hysteresis timers.
+     * For session start, Masbuq `startFrom`, Taraweeh next set, or Reset, use [resetCycleForNewStart].
+     */
+    fun setCompletedRakats(count: Int) {
+        val clamped = count.coerceAtLeast(0)
+        completedRakats = clamped
+        if (targetRakats <= 0 || clamped < targetRakats) {
+            matSahwConsumed = false
+        }
+        output.completedRakats = clamped
+    }
+
+    /**
+     * Resets all in-progress cycle state and sets [completedRakats] to [completedCount].
+     * Intended for session start, Masbuq `startFrom`, Taraweeh next set, and explicit Reset.
+     */
+    fun resetCycleForNewStart(completedCount: Int = 0) {
+        val clamped = completedCount.coerceAtLeast(0)
+        completedRakats = clamped
+        currentState = PrayerPhaseState.IDLE
+        inTransition = false
+        if (targetRakats <= 0 || clamped < targetRakats) {
+            matSahwConsumed = false
+        }
+        resetCycleFlags()
         resetSahwTracker()
         clearOcclusionTracking()
         resetCandidateTimers()
+        output.completedRakats = clamped
     }
 
     private fun stepPrayerMat(nowMs: Long, dtMs: Long, belief: PostureBelief) {
@@ -1032,8 +1068,19 @@ class PrayerStateMachine(
                     sahwRiseCueMs = 0L
                 }
                 if (jalsaReady && sahwRiseCueMs >= config.riseMinMs) {
-                    sajdaSahwCount += 1
-                    output.eventType = FusionEventType.SAJDA_SAHW_DETECTED
+                    if (targetRakats > 0 && completedRakats < targetRakats) {
+                        // Before reaching targetRakats, two sajdas from TASHAHHUD with no observed
+                        // stand-up are likely a missed Qiyam transition after Jalsat al-Istiraha or
+                        // middle Tashahhud — surface UNCERTAIN_RAKAT rather than silently swallowing it as Sahw.
+                        lastConfidence = CounterConfidence.UNCERTAIN
+                        output.eventType = FusionEventType.UNCERTAIN_RAKAT
+                        output.rakatScore = 0f
+                        output.rakatConfidence = CounterConfidence.UNCERTAIN
+                        output.uncertainReasonBits = UncertainRakatReason.STAND_UP_NOT_OBSERVED
+                    } else {
+                        sajdaSahwCount += 1
+                        output.eventType = FusionEventType.SAJDA_SAHW_DETECTED
+                    }
                     resetSahwTracker()
                     jalsaCandMs = 0L
                 }
@@ -1276,6 +1323,20 @@ class PrayerStateMachine(
         output.rakatScore = score
 
         if (score >= config.rakatScoreCount) {
+            // In Prayer Mat mode, once completedRakats >= targetRakats, classify the first valid
+            // extra sajda pair as Sajda Sahw (0 extra rakats, no TempoModel update); subsequent
+            // pairs count normally so a following Sunnah prayer still counts.
+            if (isMatMode && targetRakats > 0 && completedRakats >= targetRakats && !matSahwConsumed) {
+                matSahwConsumed = true
+                sajdaSahwCount += 1
+                lastRakatCountedMs = nowMs
+                output.eventType = FusionEventType.SAJDA_SAHW_DETECTED
+                output.rakatConfidence = CounterConfidence.HIGH
+                output.rakatWithoutRuku = false
+                output.isBridgedOcclusion = false
+                return
+            }
+
             // Bridged occlusion rakats are strictly capped at CounterConfidence.MEDIUM
             val conf = when {
                 cycleBridgedOcclusion -> CounterConfidence.MEDIUM
@@ -1285,7 +1346,7 @@ class PrayerStateMachine(
             completedRakats += 1
             lastRakatCountedMs = nowMs
             lastConfidence = conf
-            if (conf == CounterConfidence.HIGH) {
+            if (conf == CounterConfidence.HIGH && !cycleBridgedOcclusion) {
                 tempoModel.recordHighConfidenceRakat(
                     qiyamMs = cycleQiyamMs,
                     rukuMs = cycleRukuMs,
@@ -1535,6 +1596,7 @@ class PrayerStateMachine(
         inTransition = false
         completedRakats = 0
         sajdaSahwCount = 0
+        matSahwConsumed = false
         sessionStopped = false
         if (!keepTempoModel) {
             tempoModel.reset()

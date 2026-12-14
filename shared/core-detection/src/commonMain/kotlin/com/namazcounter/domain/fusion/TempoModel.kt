@@ -126,11 +126,20 @@ class TempoModel(
         version += 1
     }
 
-    private fun pushSample(slot: TempoSlot, valueMs: Long) {
+    private fun pushSample(slot: TempoSlot, valueMs: Long, applyOutlierClamp: Boolean = true) {
         val idx = slot.index
+        val floor = physioFloor(slot)
+        val sanitized = if (applyOutlierClamp && counts[idx] >= OUTLIER_CLAMP_MIN_SAMPLES) {
+            val med = medians[idx]
+            val low = maxOf(floor, (med * OUTLIER_LOW_RATIO).toLong())
+            val high = maxOf(low, (med * OUTLIER_HIGH_RATIO).toLong())
+            valueMs.coerceIn(low, high)
+        } else {
+            valueMs.coerceAtLeast(floor)
+        }
         val ring = rings[idx]
         val head = heads[idx]
-        ring[head] = valueMs
+        ring[head] = sanitized
         heads[idx] = (head + 1) % WINDOW_SIZE
         val count = (counts[idx] + 1).coerceAtMost(WINDOW_SIZE)
         counts[idx] = count
@@ -160,8 +169,7 @@ class TempoModel(
         }
     }
 
-    /** Resets all learned history back to population defaults. */
-    fun reset() {
+    private fun clearBuffersInternal() {
         for (i in 0 until TempoSlot.SLOT_COUNT) {
             counts[i] = 0
             heads[i] = 0
@@ -170,6 +178,11 @@ class TempoModel(
             for (j in 0 until WINDOW_SIZE) ring[j] = 0L
         }
         completedHighRakats = 0
+    }
+
+    /** Resets all learned history back to population defaults. */
+    fun reset() {
+        clearBuffersInternal()
         version += 1
     }
 
@@ -209,7 +222,7 @@ class TempoModel(
 
     /** Loads previously encoded tempo history from [raw]. Invalid strings leave defaults intact. */
     fun loadFromString(raw: String?) {
-        reset()
+        clearBuffersInternal()
         if (raw.isNullOrBlank()) return
         val parts = raw.split('|')
         if (parts.size < 2 || parts[0] != "v1") return
@@ -223,7 +236,7 @@ class TempoModel(
             for (nStr in nums) {
                 val v = nStr.toLongOrNull() ?: continue
                 if (v in 150L..900_000L) {
-                    pushSample(slot, v)
+                    pushSample(slot, v, applyOutlierClamp = false)
                 }
             }
         }
@@ -233,6 +246,9 @@ class TempoModel(
     companion object {
         const val WINDOW_SIZE: Int = 8
         const val FAST_BOUND_RATIO: Float = 0.35f
+        const val OUTLIER_CLAMP_MIN_SAMPLES: Int = 3
+        const val OUTLIER_LOW_RATIO: Float = 0.5f
+        const val OUTLIER_HIGH_RATIO: Float = 2.5f
         const val MIN_RAKAT_FLOOR_MS: Long = 4_000L
         const val MIN_MAT_PAIR_SPAN_FLOOR_MS: Long = 1_800L
         const val MIN_SLOW_BOUND_MS: Long = 120_000L

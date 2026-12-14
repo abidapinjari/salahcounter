@@ -1342,4 +1342,126 @@ class FusionScenarioAcceptanceTest {
             "Expected positive ~55 deg flexion from sajdaQuat hinge fallback, got ${angles.flexionDeg}",
         )
     }
+
+    // Combined scenario: Witr 3-rakat at close-range camera + 2 s bystander pass during Jalsa of Rakat 2 + Sahw at end
+    @Test
+    fun scenario_combinedWitrCloseRangeCameraWithJalsaBystanderOcclusionAndEndSahw() {
+        val tracker = WorshipperTracker()
+        val guard = CameraContextGuard()
+        val engine = FusionEngine(TrackingMode.CAMERA)
+        engine.setTargetRakats(3)
+        var tsMs = 1_000L
+        val stepMs = 50L
+        var bridgedCount = 0
+        val bridgedConfidences = mutableListOf<CounterConfidence>()
+        var sahwEvents = 0
+        var uncertainEvents = 0
+
+        fun recordOutput(out: StateMachineStepOutput) {
+            when (out.eventType) {
+                FusionEventType.RAKAT_COUNTED -> {
+                    if (out.isBridgedOcclusion) {
+                        bridgedCount++
+                        bridgedConfidences.add(out.rakatConfidence)
+                    }
+                }
+                FusionEventType.SAJDA_SAHW_DETECTED -> sahwEvents++
+                FusionEventType.UNCERTAIN_RAKAT -> uncertainEvents++
+                else -> Unit
+            }
+        }
+
+        fun feedWitr(posture: String, durationMs: Long) {
+            val frames = (durationMs / stepMs).toInt().coerceAtLeast(1)
+            val ankles = posture == "QIYAM" || posture == "ITIDAL"
+            val knees = ankles
+            val torso = when (posture) {
+                "QIYAM", "ITIDAL" -> 0.50f
+                "RUKU" -> 0.45f
+                "SAJDA" -> 0.46f
+                else -> 0.62f
+            }
+            val hipY = when (posture) {
+                "QIYAM", "ITIDAL" -> 0.54f
+                "RUKU" -> 0.56f
+                "SAJDA" -> 0.78f
+                else -> 0.76f
+            }
+            repeat(frames) {
+                val pose = buildCloseRangePose(
+                    posture = posture,
+                    tsMs = tsMs,
+                    torsoLen = torso,
+                    hipY = hipY,
+                    anklesVisible = ankles,
+                    kneesVisible = knees,
+                    centerX = 0.50f,
+                )
+                val tr = tracker.update(listOf(pose), tsMs)
+                val target = tr.lockedFrame
+                val gs = guard.onPoseFrame(target, tsMs, isLockedTarget = tr.lockedTrackId != null && target != null)
+                assertEquals(CameraGuardReason.CLEAR, gs.reason, "Close-range Witr $posture must stay CLEAR (t=$tsMs)")
+                if (target != null) {
+                    val out = engine.stepCameraPose(target, cameraGuardBlocked = false)
+                    recordOutput(out)
+                }
+                tsMs += stepMs
+            }
+        }
+
+        // Initial standing settle (2.5 s -> auto-locks & auto-calibrates standingHipY)
+        feedWitr("QIYAM", 2_500L)
+        assertTrue(engine.cameraEvidence.hasStandingCalibration)
+
+        // Rakat 1 (normal close-range) -> teaches TempoModel JALSA ~ 2.0 s -> bridge max = 3.0 s
+        feedWitr("QIYAM", 6_000L)
+        feedWitr("RUKU", 3_000L)
+        feedWitr("ITIDAL", 2_000L)
+        feedWitr("SAJDA", 3_000L)
+        feedWitr("JALSA", 2_000L)
+        feedWitr("SAJDA", 3_000L)
+        feedWitr("QIYAM", 1_500L)
+        assertEquals(1, engine.stateMachine.completedRakats, "Rakat 1 must count cleanly")
+
+        // Rakat 2 with a 2.0 s bystander occlusion pass during Jalsa -> bridged cleanly as MEDIUM
+        feedWitr("QIYAM", 5_000L)
+        feedWitr("RUKU", 3_000L)
+        feedWitr("ITIDAL", 2_000L)
+        feedWitr("SAJDA", 3_000L)
+        val occFrames = (2_000L / stepMs).toInt()
+        repeat(occFrames) {
+            // Bystander blocks worshipper while WorshipperTracker holds target memory
+            val tr = tracker.update(emptyList(), tsMs)
+            val out = engine.stepCameraTargetOccluded(tsMs, targetMemoryActive = tr.lockedTrackId != null)
+            recordOutput(out)
+            tsMs += stepMs
+        }
+        // Worshipper reappears in Sajda 2, then sits in middle Tashahhud
+        feedWitr("SAJDA", 3_000L)
+        feedWitr("JALSA", 6_000L)
+        assertEquals(2, engine.stateMachine.completedRakats, "Rakat 2 with 2s Jalsa occlusion must bridge and count")
+
+        // Rakat 3 (normal close-range) -> enters final Tashahhud at 3 of 3
+        feedWitr("QIYAM", 6_000L)
+        feedWitr("RUKU", 3_000L)
+        feedWitr("ITIDAL", 2_000L)
+        feedWitr("SAJDA", 3_000L)
+        feedWitr("JALSA", 2_000L)
+        feedWitr("SAJDA", 3_000L)
+        feedWitr("JALSA", 5_000L)
+        assertEquals(3, engine.stateMachine.completedRakats, "Rakat 3 must complete at 3 of 3")
+        assertEquals(PrayerPhaseState.TASHAHHUD, engine.stateMachine.currentState)
+
+        // Sajda Sahw at the end (2 prostrations from final Tashahhud without standing up)
+        feedWitr("SAJDA", 2_600L)
+        feedWitr("JALSA", 2_000L)
+        feedWitr("SAJDA", 2_600L)
+        feedWitr("JALSA", 4_000L)
+
+        assertEquals(3, engine.stateMachine.completedRakats, "Combined Witr must finish with exactly 3 counted rakats")
+        assertEquals(1, bridgedCount, "Exactly 1 rakat (Rakat 2) must be bridged")
+        assertEquals(listOf(CounterConfidence.MEDIUM), bridgedConfidences, "Bridged Rakat 2 must be capped at MEDIUM")
+        assertEquals(1, sahwEvents, "End Sajda Sahw must emit SAJDA_SAHW_DETECTED once")
+        assertEquals(0, uncertainEvents, "Combined Witr must emit 0 uncertain events")
+    }
 }

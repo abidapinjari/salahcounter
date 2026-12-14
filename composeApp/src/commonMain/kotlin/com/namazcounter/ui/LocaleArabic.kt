@@ -459,4 +459,6 @@ object ArabicStrings : AppStrings {
     override val reviewMissedSujoodLabel = "تم رصد سجدة واحدة فقط — راجع العدد"
     override val fusionUncertainContaminated = "اضطراب في الحركة — راجع العدد"
     override val fusionUncertainLowScore = "وضعية غير مؤكدة — راجع العدد"
+    override val fusionUncertainStandUpNotObserved = "لم يُرصد القيام — راجع العدد"
+    override val reviewSahwAddAsRakat = "+1 إذا كانت هذه ركعة"
 }

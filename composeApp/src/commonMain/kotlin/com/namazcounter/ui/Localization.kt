@@ -542,6 +542,8 @@ interface AppStrings {
     val reviewMissedSujoodLabel: String
     val fusionUncertainContaminated: String
     val fusionUncertainLowScore: String
+    val fusionUncertainStandUpNotObserved: String
+    val reviewSahwAddAsRakat: String
 }
 
 /**

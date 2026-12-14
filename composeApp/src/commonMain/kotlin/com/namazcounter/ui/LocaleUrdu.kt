@@ -459,4 +459,6 @@ object UrduStrings : AppStrings {
     override val reviewMissedSujoodLabel = "صرف ایک سجدہ محسوس ہوا — گنتی چیک کریں"
     override val fusionUncertainContaminated = "حرکت میں خلل — گنتی چیک کریں"
     override val fusionUncertainLowScore = "غیر یقینی حالت — گنتی چیک کریں"
+    override val fusionUncertainStandUpNotObserved = "کھڑا ہونا نظر نہیں آیا — گنتی چیک کریں"
+    override val reviewSahwAddAsRakat = "اگر یہ رکعت تھی تو +1"
 }

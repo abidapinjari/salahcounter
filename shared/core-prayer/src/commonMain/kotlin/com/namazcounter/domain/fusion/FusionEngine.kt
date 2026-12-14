@@ -457,8 +457,16 @@ class FusionEngine(
         stateMachine.stopSession()
     }
 
+    fun setTargetRakats(target: Int) {
+        stateMachine.setTargetRakats(target)
+    }
+
     fun setCompletedRakats(count: Int) {
         stateMachine.setCompletedRakats(count)
+    }
+
+    fun resetCycleForNewStart(completedCount: Int = 0) {
+        stateMachine.resetCycleForNewStart(completedCount)
     }
 
     /** Captures an immutable [FusionStatus] snapshot (call at UI throttle rate ~10 Hz or on discrete events). */

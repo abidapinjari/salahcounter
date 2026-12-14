@@ -144,6 +144,7 @@ fun localizedActivityHoldReason(status: FusionStatus?, strings: AppStrings): Str
  * uncertain or bridged rakat surfaces a clear reason rather than failing silently.
  */
 fun localizedUncertainReason(bits: Int, strings: AppStrings): String? = when {
+    (bits and UncertainRakatReason.STAND_UP_NOT_OBSERVED) != 0 -> strings.fusionUncertainStandUpNotObserved
     (bits and UncertainRakatReason.OCCLUDED) != 0 -> strings.fusionUncertainOccluded
     (bits and UncertainRakatReason.BRIDGED_OCCLUSION) != 0 -> strings.fusionBridgedOcclusionLabel
     (bits and UncertainRakatReason.RUKU_NOT_OBSERVED) != 0 -> strings.fusionUncertainRukuNotObserved

@@ -9,6 +9,7 @@ import com.namazcounter.domain.PoseIndex
 import com.namazcounter.domain.RakatCounter
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.WorshipperTracker
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -476,6 +477,344 @@ class ProductionAccuracyV3Test {
         val recovered = engine.selfCheckAndRecover()
         assertFalse(recovered, "Healthy engine should report no recovery needed")
         assertEquals(2, engine.stateMachine.completedRakats)
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. Review Fix 1: Sajda Sahw gated by targetRakats (camera + chest missed stand-up vs real Sahw)
+    // -------------------------------------------------------------------------
+    @Test
+    fun sajdaSahwGatedByTargetRakatsPreventsSilentRakatLoss() {
+        // 12a. Camera 4-rakat prayer: Rakats 1-2 normal -> middle TASHAHHUD; Rakats 3-4 have seated hip height
+        //      (stand-up missed) -> 2 counted + 2 UNCERTAIN_RAKAT(STAND_UP_NOT_OBSERVED) + 0 Sahw.
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 9912L)
+            val engine = FusionEngine(TrackingMode.CAMERA)
+            engine.setTargetRakats(4)
+            var tMs = 1_000L
+            val dtMs = 66L
+            var standUpUncertainCount = 0
+            var sahwCount = 0
+
+            fun feedCam(posture: String, durMs: Long) {
+                val steps = (durMs / dtMs).toInt().coerceAtLeast(1)
+                repeat(steps) {
+                    val out = engine.stepCameraPose(gen.buildCameraPoseFrame(posture, tMs), 0f, 9.81f, 0f)
+                    if (out.eventType == FusionEventType.UNCERTAIN_RAKAT &&
+                        (out.uncertainReasonBits and UncertainRakatReason.STAND_UP_NOT_OBSERVED) != 0
+                    ) {
+                        standUpUncertainCount++
+                    }
+                    if (out.eventType == FusionEventType.SAJDA_SAHW_DETECTED) {
+                        sahwCount++
+                    }
+                    tMs += dtMs
+                }
+            }
+
+            // Rakats 1-2 normal, ending in middle Tashahhud
+            for (r in 1..2) {
+                feedCam("QIYAM", 4_000L)
+                feedCam("RUKU", 2_200L)
+                feedCam("ITIDAL", 1_400L)
+                feedCam("SAJDA", 2_500L)
+                feedCam("JALSA", 1_600L)
+                feedCam("SAJDA", 2_500L)
+                feedCam(if (r == 2) "JALSA" else "QIYAM", 3_000L)
+            }
+            assertEquals(2, engine.stateMachine.completedRakats)
+            assertEquals(PrayerPhaseState.TASHAHHUD, engine.stateMachine.currentState)
+
+            // Rakats 3-4: hip remains at seated height (never stands up to QIYAM)
+            repeat(2) {
+                feedCam("JALSA", 3_000L)
+                feedCam("SAJDA", 2_500L)
+                feedCam("JALSA", 1_800L)
+                feedCam("SAJDA", 2_500L)
+                feedCam("JALSA", 3_000L)
+            }
+
+            assertEquals(2, engine.stateMachine.completedRakats, "Camera missed stand-up must not fabricate rakats")
+            assertEquals(2, standUpUncertainCount, "Camera missed stand-up on Rakats 3-4 must emit 2 STAND_UP_NOT_OBSERVED uncertain events")
+            assertEquals(0, sahwCount, "Camera missed stand-up before targetRakats must emit 0 Sahw events")
+        }
+
+        // 12b. Chest pocket 4-rakat prayer: height stuck at -0.45 m after middle Tashahhud -> 2 counted + 2 UNCERTAIN + 0 Sahw
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 9913L)
+            val engine = FusionEngine(TrackingMode.POCKET_CHEST)
+            engine.setTargetRakats(4)
+            var standUpUncertainCount = 0
+            var sahwCount = 0
+
+            val wps = gen.buildPrayerWaypoints(
+                mode = TrackingMode.POCKET_CHEST,
+                rakats = 2,
+                rakatDurationSec = 28,
+                finalTashahhudSec = 4,
+            ).toMutableList()
+            // Rakats 3-4 with drifted height stuck at -0.45 m (never recovers above standUpMinHeightM = -0.35 m)
+            repeat(2) {
+                wps += SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 6f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 600L)
+                wps += SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 122f, heightM = -0.95f, holdMs = 2_600L, transitionMs = 800L)
+                wps += SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 8f, heightM = -0.45f, holdMs = 1_800L, transitionMs = 800L)
+                wps += SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 122f, heightM = -0.95f, holdMs = 2_600L, transitionMs = 800L)
+                wps += SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 8f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 800L)
+            }
+
+            gen.streamWaypoints(TrackingMode.POCKET_CHEST, wps, engine) { out ->
+                if (out.eventType == FusionEventType.UNCERTAIN_RAKAT &&
+                    (out.uncertainReasonBits and UncertainRakatReason.STAND_UP_NOT_OBSERVED) != 0
+                ) {
+                    standUpUncertainCount++
+                }
+                if (out.eventType == FusionEventType.SAJDA_SAHW_DETECTED) {
+                    sahwCount++
+                }
+            }
+            assertEquals(2, engine.stateMachine.completedRakats, "Chest missed stand-up must keep count at 2")
+            assertEquals(2, standUpUncertainCount, "Chest height-drift missed stand-up on Rakats 3-4 must emit 2 STAND_UP_NOT_OBSERVED events")
+            assertEquals(0, sahwCount, "Chest missed stand-up before targetRakats must emit 0 Sahw events")
+        }
+
+        // 12c. Real Sajda Sahw after Rakat 4 of 4 -> 4 counted + 1 SAJDA_SAHW_DETECTED + 0 uncertain
+        run {
+            val gen = SyntheticPrayerGenerator(seed = 9914L)
+            val engine = FusionEngine(TrackingMode.POCKET_CHEST)
+            engine.setTargetRakats(4)
+            var standUpUncertainCount = 0
+            var sahwCount = 0
+
+            val wps = gen.buildPrayerWaypoints(
+                mode = TrackingMode.POCKET_CHEST,
+                rakats = 4,
+                rakatDurationSec = 26,
+                finalTashahhudSec = 4,
+            ).toMutableList()
+            wps += gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_500L, transitionMs = 800L)
+            wps += gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 1_800L, transitionMs = 800L)
+            wps += gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_500L, transitionMs = 800L)
+            wps += gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 3_500L, transitionMs = 800L)
+
+            gen.streamWaypoints(TrackingMode.POCKET_CHEST, wps, engine) { out ->
+                if (out.eventType == FusionEventType.UNCERTAIN_RAKAT &&
+                    (out.uncertainReasonBits and UncertainRakatReason.STAND_UP_NOT_OBSERVED) != 0
+                ) {
+                    standUpUncertainCount++
+                }
+                if (out.eventType == FusionEventType.SAJDA_SAHW_DETECTED) {
+                    sahwCount++
+                }
+            }
+            assertEquals(4, engine.stateMachine.completedRakats, "Real Sahw after Rakat 4 of 4 must keep count at 4")
+            assertEquals(1, sahwCount, "Real Sahw after Rakat 4 of 4 must emit SAJDA_SAHW_DETECTED once")
+            assertEquals(0, standUpUncertainCount, "Real Sahw at target must emit 0 STAND_UP_NOT_OBSERVED events")
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 13. Review Fix 2: Prayer Mat Sajda Sahw at target -> 0 extra rakats, 1 Sahw; next 2 pairs -> overshoot
+    // -------------------------------------------------------------------------
+    @Test
+    fun prayerMatSajdaSahwAtTargetDoesNotCountExtraAndSubsequentSunnahCounts() {
+        val gen = SyntheticPrayerGenerator(seed = 9915L)
+        val engine = FusionEngine(TrackingMode.PRAYER_MAT)
+        engine.setTargetRakats(2)
+        val counter = RakatCounter(target = 2)
+        var sahwCount = 0
+
+        fun addMatPair(wps: MutableList<SyntheticPrayerGenerator.MotionWaypoint>) {
+            wps += SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 5_000L, transitionMs = 200L, proxNear = false, lightLux = 150f)
+            wps += SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 2_600L, transitionMs = 300L, proxNear = true, lightLux = 6f, floorImpulseMps2 = 0.42f)
+            wps += SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 2_000L, transitionMs = 300L, proxNear = false, lightLux = 150f)
+            wps += SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 2_600L, transitionMs = 300L, proxNear = true, lightLux = 6f, floorImpulseMps2 = 0.42f)
+            wps += SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 3_500L, transitionMs = 300L, proxNear = false, lightLux = 150f)
+        }
+
+        // First 2 rakats + 1 Sahw pair
+        val wpsPhase1 = mutableListOf(
+            SyntheticPrayerGenerator.MotionWaypoint(0f, 0f, holdMs = 2_000L, transitionMs = 200L, proxNear = false, lightLux = 150f),
+        )
+        repeat(3) { addMatPair(wpsPhase1) }
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wpsPhase1, engine) { out ->
+            when (out.eventType) {
+                FusionEventType.RAKAT_COUNTED -> counter.applyFusionUpdate(
+                    sajdasInCurrent = 0,
+                    rukuSeenInCurrent = false,
+                    qiyamSeenInCurrent = false,
+                    jalsaSeenInCurrent = false,
+                    inTashahhudLock = false,
+                    rakatCompletedDelta = 1,
+                    confidence = out.rakatConfidence,
+                )
+                FusionEventType.SAJDA_SAHW_DETECTED -> sahwCount++
+                else -> Unit
+            }
+        }
+        assertEquals(2, engine.stateMachine.completedRakats, "Mat 2-rakat + Sahw pair must count 2 rakats")
+        assertEquals(1, sahwCount, "First extra mat pair at target must emit SAJDA_SAHW_DETECTED")
+        assertEquals(2, engine.tempoModel.completedHighRakats, "Mat Sahw must NOT update TempoModel")
+
+        // Next 2 full pairs (e.g., following Sunnah without reset) must count normally -> 4 with overshoot
+        val wpsPhase2 = mutableListOf<SyntheticPrayerGenerator.MotionWaypoint>()
+        repeat(2) { addMatPair(wpsPhase2) }
+        gen.streamWaypoints(TrackingMode.PRAYER_MAT, wpsPhase2, engine) { out ->
+            when (out.eventType) {
+                FusionEventType.RAKAT_COUNTED -> counter.applyFusionUpdate(
+                    sajdasInCurrent = 0,
+                    rukuSeenInCurrent = false,
+                    qiyamSeenInCurrent = false,
+                    jalsaSeenInCurrent = false,
+                    inTashahhudLock = false,
+                    rakatCompletedDelta = 1,
+                    confidence = out.rakatConfidence,
+                )
+                FusionEventType.SAJDA_SAHW_DETECTED -> sahwCount++
+                else -> Unit
+            }
+        }
+        assertEquals(4, engine.stateMachine.completedRakats, "Subsequent mat pairs after Sahw must count normally to 4")
+        assertEquals(1, sahwCount, "Only the first extra mat pair should be classified as Sahw")
+        assertEquals(4, counter.state.completed)
+        assertEquals(Phase.OVERSHOOT, counter.state.phase)
+        assertEquals(MatchStatus.EXTRA, counter.state.match)
+    }
+
+    // -------------------------------------------------------------------------
+    // 14. Review Fix 3: TempoModel outlier clamping (6 normal HIGH + 1 extreme 3.5s outlier)
+    // -------------------------------------------------------------------------
+    @Test
+    fun tempoModelOutlierClampingLimitsSingleExtremeHighRakat() {
+        val tm = TempoModel()
+        val normalDurations = listOf(28_000L, 29_000L, 30_000L, 30_000L, 31_000L, 32_000L)
+        for (d in normalDurations) {
+            tm.recordHighConfidenceRakat(
+                qiyamMs = 12_000L,
+                rukuMs = 2_600L,
+                itidalMs = 1_500L,
+                sajda1Ms = 2_600L,
+                jalsaMs = 1_600L,
+                sajda2Ms = 2_600L,
+                rakatMs = d,
+            )
+        }
+        val beforeMinRakat = tm.minRakatMs()
+
+        // Inject one extreme fast 3.5s outlier
+        tm.recordHighConfidenceRakat(rakatMs = 3_500L)
+        val afterFastOutlier = tm.minRakatMs()
+        val fastDriftRatio = abs(afterFastOutlier - beforeMinRakat).toDouble() / beforeMinRakat.toDouble()
+        assertTrue(
+            fastDriftRatio < 0.15,
+            "Single 3.5s HIGH outlier must shift minRakatMs by < 15% (before=$beforeMinRakat, after=$afterFastOutlier, ratio=$fastDriftRatio)",
+        )
+
+        // Inject one extreme slow 180s outlier
+        tm.recordHighConfidenceRakat(rakatMs = 180_000L)
+        val afterSlowOutlier = tm.minRakatMs()
+        val slowDriftRatio = abs(afterSlowOutlier - beforeMinRakat).toDouble() / beforeMinRakat.toDouble()
+        assertTrue(
+            slowDriftRatio < 0.15,
+            "Single 180s HIGH outlier must shift minRakatMs by < 15% (before=$beforeMinRakat, after=$afterSlowOutlier, ratio=$slowDriftRatio)",
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 15. Review Fix 4: Manual +1 during Rakat 2 Ruku preserves in-progress rakat -> completes to 3
+    // -------------------------------------------------------------------------
+    @Test
+    fun manualPlusOneMidRukuPreservesInProgressRakatAndCompletes() {
+        val gen = SyntheticPrayerGenerator(seed = 9916L)
+        val engine = FusionEngine(TrackingMode.POCKET_CHEST)
+        engine.setTargetRakats(4)
+
+        // Rakat 1 -> completes (count = 1), enters QIYAM of Rakat 2, then RUKU of Rakat 2
+        val part1 = mutableListOf(
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "QIYAM", holdMs = 2_000L, transitionMs = 200L),
+            // Rakat 1
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "QIYAM", holdMs = 6_000L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "RUKU", holdMs = 2_400L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "ITIDAL", holdMs = 1_500L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_600L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 1_600L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_600L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "QIYAM", holdMs = 5_000L, transitionMs = 800L),
+            // Rakat 2 enters RUKU
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "RUKU", holdMs = 2_400L, transitionMs = 800L),
+        )
+        gen.streamWaypoints(TrackingMode.POCKET_CHEST, part1, engine)
+        assertEquals(1, engine.stateMachine.completedRakats, "Rakat 1 must complete before mid-Ruku adjustment")
+        assertEquals(PrayerPhaseState.RUKU, engine.stateMachine.currentState, "Engine must be in Rakat 2 RUKU")
+
+        // User taps +1 mid-Ruku: count 1 -> 2 WITHOUT wiping in-progress RUKU phase!
+        engine.setCompletedRakats(2)
+        assertEquals(2, engine.stateMachine.completedRakats)
+        assertEquals(PrayerPhaseState.RUKU, engine.stateMachine.currentState, "Manual +1 must NOT reset RUKU to IDLE")
+
+        // Finish Rakat 2: I'tidal -> Sajda 1 -> Jalsa -> Sajda 2 -> Tashahhud
+        val part2 = listOf(
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "ITIDAL", holdMs = 1_500L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_600L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 1_600L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_600L, transitionMs = 800L),
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 3_500L, transitionMs = 800L),
+        )
+        gen.streamWaypoints(TrackingMode.POCKET_CHEST, part2, engine)
+        assertEquals(3, engine.stateMachine.completedRakats, "In-progress Rakat 2 must still complete after mid-Ruku +1 (2 -> 3)")
+
+        // Confirm resetCycleForNewStart DOES clear cycle state for session boundary resets (Masbuq / Reset / Taraweeh)
+        engine.resetCycleForNewStart(1)
+        assertEquals(1, engine.stateMachine.completedRakats)
+        assertEquals(PrayerPhaseState.IDLE, engine.stateMachine.currentState)
+    }
+
+    // -------------------------------------------------------------------------
+    // 16. Review Fix 5a: Per-mode TempoModel configure & reload isolation (CHEST vs TROUSER)
+    // -------------------------------------------------------------------------
+    @Test
+    fun tempoModelPerModeConfigureAndReloadAreIsolated() {
+        val chestEngine = FusionEngine(TrackingMode.POCKET_CHEST)
+        repeat(4) {
+            chestEngine.tempoModel.recordHighConfidenceRakat(
+                qiyamMs = 5_000L,
+                rukuMs = 1_500L,
+                sajda1Ms = 1_700L,
+                jalsaMs = 1_000L,
+                sajda2Ms = 1_700L,
+                rakatMs = 16_000L,
+            )
+        }
+        val chestEncoded = chestEngine.encodeTempoModel()
+
+        val trouserEngine = FusionEngine(TrackingMode.POCKET_TROUSER)
+        repeat(4) {
+            trouserEngine.tempoModel.recordHighConfidenceRakat(
+                qiyamMs = 22_000L,
+                rukuMs = 4_000L,
+                sajda1Ms = 4_200L,
+                jalsaMs = 2_600L,
+                sajda2Ms = 4_200L,
+                rakatMs = 52_000L,
+            )
+        }
+        val trouserEncoded = trouserEngine.encodeTempoModel()
+
+        // Reload each mode into a shared engine via configure(...) and verify strict isolation
+        val shared = FusionEngine(TrackingMode.POCKET_CHEST)
+        shared.configure(TrackingMode.POCKET_CHEST, tempoEncoded = chestEncoded)
+        assertEquals(16_000L, shared.tempoModel.expected(TempoSlot.RAKAT))
+        assertEquals(1_700L, shared.tempoModel.expected(TempoSlot.SAJDA))
+
+        shared.configure(TrackingMode.POCKET_TROUSER, tempoEncoded = trouserEncoded)
+        assertEquals(52_000L, shared.tempoModel.expected(TempoSlot.RAKAT))
+        assertEquals(4_200L, shared.tempoModel.expected(TempoSlot.SAJDA))
+
+        // Switching mode without tempoEncoded must reset to defaults rather than leaking prior mode's tempo
+        shared.configure(TrackingMode.POCKET_CHEST, tempoEncoded = null)
+        assertEquals(TempoSlot.RAKAT.defaultMedianMs, shared.tempoModel.expected(TempoSlot.RAKAT))
+
+        // Reloading chestEncoded again restores exact chest values
+        shared.configure(TrackingMode.POCKET_CHEST, tempoEncoded = chestEncoded)
+        assertEquals(16_000L, shared.tempoModel.expected(TempoSlot.RAKAT))
     }
 
     // -------------------------------------------------------------------------

@@ -459,4 +459,6 @@ object HindiStrings : AppStrings {
     override val reviewMissedSujoodLabel = "केवल 1 सजदा मिला — गिनती जाँचें"
     override val fusionUncertainContaminated = "गति में व्यवधान — गिनती जाँचें"
     override val fusionUncertainLowScore = "अनिश्चित मुद्रा — गिनती जाँचें"
+    override val fusionUncertainStandUpNotObserved = "खड़े होना दिखाई नहीं दिया — गिनती जाँचें"
+    override val reviewSahwAddAsRakat = "यदि यह रकात थी तो +1"
 }

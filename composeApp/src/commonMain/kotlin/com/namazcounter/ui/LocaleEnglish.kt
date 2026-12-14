@@ -459,4 +459,6 @@ object EnglishStrings : AppStrings {
     override val reviewMissedSujoodLabel = "Only 1 Sajda detected — check count"
     override val fusionUncertainContaminated = "Movement disturbed — check count"
     override val fusionUncertainLowScore = "Uncertain posture — check count"
+    override val fusionUncertainStandUpNotObserved = "Standing up not seen — check count"
+    override val reviewSahwAddAsRakat = "+1 if this was a rakat"
 }

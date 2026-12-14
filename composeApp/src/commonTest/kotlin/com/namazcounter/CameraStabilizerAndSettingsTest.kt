@@ -1119,4 +1119,66 @@ class CameraStabilizerAndSettingsTest {
             "Ambiguous standing lean between uprightMaxDeg and bentMinDeg must return UNKNOWN",
         )
     }
+
+    @Test
+    fun fusionPreferencesPerModeTempoIsolationAndStandUpReasonLocalization() {
+        val chestModel = com.namazcounter.domain.fusion.TempoModel().apply {
+            repeat(4) { recordHighConfidenceRakat(rakatMs = 18_000L, sajda1Ms = 1_800L, sajda2Ms = 1_800L) }
+        }
+        val trouserModel = com.namazcounter.domain.fusion.TempoModel().apply {
+            repeat(4) { recordHighConfidenceRakat(rakatMs = 46_000L, sajda1Ms = 3_900L, sajda2Ms = 3_900L) }
+        }
+        val prevChest = com.namazcounter.ui.FusionPreferences.loadTempoModelEncoded(com.namazcounter.domain.TrackingMode.POCKET_CHEST)
+        val prevTrouser = com.namazcounter.ui.FusionPreferences.loadTempoModelEncoded(com.namazcounter.domain.TrackingMode.POCKET_TROUSER)
+        try {
+            com.namazcounter.ui.FusionPreferences.saveTempoModelEncoded(
+                com.namazcounter.domain.TrackingMode.POCKET_CHEST,
+                chestModel.encodeToString(),
+            )
+            com.namazcounter.ui.FusionPreferences.saveTempoModelEncoded(
+                com.namazcounter.domain.TrackingMode.POCKET_TROUSER,
+                trouserModel.encodeToString(),
+            )
+
+            val reloadedChest = com.namazcounter.domain.fusion.TempoModel().apply {
+                loadFromString(com.namazcounter.ui.FusionPreferences.loadTempoModelEncoded(com.namazcounter.domain.TrackingMode.POCKET_CHEST))
+            }
+            val reloadedTrouser = com.namazcounter.domain.fusion.TempoModel().apply {
+                loadFromString(com.namazcounter.ui.FusionPreferences.loadTempoModelEncoded(com.namazcounter.domain.TrackingMode.POCKET_TROUSER))
+            }
+            assertEquals(18_000L, reloadedChest.expected(com.namazcounter.domain.fusion.TempoSlot.RAKAT))
+            assertEquals(46_000L, reloadedTrouser.expected(com.namazcounter.domain.fusion.TempoSlot.RAKAT))
+            assertEquals(1_800L, reloadedChest.expected(com.namazcounter.domain.fusion.TempoSlot.SAJDA))
+            assertEquals(3_900L, reloadedTrouser.expected(com.namazcounter.domain.fusion.TempoSlot.SAJDA))
+        } finally {
+            com.namazcounter.ui.FusionPreferences.saveTempoModelEncoded(com.namazcounter.domain.TrackingMode.POCKET_CHEST, prevChest)
+            com.namazcounter.ui.FusionPreferences.saveTempoModelEncoded(com.namazcounter.domain.TrackingMode.POCKET_TROUSER, prevTrouser)
+        }
+
+        val locales = listOf(
+            AppLanguage.ENGLISH to EnglishStrings,
+            AppLanguage.ARABIC to ArabicStrings,
+            AppLanguage.HINDI to HindiStrings,
+            AppLanguage.URDU to UrduStrings,
+        )
+        locales.forEach { (lang, s) ->
+            val reason = com.namazcounter.ui.localizedUncertainReason(
+                com.namazcounter.domain.fusion.UncertainRakatReason.STAND_UP_NOT_OBSERVED,
+                s,
+            )
+            assertEquals(s.fusionUncertainStandUpNotObserved, reason, "${lang.code}: STAND_UP_NOT_OBSERVED reason mismatch")
+            assertTrue(s.fusionUncertainStandUpNotObserved.isNotBlank(), "${lang.code}: fusionUncertainStandUpNotObserved blank")
+            assertTrue(s.reviewSahwAddAsRakat.isNotBlank(), "${lang.code}: reviewSahwAddAsRakat blank")
+            if (lang != AppLanguage.ENGLISH) {
+                assertTrue(
+                    s.fusionUncertainStandUpNotObserved != EnglishStrings.fusionUncertainStandUpNotObserved,
+                    "${lang.code}: fusionUncertainStandUpNotObserved not translated",
+                )
+                assertTrue(
+                    s.reviewSahwAddAsRakat != EnglishStrings.reviewSahwAddAsRakat,
+                    "${lang.code}: reviewSahwAddAsRakat not translated",
+                )
+            }
+        }
+    }
 }
