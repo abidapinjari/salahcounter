@@ -1082,6 +1082,19 @@
     - `./gradlew :app:assembleRelease -PbundleModel=true`: **PASSED**.
     - `./gradlew :composeApp:compileKotlinIosSimulatorArm64`: **PASSED**.
     - Invariant audit: `PURE_STDLIB_OK`, `ZERO_BANG_BANG_OK`, `MERGED_RELEASE_MANIFEST_CLEAN_OK`, `:wearApp` untouched.
+- **2026-12-14 (Lead Developer Line-by-Line Code Review & Hidden Bug Fixes)**:
+  - **Fixed 6 subtle production edge cases discovered in line-by-line audit**:
+    1. `PrayerSession.kt`: Passed `result.inTashahhudLock` (instead of hardcoded `true`) on `SAJDA_SAHW_DETECTED` so Prayer Mat mode is never falsely locked into Tashahhud.
+    2. `CompanionFeaturesUi.kt`: Replaced ephemeral `promotedSahwIndices` state in `PhonePostSessionReviewModal` with deterministic `CorrectionEvent` derivation (`sahwPromotionReasonKey` / `isSahwEntryPromoted`) and `adjustedRakats < 20` guard, eliminating double-promotion across Resume → Re-open and capped-at-20 no-ops.
+    3. `App.kt`: Cleared `reviewTimelineEntries` and `hasReviewAttentionEvents` inside Taraweeh "Next Set" so Set 2's review modal never inherits Set 1's timeline rows or attention flags.
+    4. `PrayerStateMachine.kt`: Initialized `output.rakatConfidence = lastConfidence` in `step()` and set it explicitly on `SAJDA_SAHW_DETECTED` (preventing stale `UNCERTAIN` leakage); added all 6 Sahw/unexplained float fields to `hasNonFiniteState()`; synced `output`, `sessionStopped = false`, and `matSahwConsumed = false` immediately in `resetCycleForNewStart()`.
+    5. `TempoModel.kt`: Guarded all-zero `recordHighConfidenceRakat()` calls and corrupt zero-sample `loadFromString()` inputs (`"v1|5"`) so `hasHistory` never flips true with empty rings; switched `[0.5x, 2.5x]` outlier clamp bounds to exact `Long` math (`med / 2L`, `(med * 5L) / 2L`).
+  - **Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **273 / 273 unit & replay tests PASSED (`0` failures, `0` errors, `0` skipped)**: `:shared:core-detection:jvmTest` **48/48**, `:shared:core-prayer:jvmTest` **68/68**, `:shared:core-data:testAndroidHostTest` **21/21**, `:composeApp:testAndroidHostTest` **102/102**, `:tools:replay:test` **13/13**, `:wearApp:testDebugUnitTest` **21/21**.
+    - `./gradlew :app:assembleRelease -PbundleModel=true`: **PASSED** (R8 + `lintVitalRelease`).
+    - `./gradlew :composeApp:compileKotlinIosSimulatorArm64`: **PASSED**.
+    - Invariant audit: `PURE_STDLIB_OK`, `ZERO_BANG_BANG_OK`, `MERGED_RELEASE_MANIFEST_CLEAN_OK`, `:wearApp` untouched.
+
 
 
 

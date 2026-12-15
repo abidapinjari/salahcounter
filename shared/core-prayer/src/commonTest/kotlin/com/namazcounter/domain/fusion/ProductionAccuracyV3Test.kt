@@ -818,6 +818,55 @@ class ProductionAccuracyV3Test {
     }
 
     // -------------------------------------------------------------------------
+    // 17. Lead Review: resetCycleForNewStart syncs snapshotStatus immediately & Sahw never leaks stale confidence
+    // -------------------------------------------------------------------------
+    @Test
+    fun resetCycleForNewStartSyncsSnapshotAndSahwReportsLastConfidence() {
+        val gen = SyntheticPrayerGenerator(seed = 9921L)
+        val engine = FusionEngine(TrackingMode.POCKET_CHEST)
+        engine.setTargetRakats(2)
+
+        // Complete 2 HIGH rakats ending in TASHAHHUD, then perform Sajda Sahw
+        val prayer = mutableListOf(
+            gen.waypointFor(TrackingMode.POCKET_CHEST, "QIYAM", holdMs = 2_000L, transitionMs = 200L),
+        )
+        for (r in 1..2) {
+            prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "QIYAM", holdMs = 5_000L, transitionMs = 700L)
+            prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "RUKU", holdMs = 2_000L, transitionMs = 700L)
+            prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "ITIDAL", holdMs = 1_300L, transitionMs = 700L)
+            prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_300L, transitionMs = 700L)
+            prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 1_400L, transitionMs = 700L)
+            prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_300L, transitionMs = 700L)
+            prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, if (r == 2) "JALSA" else "QIYAM", holdMs = 4_000L, transitionMs = 700L)
+        }
+        // Sajda Sahw inside final TASHAHHUD
+        prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_200L, transitionMs = 700L)
+        prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 1_300L, transitionMs = 700L)
+        prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "SAJDA", holdMs = 2_200L, transitionMs = 700L)
+        prayer += gen.waypointFor(TrackingMode.POCKET_CHEST, "JALSA", holdMs = 3_000L, transitionMs = 700L)
+
+        var sahwConfidence: CounterConfidence? = null
+        gen.streamWaypoints(TrackingMode.POCKET_CHEST, prayer, engine) { out ->
+            if (out.eventType == FusionEventType.SAJDA_SAHW_DETECTED) {
+                sahwConfidence = out.rakatConfidence
+            }
+        }
+        assertEquals(2, engine.stateMachine.completedRakats)
+        assertEquals(CounterConfidence.HIGH, sahwConfidence, "Sahw after HIGH rakats must report HIGH confidence")
+        assertTrue(engine.snapshotStatus().inTashahhudLock, "Must be in TASHAHHUD before resetCycleForNewStart")
+
+        // resetCycleForNewStart must immediately sync snapshotStatus() without waiting for next step()
+        engine.resetCycleForNewStart(completedCount = 1)
+        val snap = engine.snapshotStatus()
+        assertEquals(1, snap.completedRakats)
+        assertEquals(PrayerPhaseState.IDLE, snap.currentState)
+        assertFalse(snap.inTashahhudLock, "resetCycleForNewStart must clear stale inTashahhudLock in snapshot")
+        assertEquals(FusionEventType.NONE, snap.eventType)
+        assertEquals(0, snap.sajdasInCurrent)
+        assertFalse(engine.stateMachine.hasNonFiniteState())
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
     private fun buildCustomSpeedWaypoints(

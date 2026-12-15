@@ -679,6 +679,44 @@ class FusionDetectionUnitTest {
         assertTrue(handlingTriggered, "Unenclosed phone at 42 deg lateral/twist must trigger HANDLING")
     }
 
+    @Test
+    fun tempoModelRejectsEmptyRecordsAndCorruptZeroSampleLoadsAndUsesExactClampBounds() {
+        val model = TempoModel(FusionConfig.DEFAULT)
+        // All-zero recordHighConfidenceRakat must be a no-op
+        model.recordHighConfidenceRakat()
+        assertFalse(model.hasHistory, "All-zero recordHighConfidenceRakat must not flip hasHistory")
+        assertEquals(0, model.completedHighRakats)
+        assertEquals(0, model.version)
+
+        // Corrupt persistence string with savedHigh > 0 but zero valid samples must not flip hasHistory
+        model.loadFromString("v1|5")
+        assertFalse(model.hasHistory, "Corrupt zero-sample string must keep hasHistory = false")
+        assertEquals(0, model.completedHighRakats)
+        model.loadFromString("v1|3|k:bad,99")
+        assertFalse(model.hasHistory, "Out-of-range/non-numeric sample string must keep hasHistory = false")
+
+        // Exact integer [0.5x, 2.5x] outlier clamp bounds (seed median = 10_000 ms -> clamp to [5_000, 25_000])
+        repeat(3) {
+            model.recordHighConfidenceRakat(rakatMs = 10_000L)
+        }
+        assertTrue(model.hasHistory)
+        assertEquals(10_000L, model.expected(TempoSlot.RAKAT))
+        // Push extreme high outlier (600_000 ms -> clamped to 25_000 ms) and check encoded value
+        model.recordHighConfidenceRakat(rakatMs = 600_000L)
+        val encoded = model.encodeToString()
+        assertTrue(
+            encoded.contains("k:10000,10000,10000,25000"),
+            "High outlier must clamp to exact 2.5x = 25000 ms, got $encoded",
+        )
+        // Push extreme low outlier (3_000 ms -> clamped to max(physioFloor=4000, 0.5*10000=5000) = 5000 ms)
+        model.recordHighConfidenceRakat(rakatMs = 3_000L)
+        val encoded2 = model.encodeToString()
+        assertTrue(
+            encoded2.contains("k:10000,10000,10000,25000,5000"),
+            "Low outlier must clamp to exact 0.5x = 5000 ms, got $encoded2",
+        )
+    }
+
     private fun mulQuat(a: Quat, b: Quat): Quat = Quat(
         x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,

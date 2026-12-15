@@ -217,4 +217,49 @@ class DataV2ContractsTest {
         assertFalse(dedup.shouldAccept(corrDecodedReplay.envelopeId))
         assertEquals(2, dedup.trackedCount())
     }
+
+    @Test
+    fun prayerSessionSahwHonorsResultTashahhudLockAcrossMatAndFullBody() {
+        val session = PrayerSession(Prayers.all.first { it.name == "Fajr" })
+        var sahwEvents = 0
+        session.onEvent = { ev ->
+            if (ev is SessionEvent.SajdaSahwDetected) sahwEvents++
+        }
+
+        // Prayer Mat Sajda Sahw: result.inTashahhudLock is false -> counter must NOT enter tashahhud lock
+        session.onFusionResult(
+            com.namazcounter.domain.fusion.FusionStatus(
+                timestampMs = 50_000L,
+                mode = TrackingMode.PRAYER_MAT,
+                currentState = com.namazcounter.domain.fusion.PrayerPhaseState.IDLE,
+                eventType = com.namazcounter.domain.fusion.FusionEventType.SAJDA_SAHW_DETECTED,
+                inTashahhudLock = false,
+                lastRakatConfidence = CounterConfidence.HIGH,
+                completedRakats = 2,
+            )
+        )
+        assertEquals(1, sahwEvents)
+        assertFalse(
+            session.state.value.counter.inTashahhudLock,
+            "Prayer Mat Sajda Sahw must not falsely set inTashahhudLock = true",
+        )
+
+        // Full-body Sajda Sahw inside TASHAHHUD: result.inTashahhudLock is true -> preserved
+        session.onFusionResult(
+            com.namazcounter.domain.fusion.FusionStatus(
+                timestampMs = 60_000L,
+                mode = TrackingMode.POCKET_CHEST,
+                currentState = com.namazcounter.domain.fusion.PrayerPhaseState.TASHAHHUD,
+                eventType = com.namazcounter.domain.fusion.FusionEventType.SAJDA_SAHW_DETECTED,
+                inTashahhudLock = true,
+                lastRakatConfidence = CounterConfidence.HIGH,
+                completedRakats = 2,
+            )
+        )
+        assertEquals(2, sahwEvents)
+        assertTrue(
+            session.state.value.counter.inTashahhudLock,
+            "Full-body Sajda Sahw inside TASHAHHUD must preserve inTashahhudLock = true",
+        )
+    }
 }

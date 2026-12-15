@@ -537,6 +537,20 @@ data class SessionReviewTimelineEntry(
     val timestampMs: Long,
 )
 
+/** Deterministic correction-reason key tying a promoted Sajda Sahw timeline row to its [CorrectionEvent]. */
+internal fun sahwPromotionReasonKey(entryIndex: Int, timestampMs: Long): String =
+    "sahw_promoted_to_rakat_${entryIndex}_$timestampMs"
+
+/** Returns true if the Sajda Sahw timeline row at [entryIndex]/[timestampMs] was already promoted via [corrections]. */
+internal fun isSahwEntryPromoted(
+    corrections: List<CorrectionEvent>,
+    entryIndex: Int,
+    timestampMs: Long,
+): Boolean {
+    val key = sahwPromotionReasonKey(entryIndex, timestampMs)
+    return corrections.any { it.reason == key }
+}
+
 /**
  * Phone Post-Session Review modal with large `>= 48.dp` `[ - ]` / `[ + ]` buttons creating
  * non-destructive [CorrectionEvent]s while preserving the raw detected count.
@@ -566,9 +580,6 @@ fun PhonePostSessionReviewModal(
     }
     var corrections by remember(sessionId, initialCorrections) {
         mutableStateOf(initialCorrections)
-    }
-    var promotedSahwIndices by remember(sessionId) {
-        mutableStateOf(emptySet<Int>())
     }
 
     LaunchedEffect(autoScrollToTimeline, timelineEntries.size) {
@@ -786,7 +797,12 @@ fun PhonePostSessionReviewModal(
                                     )
                                 }
                             }
-                            if (entry.kind == SessionReviewTimelineKind.SAJDA_SAHW && idx !in promotedSahwIndices) {
+                            val sahwPromoKey = sahwPromotionReasonKey(idx, entry.timestampMs)
+                            if (
+                                entry.kind == SessionReviewTimelineKind.SAJDA_SAHW &&
+                                !isSahwEntryPromoted(corrections, idx, entry.timestampMs) &&
+                                adjustedRakats < 20
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
@@ -795,8 +811,7 @@ fun PhonePostSessionReviewModal(
                                         .background(AppTheme.ElectricBlueTop.copy(alpha = 0.16f))
                                         .border(1.dp, AppTheme.ElectricBlueTop.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
                                         .clickable {
-                                            promotedSahwIndices = promotedSahwIndices + idx
-                                            applyDelta(+1, reason = "sahw_promoted_to_rakat")
+                                            applyDelta(+1, reason = sahwPromoKey)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                     contentAlignment = Alignment.Center,

@@ -3178,6 +3178,8 @@ private fun SessionScreen(
                                 activeSessionId = "${now}_${prayer.id}_$resetSequence"
                                 autoDetectedRakats = 0
                                 liveCorrectionEvents = emptyList()
+                                reviewTimelineEntries = emptyList()
+                                hasReviewAttentionEvents = false
                                 hasPerformedProgress = false
                                 session.reset()
                                 fusionHost.withEngine {

@@ -243,7 +243,7 @@ class PrayerSession(
                 rukuSeenInCurrent = false,
                 qiyamSeenInCurrent = false,
                 jalsaSeenInCurrent = false,
-                inTashahhudLock = true,
+                inTashahhudLock = result.inTashahhudLock,
                 confidence = result.lastRakatConfidence,
             )
             FusionEventType.NONE -> counter.applyFusionUpdate(

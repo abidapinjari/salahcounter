@@ -114,16 +114,43 @@ class TempoModel(
         rakatMs: Long = 0L,
         sajdaPairSpanMs: Long = 0L,
     ) {
-        if (qiyamMs > 0L) pushSample(TempoSlot.QIYAM, qiyamMs.coerceIn(250L, 600_000L))
-        if (rukuMs > 0L) pushSample(TempoSlot.RUKU, rukuMs.coerceIn(250L, 120_000L))
-        if (itidalMs > 0L) pushSample(TempoSlot.ITIDAL, itidalMs.coerceIn(200L, 120_000L))
-        if (sajda1Ms > 0L) pushSample(TempoSlot.SAJDA, sajda1Ms.coerceIn(300L, 120_000L))
-        if (sajda2Ms > 0L) pushSample(TempoSlot.SAJDA, sajda2Ms.coerceIn(300L, 120_000L))
-        if (jalsaMs > 0L) pushSample(TempoSlot.JALSA, jalsaMs.coerceIn(200L, 120_000L))
-        if (rakatMs > 0L) pushSample(TempoSlot.RAKAT, rakatMs.coerceIn(3_000L, 900_000L))
-        if (sajdaPairSpanMs > 0L) pushSample(TempoSlot.SAJDA_PAIR_SPAN, sajdaPairSpanMs.coerceIn(1_200L, 240_000L))
-        completedHighRakats += 1
-        version += 1
+        var pushedAny = false
+        if (qiyamMs > 0L) {
+            pushSample(TempoSlot.QIYAM, qiyamMs.coerceIn(250L, 600_000L))
+            pushedAny = true
+        }
+        if (rukuMs > 0L) {
+            pushSample(TempoSlot.RUKU, rukuMs.coerceIn(250L, 120_000L))
+            pushedAny = true
+        }
+        if (itidalMs > 0L) {
+            pushSample(TempoSlot.ITIDAL, itidalMs.coerceIn(200L, 120_000L))
+            pushedAny = true
+        }
+        if (sajda1Ms > 0L) {
+            pushSample(TempoSlot.SAJDA, sajda1Ms.coerceIn(300L, 120_000L))
+            pushedAny = true
+        }
+        if (sajda2Ms > 0L) {
+            pushSample(TempoSlot.SAJDA, sajda2Ms.coerceIn(300L, 120_000L))
+            pushedAny = true
+        }
+        if (jalsaMs > 0L) {
+            pushSample(TempoSlot.JALSA, jalsaMs.coerceIn(200L, 120_000L))
+            pushedAny = true
+        }
+        if (rakatMs > 0L) {
+            pushSample(TempoSlot.RAKAT, rakatMs.coerceIn(3_000L, 900_000L))
+            pushedAny = true
+        }
+        if (sajdaPairSpanMs > 0L) {
+            pushSample(TempoSlot.SAJDA_PAIR_SPAN, sajdaPairSpanMs.coerceIn(1_200L, 240_000L))
+            pushedAny = true
+        }
+        if (pushedAny) {
+            completedHighRakats += 1
+            version += 1
+        }
     }
 
     private fun pushSample(slot: TempoSlot, valueMs: Long, applyOutlierClamp: Boolean = true) {
@@ -131,8 +158,8 @@ class TempoModel(
         val floor = physioFloor(slot)
         val sanitized = if (applyOutlierClamp && counts[idx] >= OUTLIER_CLAMP_MIN_SAMPLES) {
             val med = medians[idx]
-            val low = maxOf(floor, (med * OUTLIER_LOW_RATIO).toLong())
-            val high = maxOf(low, (med * OUTLIER_HIGH_RATIO).toLong())
+            val low = maxOf(floor, med / 2L)
+            val high = maxOf(low, (med * 5L) / 2L)
             valueMs.coerceIn(low, high)
         } else {
             valueMs.coerceAtLeast(floor)
@@ -227,6 +254,7 @@ class TempoModel(
         val parts = raw.split('|')
         if (parts.size < 2 || parts[0] != "v1") return
         val savedHigh = parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0
+        var loadedAnySample = false
         for (p in 2 until parts.size) {
             val seg = parts[p]
             val colon = seg.indexOf(':')
@@ -237,10 +265,11 @@ class TempoModel(
                 val v = nStr.toLongOrNull() ?: continue
                 if (v in 150L..900_000L) {
                     pushSample(slot, v, applyOutlierClamp = false)
+                    loadedAnySample = true
                 }
             }
         }
-        completedHighRakats = savedHigh
+        completedHighRakats = if (loadedAnySample) savedHigh else 0
     }
 
     companion object {

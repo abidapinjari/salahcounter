@@ -1832,6 +1832,29 @@ class CameraPersonOverlayGeometryTest {
             "Adjacent overlapping badges must separate vertically (got $verticalSeparation px, need >= ${badgeH + gap})",
         )
     }
+
+    @Test fun sahwPromotionKeyDeduplicatesAcrossReviewModalResumeAndReopen() {
+        val ts1 = 1_750_000_050_000L
+        val ts2 = 1_750_000_090_000L
+        val key0 = com.namazcounter.ui.sahwPromotionReasonKey(entryIndex = 2, timestampMs = ts1)
+        assertFalse(com.namazcounter.ui.isSahwEntryPromoted(emptyList(), entryIndex = 2, timestampMs = ts1))
+
+        val correctionsAfterResume = listOf(
+            com.namazcounter.domain.CorrectionEvent(
+                eventId = "sess_1_corr_1",
+                sessionId = "sess_1",
+                timestampMs = ts1 + 500L,
+                deltaRakats = +1,
+                previousCompleted = 2,
+                newCompleted = 3,
+                reason = key0,
+            )
+        )
+        // Reopening the modal with persisted corrections must keep entry 2 marked promoted
+        assertTrue(com.namazcounter.ui.isSahwEntryPromoted(correctionsAfterResume, entryIndex = 2, timestampMs = ts1))
+        // A distinct Sahw entry at a different index/timestamp remains promotable
+        assertFalse(com.namazcounter.ui.isSahwEntryPromoted(correctionsAfterResume, entryIndex = 4, timestampMs = ts2))
+    }
 }
 
 

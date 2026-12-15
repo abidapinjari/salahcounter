@@ -265,7 +265,10 @@ class PrayerStateMachine(
             !sajda1PeakConf.isFinite() || !sajda2PeakConf.isFinite() ||
             !riseConf.isFinite() || !sajda1RefFlexDeg.isFinite() ||
             !sajda1MinHeightM.isFinite() || !sajda2RefFlexDeg.isFinite() ||
-            !sajda2MinHeightM.isFinite()
+            !sajda2MinHeightM.isFinite() || !sahwRefFlexDeg.isFinite() ||
+            !sahwMinHeightM.isFinite() || !unexplainedRefFlexDeg.isFinite() ||
+            !unexplainedMinHeightM.isFinite() || !unexplainedSajda2RefFlexDeg.isFinite() ||
+            !unexplainedSajda2MinHeightM.isFinite()
 
     /**
      * Advances the state machine by one frame.
@@ -289,6 +292,7 @@ class PrayerStateMachine(
     ): StateMachineStepOutput {
         output.eventType = FusionEventType.NONE
         output.rakatScore = 0f
+        output.rakatConfidence = lastConfidence
         output.rakatWithoutRuku = false
         output.uncertainReasonBits = UncertainRakatReason.NONE
         output.isBridgedOcclusion = false
@@ -455,14 +459,23 @@ class PrayerStateMachine(
         completedRakats = clamped
         currentState = PrayerPhaseState.IDLE
         inTransition = false
-        if (targetRakats <= 0 || clamped < targetRakats) {
-            matSahwConsumed = false
-        }
+        sessionStopped = false
+        matSahwConsumed = false
         resetCycleFlags()
         resetSahwTracker()
         clearOcclusionTracking()
         resetCandidateTimers()
-        output.completedRakats = clamped
+        output.eventType = FusionEventType.NONE
+        output.rakatScore = 0f
+        output.rakatConfidence = lastConfidence
+        output.rakatWithoutRuku = false
+        output.uncertainReasonBits = UncertainRakatReason.NONE
+        output.isBridgedOcclusion = false
+        output.confirmedQiyamHold = false
+        output.clearCycleContamination = false
+        output.isMatPhoneCovered = false
+        output.tempoUpdated = false
+        syncOutput(PostureObservedMask.NONE)
     }
 
     private fun stepPrayerMat(nowMs: Long, dtMs: Long, belief: PostureBelief) {
@@ -1080,6 +1093,7 @@ class PrayerStateMachine(
                     } else {
                         sajdaSahwCount += 1
                         output.eventType = FusionEventType.SAJDA_SAHW_DETECTED
+                        output.rakatConfidence = lastConfidence
                     }
                     resetSahwTracker()
                     jalsaCandMs = 0L
