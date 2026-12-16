@@ -78,6 +78,12 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (!prodAbiOnly) {
+                ndk {
+                    // Ship production ARM ABIs in release bundles/APKs while keeping debug emulator-compatible
+                    abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+                }
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "${rootDir}/composeApp/proguard-rules.pro",
@@ -130,6 +136,9 @@ android {
             "firebase-*.properties",
             "transport-*.properties",
             "core-common.properties",
+            "play-services-*.properties",
+            "app-update*.properties",
+            "review*.properties",
             "**/*.kotlin_builtins",
         )
         jniLibs {

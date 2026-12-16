@@ -54,7 +54,11 @@ kotlin {
             implementation(libs.camerax.core)
             implementation(libs.camerax.camera2)
             implementation(libs.camerax.lifecycle)
-            implementation(libs.camerax.view)
+            implementation(libs.camerax.view.get().toString()) {
+                // PreviewView does not use AppCompat or CameraX VideoCapture; excluding cuts ~38 classes + ~100KB res
+                exclude(group = "androidx.appcompat", module = "appcompat")
+                exclude(group = "androidx.camera", module = "camera-video")
+            }
             implementation(libs.mediapipe.tasks.vision)
             implementation(libs.play.services.wearable)
             implementation(libs.play.app.update.ktx)

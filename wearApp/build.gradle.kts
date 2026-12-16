@@ -75,6 +75,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                // Production Wear OS devices are ARM only; keep debug builds emulator-compatible
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -108,6 +112,7 @@ android {
             "firebase-*.properties",
             "transport-*.properties",
             "core-common.properties",
+            "play-services-*.properties",
             "**/*.kotlin_builtins",
         )
     }

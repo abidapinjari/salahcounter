@@ -1716,7 +1716,7 @@ fun CalibrationCoachModal(
 
 
 @Composable
-private fun ModalOverlayContainer(
+internal fun ModalOverlayContainer(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {

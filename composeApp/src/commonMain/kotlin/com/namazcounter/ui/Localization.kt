@@ -544,6 +544,24 @@ interface AppStrings {
     val fusionUncertainLowScore: String
     val fusionUncertainStandUpNotObserved: String
     val reviewSahwAddAsRakat: String
+
+    // Current Salah (Timezone), Uncluttered Home & Continuous Multi-Namaz Queue
+    val currentSalahNowBadge: String
+    val currentSalahQueueFull: String
+    val pickerModeSetupTitle: String
+    val pickerCustomRakatAction: String
+    val queueTitle: String
+    val queueStartAction: String
+    val queueEditAction: String
+    val queueClearAction: String
+    val queueEmptyHint: String
+    val queueAddCustomAction: String
+    val queueAddContentDesc: String
+    val queueTotalSummary: String
+    val sessionQueueStepBadge: String
+    val sessionQueueNextButton: String
+    val sessionQueueStandUpHint: String
+    val sessionQueueCompletedAll: String
 }
 
 /**

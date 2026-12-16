@@ -1,5 +1,6 @@
 # Wear OS lean release R8 rules
 -repackageclasses 'w'
+-renamesourcefileattribute SourceFile
 
 # Strip verbose/debug/info logs in release builds
 -assumenosideeffects class android.util.Log {

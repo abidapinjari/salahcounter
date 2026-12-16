@@ -5,6 +5,7 @@
 # Preserve attributes required for MediaPipe, Protobuf, Kotlin metadata, and readable
 # crash/profiler traces (exact source filenames & line numbers for core detection).
 -keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*, SourceFile, LineNumberTable
+-renamesourcefileattribute SourceFile
 -repackageclasses 'o'
 
 # ------------------------------------------------------------------------------
@@ -102,17 +103,31 @@
 # ------------------------------------------------------------------------------
 # 2. MediaPipe Tasks Vision (PoseLandmarker only), JNI, Protobuf-Lite & Flogger
 # ------------------------------------------------------------------------------
-# Keep JNI framework, core runtime, containers, and PoseLandmarker packages while
-# allowing R8 to strip unused MediaPipe tasks (face/hand/object/audio/text/etc.).
--keep class com.google.mediapipe.framework.** { *; }
--keep class com.google.mediapipe.gpu.** { *; }
--keep class com.google.mediapipe.proto.** { *; }
--keep class com.google.mediapipe.formats.** { *; }
--keep class com.google.mediapipe.tasks.core.** { *; }
--keep class com.google.mediapipe.tasks.components.** { *; }
--keep class com.google.mediapipe.tasks.vision.core.** { *; }
--keep class com.google.mediapipe.tasks.vision.poselandmarker.** { *; }
--keep class com.google.mediapipe.tasks.vision.posedetector.** { *; }
+# Keep ONLY the exact JNI FindClass targets, native methods, callback interfaces, and
+# reflection-looked-up logging enums so R8 strips ~300+ unused MediaPipe task/proto/GPU classes
+# while keeping PoseLandmarker CPU inference 100% intact.
+-keep class com.google.mediapipe.framework.MediaPipeException { *; }
+-keep class com.google.mediapipe.framework.Packet { *; }
+-keep class com.google.mediapipe.framework.PacketCreator { *; }
+-keep class com.google.mediapipe.framework.PacketGetter { *; }
+-keep class com.google.mediapipe.framework.AndroidPacketCreator { *; }
+-keep class com.google.mediapipe.framework.AndroidPacketGetter { *; }
+-keep class com.google.mediapipe.framework.AndroidAssetUtil { *; }
+-keep class com.google.mediapipe.framework.Graph { *; }
+-keep class com.google.mediapipe.framework.PacketCallback { *; }
+-keep class com.google.mediapipe.framework.PacketListCallback { *; }
+-keep class com.google.mediapipe.framework.PacketWithHeaderCallback { *; }
+-keep class com.google.mediapipe.framework.NativePacketCallback { *; }
+-keep class com.google.mediapipe.framework.ProtoUtil { *; }
+-keep class com.google.mediapipe.framework.ProtoUtil$SerializedMessage { *; }
+-keep class com.google.mediapipe.framework.TextureReleaseCallback { *; }
+-keep class com.google.mediapipe.framework.TypeNameRegistry* { *; }
+-keep class com.google.mediapipe.tasks.core.OutputHandler* { *; }
+-keep class com.google.mediapipe.tasks.core.ErrorListener { *; }
+-keep enum com.google.mediapipe.proto.MediaPipeLoggingEnumsProto$* {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }

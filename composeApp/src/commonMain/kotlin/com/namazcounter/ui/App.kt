@@ -92,6 +92,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import com.namazcounter.domain.CurrentSalahResolver
 import com.namazcounter.domain.MatchStatus
 import com.namazcounter.domain.MultiPersonTrackState
 import com.namazcounter.domain.Phase
@@ -101,6 +102,7 @@ import com.namazcounter.domain.Posture
 import com.namazcounter.domain.Prayer
 import com.namazcounter.domain.PrayerHistoryRecord
 import com.namazcounter.domain.PrayerHistoryRepository
+import com.namazcounter.domain.PrayerQueueState
 import com.namazcounter.domain.PrayerSession
 import com.namazcounter.domain.Prayers
 import com.namazcounter.domain.SensorDebugLogBuffer
@@ -118,6 +120,7 @@ import com.namazcounter.domain.fusion.CalibrationWizardProgress
 import com.namazcounter.domain.fusion.DetectionEngineVersion
 import com.namazcounter.domain.fusion.FusionEngine
 import com.namazcounter.domain.fusion.FusionStatus
+import com.namazcounter.domain.fusion.PrayerPhaseState
 import com.namazcounter.domain.fusion.UncertainRakatReason
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.CameraPoseView
@@ -126,6 +129,7 @@ import com.namazcounter.platform.PhoneDebugRecorder
 import com.namazcounter.platform.PhoneWatchSyncBridge
 import com.namazcounter.platform.PlatformFeedback
 import com.namazcounter.platform.SensorStreamEffect
+import com.namazcounter.platform.currentLocalClock
 import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.probeDeviceSensorHealth
 import com.namazcounter.platform.updateLockScreenSensorStatus
@@ -136,7 +140,11 @@ private sealed interface AppRoute {
     data object Onboarding : AppRoute
     data object Picker : AppRoute
     data object Settings : AppRoute
-    data class Session(val prayer: Prayer, val masbuqOffset: Int = 0) : AppRoute
+    data class Session(
+        val prayer: Prayer,
+        val masbuqOffset: Int = 0,
+        val prayerQueue: List<Prayer> = emptyList(),
+    ) : AppRoute
 }
 
 @Composable
@@ -158,6 +166,7 @@ fun App() {
                 )
             }
             var selected by remember { mutableStateOf<Prayer?>(null) }
+            var selectedQueue by remember { mutableStateOf<List<Prayer>>(emptyList()) }
             var selectedMasbuqOffset by remember { mutableStateOf(0) }
             var showSettings by remember { mutableStateOf(false) }
 
@@ -170,7 +179,7 @@ fun App() {
             val activePrayer = selected
             val route = when {
                 !onboarded -> AppRoute.Onboarding
-                activePrayer != null -> AppRoute.Session(activePrayer, selectedMasbuqOffset)
+                activePrayer != null -> AppRoute.Session(activePrayer, selectedMasbuqOffset, selectedQueue)
                 showSettings -> AppRoute.Settings
                 else -> AppRoute.Picker
             }
@@ -203,7 +212,16 @@ fun App() {
                         onPick = { prayer, masbuq ->
                             showSettings = false
                             selectedMasbuqOffset = masbuq
+                            selectedQueue = emptyList()
                             selected = prayer
+                        },
+                        onStartQueue = { prayers, masbuq ->
+                            if (prayers.isNotEmpty()) {
+                                showSettings = false
+                                selectedMasbuqOffset = masbuq
+                                selectedQueue = prayers
+                                selected = prayers.first()
+                            }
                         },
                         onOpenSettings = { showSettings = true },
                     )
@@ -216,14 +234,19 @@ fun App() {
                         onDataDeleted = {
                             selectedTrackingMode = TrackingMode.CAMERA
                             selectedMasbuqOffset = 0
+                            selectedQueue = emptyList()
                         },
                     )
                     is AppRoute.Session -> SessionScreen(
                         prayer = currentRoute.prayer,
                         masbuqOffset = currentRoute.masbuqOffset,
+                        prayerQueue = currentRoute.prayerQueue,
                         trackingMode = selectedTrackingMode,
                         onTrackingModeChange = updateTrackingMode,
-                        onBack = { selected = null }
+                        onBack = {
+                            selected = null
+                            selectedQueue = emptyList()
+                        }
                     )
                 }
             }
@@ -238,6 +261,7 @@ private fun PrayerPickerScreen(
     selectedTrackingMode: TrackingMode,
     onSelectTrackingMode: (TrackingMode) -> Unit,
     onPick: (Prayer, Int) -> Unit,
+    onStartQueue: (List<Prayer>, Int) -> Unit = { list, m -> list.firstOrNull()?.let { onPick(it, m) } },
     onOpenSettings: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
@@ -249,6 +273,14 @@ private fun PrayerPickerScreen(
         if (!flexibleUpdateCheckedThisProcess) {
             flexibleUpdateCheckedThisProcess = true
             PlatformStoreActions.checkForFlexibleUpdate()
+        }
+    }
+
+    var localClock by remember { mutableStateOf(currentLocalClock()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            localClock = currentLocalClock()
         }
     }
 
@@ -276,6 +308,10 @@ private fun PrayerPickerScreen(
             watchState.isSupported && AppPreferences.getBoolean("picker_watch_selected", false)
         )
     }
+    var prayerQueue by remember { mutableStateOf(PrayerQueueState()) }
+    var showTrackingSetupModal by remember { mutableStateOf(false) }
+    var showQueueEditorModal by remember { mutableStateOf(false) }
+    var showCustomRakatModal by remember { mutableStateOf(false) }
     var showCalibrationCoach by remember { mutableStateOf(false) }
     var showManualEntry by remember { mutableStateOf(false) }
     var selectedHistoryRecord by remember { mutableStateOf<PrayerHistoryRecord?>(null) }
@@ -285,6 +321,18 @@ private fun PrayerPickerScreen(
             if (PhoneDebugRecorder.isDebugBuild) FusionPreferences.loadEngineVersion()
             else DetectionEngineVersion.V3
         )
+    }
+
+    val currentSalahRec = remember(localClock.hour24, localClock.minute, localClock.dayOfWeekIso, witrRakats) {
+        CurrentSalahResolver.resolve(
+            hour24 = localClock.hour24,
+            minute = localClock.minute,
+            dayOfWeekIso = localClock.dayOfWeekIso,
+            witrRakats = witrRakats,
+        )
+    }
+    var selectedHeroPrayerId by remember(currentSalahRec.window) {
+        mutableStateOf(currentSalahRec.primaryPrayer.id)
     }
 
     LaunchedEffect(watchState.isSupported) {
@@ -304,6 +352,15 @@ private fun PrayerPickerScreen(
             )
         } else {
             onPick(chosen, safeMasbuq)
+        }
+    }
+
+    val launchQueue: () -> Unit = {
+        val prayers = prayerQueue.toPrayerList()
+        if (prayers.isNotEmpty()) {
+            val first = prayers.first()
+            val safeMasbuq = masbuqOffset.coerceIn(0, (first.rakats - 1).coerceIn(0, 3))
+            onStartQueue(prayers, safeMasbuq)
         }
     }
 
@@ -335,7 +392,8 @@ private fun PrayerPickerScreen(
     )
 
     val anyModalOpen = showPickerSensorDebug || showCalibrationCoach ||
-        showManualEntry || selectedHistoryRecord != null
+        showManualEntry || selectedHistoryRecord != null ||
+        showTrackingSetupModal || showQueueEditorModal || showCustomRakatModal
     if (!anyModalOpen && selectedTab != 0) {
         BackHandler { selectedTab = 0 }
     }
@@ -371,8 +429,21 @@ private fun PrayerPickerScreen(
             )
             else -> p
         }
-        val activeTabList = if (selectedTab == 1) otherPrayers else fardPrayers
-        val activeHeroPrayer = resolveEffectivePrayer(activeTabList.firstOrNull() ?: Prayers.all.first())
+        val resolvedSalahRec = remember(currentSalahRec, witrRakats, taraweehSetSize, strings) {
+            currentSalahRec.copy(
+                primaryPrayer = resolveEffectivePrayer(currentSalahRec.primaryPrayer),
+                quickOptions = currentSalahRec.quickOptions.map(::resolveEffectivePrayer),
+                recommendedQueue = currentSalahRec.recommendedQueue.map(::resolveEffectivePrayer),
+            )
+        }
+        val resolvedHeroPrayer = resolvedSalahRec.quickOptions.firstOrNull { it.id == selectedHeroPrayerId }
+            ?: resolvedSalahRec.primaryPrayer
+        val activeSensorHealth = pickerSnapshot?.health ?: initialSensorHealth
+        val clockSubtitle = if (localClock.timeZoneAbbrev.isNotBlank()) {
+            "${localClock.formattedTime} · ${localClock.timeZoneAbbrev}"
+        } else {
+            localClock.formattedTime
+        }
         Column(
             modifier = Modifier
                 .widthIn(max = layoutSpec.contentMaxWidthDp.dp)
@@ -380,7 +451,7 @@ private fun PrayerPickerScreen(
                 .safeDrawingPadding()
                 .padding(horizontal = layoutSpec.horizontalPaddingDp.dp, vertical = 10.dp)
         ) {
-            // Clean Executive Brand Header (Theme, Language & Setup Guide live inside Settings)
+            // Clean Executive Brand Header with compact Mode pill + Settings trigger
             SmoothEntrance(
                 delayMillis = 0,
                 durationMillis = AppTheme.MotionStandardMs,
@@ -389,61 +460,81 @@ private fun PrayerPickerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left Brand Emblem & Title
+                // Left Brand Emblem, Title & Live Local Time
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
                     NeoConcentricRing(
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(40.dp),
                         progress = 0.85f
                     ) {
                         Text(
                             text = "ن",
-                            fontSize = 20.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppTheme.ElectricBlueTop
                         )
                     }
 
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
 
                     Column {
                         Text(
                             text = strings.appName,
-                            fontSize = 22.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AppTheme.TextPrimary,
-                            letterSpacing = (-0.5).sp
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = strings.appSubtitle,
-                            fontSize = 12.sp,
-                            color = AppTheme.TextSecondary
+                            text = clockSubtitle,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppTheme.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
 
-                // Single Refined Settings Trigger (>= 48dp touch target)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("picker_privacy_settings_button")
-                        .semantics { contentDescription = strings.settingsTitle }
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(AppTheme.PillBackground)
-                        .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
-                        .clickable { onOpenSettings() },
-                    contentAlignment = Alignment.Center
+                Spacer(Modifier.width(8.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SettingsGearIcon(
-                        color = AppTheme.TextPrimary,
-                        modifier = Modifier.size(22.dp)
+                    CompactModeTriggerPill(
+                        selectedMode = selectedTrackingMode,
+                        isWatchSelected = isWatchSelected,
+                        masbuqOffset = masbuqOffset,
+                        sensorHealth = activeSensorHealth,
+                        onClick = { showTrackingSetupModal = true },
                     )
+
+                    // Single Refined Settings Trigger (>= 48dp touch target)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("picker_privacy_settings_button")
+                            .semantics { contentDescription = strings.settingsTitle }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(AppTheme.PillBackground)
+                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
+                            .clickable { onOpenSettings() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SettingsGearIcon(
+                            color = AppTheme.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
             }
@@ -519,14 +610,14 @@ private fun PrayerPickerScreen(
             }
 
             @Composable
-            fun PickerHeroOrWatchCard(heroPrayer: Prayer) {
+            fun PickerHeroOrWatchCard() {
                 if (isWatchSelected) {
                     WatchCompanionCard(
                         watchState = watchState,
-                        launchPrayer = heroPrayer,
+                        launchPrayer = resolvedHeroPrayer,
                         masbuqOffset = masbuqOffset,
                         onRefresh = { PhoneWatchSyncBridge.refreshConnection() },
-                        onLaunchOnWatch = { launchPrayer(heroPrayer) },
+                        onLaunchOnWatch = { launchPrayer(resolvedHeroPrayer) },
                         onOpenCalibrationCoach = {
                             showCalibrationCoach = true
                             PhoneWatchSyncBridge.openWatchCalibrationCoach()
@@ -534,85 +625,27 @@ private fun PrayerPickerScreen(
                     )
                 } else {
                     SmoothEntrance(
-                        delayMillis = 45,
+                        delayMillis = 35,
                         durationMillis = AppTheme.MotionStandardMs,
                         initialOffsetY = 10.dp
                     ) {
-                        NeoGlassSlab(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(26.dp),
-                            backgroundColor = AppTheme.NeoGlassBackground,
-                            hasNeonGlow = true,
-                            onClick = { launchPrayer(heroPrayer) }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(AppTheme.ElectricBlueTop)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = strings.quickStart,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AppTheme.ElectricBlueTop,
-                                            letterSpacing = 1.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = strings.getPrayerName(heroPrayer.id, heroPrayer.name),
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = AppTheme.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    )
-                                    val heroDetail = if (heroPrayer.id == "witr" || heroPrayer.id == "taraweeh") {
-                                        heroPrayer.detail
-                                    } else {
-                                        strings.getPrayerDetail(heroPrayer.id, heroPrayer.detail)
-                                    }
-                                    Text(
-                                        text = "${heroPrayer.rakats} ${strings.rakatsLabel} • $heroDetail",
-                                        fontSize = 12.5.sp,
-                                        color = AppTheme.TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Spacer(Modifier.width(8.dp))
-
-                                NeoTactileButton(
-                                    text = strings.begin,
-                                    onClick = { launchPrayer(heroPrayer) },
-                                    isActive = true,
-                                    height = 48.dp,
-                                    horizontalPadding = 12.dp,
-                                    modifier = Modifier.wrapContentWidth().defaultMinSize(minWidth = 96.dp)
-                                )
-                            }
-                        }
+                        CurrentSalahHeroCard(
+                            clock = localClock,
+                            recommendation = resolvedSalahRec,
+                            selectedHeroPrayer = resolvedHeroPrayer,
+                            onSelectHeroPrayer = { chosen -> selectedHeroPrayerId = chosen.id },
+                            onStartPrayer = launchPrayer,
+                            onQueueFullSalah = { queueList ->
+                                prayerQueue = prayerQueue.replaceWith(queueList)
+                            },
+                        )
                     }
                 }
             }
 
             if (!isDualPanePicker) {
                 PickerTabsRow()
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
             }
 
             val rtlSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
@@ -1039,147 +1072,162 @@ private fun PrayerPickerScreen(
                     }
                 }
             } else {
-                // Unified LazyColumn for Fard / Sunnah tabs so landscape & compact viewports never clip the prayer list
+                // Clean, breathable LazyColumn for Fard / Sunnah tabs
                 val tabList = if (tab == 0) fardPrayers else otherPrayers
-                val heroPrayer = if (!isDualPanePicker) {
-                    resolveEffectivePrayer(tabList.firstOrNull() ?: Prayers.all.first())
-                } else {
-                    activeHeroPrayer
-                }
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 6.dp)
+                    contentPadding = PaddingValues(bottom = 10.dp)
                 ) {
-                    if (!isDualPanePicker) {
-                        item(key = "picker_tracking_mode") {
-                            SmoothEntrance(
-                                delayMillis = 25,
-                                durationMillis = AppTheme.MotionStandardMs,
-                                initialOffsetY = 8.dp
-                            ) {
-                                TrackingModeSelectorBar(
-                                    selectedMode = selectedTrackingMode,
-                                    onSelect = { mode ->
-                                        isWatchSelected = false
-                                        AppPreferences.setBoolean("picker_watch_selected", false)
-                                        onSelectTrackingMode(mode)
-                                    },
-                                    sensorHealth = pickerSnapshot?.health ?: initialSensorHealth,
-                                    onInspectSensors = { showPickerSensorDebug = true },
-                                    isWatchSelected = isWatchSelected,
-                                    onSelectWatch = {
-                                        isWatchSelected = true
-                                        AppPreferences.setBoolean("picker_watch_selected", true)
-                                        PhoneWatchSyncBridge.refreshConnection()
-                                    },
-                                    walkingGuardEnabled = walkingGuardEnabled,
-                                    onWalkingGuardChange = { enabled ->
-                                        walkingGuardEnabled = enabled
-                                        FusionPreferences.saveWalkingGuardEnabled(enabled)
-                                    },
-                                )
-                            }
-                        }
-
-                        item(key = "picker_masbuq_offset") {
-                            // Masbuq Starting Offset (+0/+1/+2/+3) wired to PrayerSession.startFrom(n) & Watch launch
-                            MasbuqOffsetSelectorRow(
-                                selectedOffset = masbuqOffset,
-                                onSelectOffset = { masbuqOffset = it }
-                            )
-                        }
-
+                    if (!isDualPanePicker && tab == 0) {
                         item(key = "picker_hero_or_watch") {
-                            PickerHeroOrWatchCard(heroPrayer = heroPrayer)
-                        }
-                    }
-
-                    if (historySummary.totalSessions > 0) {
-                        item(key = "picker_history_bar") {
-                            val chevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "‹" else "›"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(AppTheme.PillBackground)
-                                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(16.dp))
-                                    .clickable { selectedTab = 2 }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(AppTheme.AccentEmerald)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "${historySummary.totalRakats} ${strings.rakatsPrayedSuffix} • ${historySummary.totalSessions} ${strings.historySessionsStat}",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AppTheme.TextPrimary
-                                    )
-                                }
-                                Text(
-                                    text = "${strings.historyTab} $chevron",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AppTheme.ElectricBlueTop
-                                )
-                            }
+                            PickerHeroOrWatchCard()
                         }
                     }
 
                     itemsIndexed(tabList, key = { _, p -> p.id }) { index, p ->
                         val effectivePrayer = resolveEffectivePrayer(p)
+                        val isCurrentSalahRow = p.id == resolvedSalahRec.primaryPrayer.id
+                        val prayerDisplayName = strings.getPrayerName(p.id, p.name)
                         SmoothEntrance(
-                            delayMillis = 60 + (index.coerceAtMost(5)) * 35,
+                            delayMillis = 45 + (index.coerceAtMost(5)) * 30,
                             durationMillis = AppTheme.MotionStandardMs,
-                            initialOffsetY = 12.dp
+                            initialOffsetY = 10.dp
                         ) {
                         NeoGlassSlab(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("picker_prayer_card_${p.id}")
+                                .then(
+                                    if (isCurrentSalahRow) {
+                                        Modifier.border(
+                                            1.4.dp,
+                                            AppTheme.AccentEmerald.copy(alpha = 0.65f),
+                                            RoundedCornerShape(20.dp),
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             shape = RoundedCornerShape(20.dp),
                             backgroundColor = AppTheme.NeoGlassBackground,
-                            hasNeonGlow = true,
+                            hasNeonGlow = isCurrentSalahRow,
                             onClick = { launchPrayer(effectivePrayer) }
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                PrayerMonogramBadge(
-                                    displayName = strings.getPrayerName(p.id, p.name),
-                                    language = AppLocale.currentLanguage,
-                                )
-
-                                Spacer(Modifier.width(14.dp))
-
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.getPrayerName(p.id, p.name),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.5.sp,
-                                        color = AppTheme.TextPrimary
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    PrayerMonogramBadge(
+                                        displayName = prayerDisplayName,
+                                        language = AppLocale.currentLanguage,
                                     )
-                                    val detailStr = if (p.id == "witr" || p.id == "taraweeh") {
-                                        effectivePrayer.detail
-                                    } else {
-                                        strings.getPrayerDetail(p.id, p.detail)
+
+                                    Spacer(Modifier.width(12.dp))
+
+                                    Column(Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = prayerDisplayName,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 16.sp,
+                                                color = AppTheme.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (isCurrentSalahRow) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(AppTheme.AccentEmerald.copy(alpha = 0.16f))
+                                                        .border(
+                                                            1.dp,
+                                                            AppTheme.AccentEmerald.copy(alpha = 0.55f),
+                                                            RoundedCornerShape(8.dp),
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = strings.currentSalahNowBadge,
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = AppTheme.AccentEmerald,
+                                                        letterSpacing = 0.5.sp,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val detailStr = if (p.id == "witr" || p.id == "taraweeh") {
+                                            effectivePrayer.detail
+                                        } else {
+                                            strings.getPrayerDetail(p.id, p.detail)
+                                        }
+                                        if (detailStr.isNotEmpty()) {
+                                            Text(
+                                                text = detailStr,
+                                                fontSize = 12.sp,
+                                                color = AppTheme.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
-                                    if (detailStr.isNotEmpty()) {
+
+                                    Spacer(Modifier.width(8.dp))
+
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(AppTheme.PillBackground)
+                                            .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
                                         Text(
-                                            text = detailStr,
+                                            text = "${effectivePrayer.rakats}${strings.pickerRakatUnitShort}",
+                                            fontWeight = FontWeight.ExtraBold,
                                             fontSize = 12.sp,
-                                            color = AppTheme.TextSecondary
+                                            color = AppTheme.ElectricBlueTop,
+                                        )
+                                    }
+
+                                    Spacer(Modifier.width(6.dp))
+
+                                    // Accessible 48dp quick-add to continuous queue button
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("picker_queue_add_${p.id}")
+                                            .semantics {
+                                                contentDescription = "${strings.queueAddContentDesc}: $prayerDisplayName"
+                                            }
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AppTheme.ElectricBlueTop.copy(alpha = 0.12f))
+                                            .border(
+                                                1.dp,
+                                                AppTheme.ElectricBlueTop.copy(alpha = 0.45f),
+                                                RoundedCornerShape(14.dp),
+                                            )
+                                            .clickable {
+                                                prayerQueue = prayerQueue.enqueue(effectivePrayer)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "+",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AppTheme.ElectricBlueTop,
                                         )
                                     }
                                 }
@@ -1187,22 +1235,26 @@ private fun PrayerPickerScreen(
                                 if (p.id == "witr" || p.id == "taraweeh") {
                                     val options = if (p.id == "witr") listOf(1, 3) else listOf(2, 4)
                                     val currentVal = if (p.id == "witr") witrRakats else taraweehSetSize
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         options.forEach { opt ->
                                             val active = opt == currentVal
                                             Box(
                                                 modifier = Modifier
-                                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                    .weight(1f)
+                                                    .height(48.dp)
                                                     .testTag("picker_${p.id}_$opt")
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(RoundedCornerShape(12.dp))
                                                     .background(
-                                                        if (active) AppTheme.ElectricBlueTop.copy(alpha = 0.22f)
+                                                        if (active) AppTheme.ElectricBlueTop.copy(alpha = 0.20f)
                                                         else AppTheme.PillBackground
                                                     )
                                                     .border(
                                                         1.2.dp,
                                                         if (active) AppTheme.ElectricBlueTop else AppTheme.PillBorder,
-                                                        RoundedCornerShape(10.dp)
+                                                        RoundedCornerShape(12.dp)
                                                     )
                                                     .clickable {
                                                         if (p.id == "witr") {
@@ -1212,38 +1264,21 @@ private fun PrayerPickerScreen(
                                                             taraweehSetSize = opt
                                                             AppPreferences.setString("picker_taraweeh_set_size", opt.toString())
                                                         }
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    },
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
                                                     text = if (p.id == "taraweeh") {
                                                         strings.pickerTaraweehSetPill.replace("%d", opt.toString())
                                                     } else {
-                                                        "$opt${strings.pickerRakatUnitShort}"
+                                                        "$opt ${strings.rakatsLabel}"
                                                     },
                                                     fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.5.sp,
-                                                    color = if (active) AppTheme.ElectricBlueTop else AppTheme.TextSecondary
+                                                    fontSize = 12.sp,
+                                                    color = if (active) AppTheme.ElectricBlueTop else AppTheme.TextSecondary,
                                                 )
                                             }
                                         }
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(AppTheme.PillBackground)
-                                            .border(1.2.dp, AppTheme.PillBorder, RoundedCornerShape(12.dp))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = "${effectivePrayer.rakats} ${strings.rakatsLabel.uppercase()}",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = Color(0xFF38BDF8),
-                                            letterSpacing = 0.5.sp
-                                        )
                                     }
                                 }
                             }
@@ -1251,40 +1286,87 @@ private fun PrayerPickerScreen(
                         }
                     }
 
-                    item(key = "janazah_note") {
-                        JanazahUnsupportedBanner()
-                    }
-                }
-
                     if (!isDualPanePicker) {
-                        Spacer(Modifier.height(8.dp))
+                        item(key = "picker_custom_rakat_row") {
+                            val chevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "‹" else "›"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 52.dp)
+                                    .testTag("picker_open_custom_rakat_button")
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(AppTheme.PillBackground)
+                                    .border(1.dp, AppTheme.PillBorder, RoundedCornerShape(18.dp))
+                                    .clickable { showCustomRakatModal = true }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.pickerCustomRakatAction,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppTheme.TextPrimary,
+                                    )
+                                    Text(
+                                        text = strings.customSession,
+                                        fontSize = 11.5.sp,
+                                        color = AppTheme.TextSecondary,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "$customRakats ${strings.rakatsLabel}",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AppTheme.ElectricBlueTop,
+                                    )
+                                    Text(
+                                        text = chevron,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppTheme.TextSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                        // Quick-Select Custom Rakat Target Selector Dock
-                        SmoothEntrance(
-                            delayMillis = 110,
-                            durationMillis = AppTheme.MotionStandardMs,
-                            initialOffsetY = 12.dp
-                        ) {
-                            QuickRakatTargetSelector(
-                                selectedRakats = customRakats,
-                                onSelectRakats = { chosen ->
-                                    val clamped = clampCustomRakatTarget(chosen)
-                                    customRakats = clamped
-                                    AppPreferences.setString("picker_custom_rakats", clamped.toString())
-                                },
-                                onStart = { launchPrayer(Prayers.custom(customRakats)) },
-                                isWatchSelected = isWatchSelected,
-                                modifier = Modifier.padding(vertical = 2.dp),
-                            )
+                    if (tab == 1) {
+                        item(key = "janazah_note") {
+                            JanazahUnsupportedBanner()
                         }
                     }
                 }
+
+                if (!isDualPanePicker) {
+                    AnimatedVisibility(
+                        visible = !prayerQueue.isEmpty,
+                        enter = fadeIn(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) +
+                            slideInVertically(tween(AppTheme.MotionStandardMs, easing = AppTheme.SubtleEaseInOut)) { it / 2 },
+                        exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) +
+                            slideOutVertically(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut)) { it / 2 },
+                    ) {
+                        ContinuousQueueDockBar(
+                            queueState = prayerQueue,
+                            onEditQueue = { showQueueEditorModal = true },
+                            onClearQueue = { prayerQueue = prayerQueue.clear() },
+                            onStartQueue = launchQueue,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
+            }
             }
             }
             }
 
             if (isDualPanePicker) {
-                // Hinge-safe Two-Pane Book / Unfolded / iPhone Duo Layout
+                // Hinge-safe Two-Pane Book / Unfolded / Tablet Layout
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -1300,32 +1382,15 @@ private fun PrayerPickerScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        TrackingModeSelectorBar(
-                            selectedMode = selectedTrackingMode,
-                            onSelect = { mode ->
-                                isWatchSelected = false
-                                AppPreferences.setBoolean("picker_watch_selected", false)
-                                onSelectTrackingMode(mode)
-                            },
-                            sensorHealth = pickerSnapshot?.health ?: initialSensorHealth,
-                            onInspectSensors = { showPickerSensorDebug = true },
-                            isWatchSelected = isWatchSelected,
-                            onSelectWatch = {
-                                isWatchSelected = true
-                                AppPreferences.setBoolean("picker_watch_selected", true)
-                                PhoneWatchSyncBridge.refreshConnection()
-                            },
-                            walkingGuardEnabled = walkingGuardEnabled,
-                            onWalkingGuardChange = { enabled ->
-                                walkingGuardEnabled = enabled
-                                FusionPreferences.saveWalkingGuardEnabled(enabled)
-                            },
-                        )
-                        MasbuqOffsetSelectorRow(
-                            selectedOffset = masbuqOffset,
-                            onSelectOffset = { masbuqOffset = it }
-                        )
-                        PickerHeroOrWatchCard(heroPrayer = activeHeroPrayer)
+                        PickerHeroOrWatchCard()
+                        AnimatedVisibility(visible = !prayerQueue.isEmpty) {
+                            ContinuousQueueDockBar(
+                                queueState = prayerQueue,
+                                onEditQueue = { showQueueEditorModal = true },
+                                onClearQueue = { prayerQueue = prayerQueue.clear() },
+                                onStartQueue = launchQueue,
+                            )
+                        }
                         QuickRakatTargetSelector(
                             selectedRakats = customRakats,
                             onSelectRakats = { chosen ->
@@ -1477,6 +1542,78 @@ private fun PrayerPickerScreen(
             onDismiss = { selectedHistoryRecord = null }
         )
     }
+
+    if (showTrackingSetupModal) {
+        TrackingSetupModal(
+            selectedMode = selectedTrackingMode,
+            onSelectMode = { mode ->
+                isWatchSelected = false
+                AppPreferences.setBoolean("picker_watch_selected", false)
+                onSelectTrackingMode(mode)
+            },
+            sensorHealth = pickerSnapshot?.health ?: initialSensorHealth,
+            onInspectSensors = { showPickerSensorDebug = true },
+            isWatchSelected = isWatchSelected,
+            onSelectWatch = if (watchState.isSupported) {
+                {
+                    isWatchSelected = true
+                    AppPreferences.setBoolean("picker_watch_selected", true)
+                    PhoneWatchSyncBridge.refreshConnection()
+                }
+            } else {
+                null
+            },
+            walkingGuardEnabled = walkingGuardEnabled,
+            onWalkingGuardChange = { enabled ->
+                walkingGuardEnabled = enabled
+                FusionPreferences.saveWalkingGuardEnabled(enabled)
+            },
+            masbuqOffset = masbuqOffset,
+            onSelectMasbuqOffset = { masbuqOffset = it },
+            onDismiss = { showTrackingSetupModal = false },
+        )
+    }
+
+    if (showQueueEditorModal) {
+        PrayerQueueEditorModal(
+            queueState = prayerQueue,
+            customRakats = customRakats,
+            onSelectCustomRakats = { chosen ->
+                val clamped = clampCustomRakatTarget(chosen)
+                customRakats = clamped
+                AppPreferences.setString("picker_custom_rakats", clamped.toString())
+            },
+            onAddCustomToQueue = { customPrayer ->
+                prayerQueue = prayerQueue.enqueue(customPrayer)
+            },
+            onMoveUp = { idx -> prayerQueue = prayerQueue.moveUp(idx) },
+            onMoveDown = { idx -> prayerQueue = prayerQueue.moveDown(idx) },
+            onRemoveAt = { idx -> prayerQueue = prayerQueue.removeAt(idx) },
+            onClear = { prayerQueue = prayerQueue.clear() },
+            onStartQueue = {
+                showQueueEditorModal = false
+                launchQueue()
+            },
+            onDismiss = { showQueueEditorModal = false },
+        )
+    }
+
+    if (showCustomRakatModal) {
+        CustomRakatModal(
+            selectedRakats = customRakats,
+            onSelectRakats = { chosen ->
+                val clamped = clampCustomRakatTarget(chosen)
+                customRakats = clamped
+                AppPreferences.setString("picker_custom_rakats", clamped.toString())
+            },
+            onStart = { launchPrayer(Prayers.custom(customRakats)) },
+            onAddToQueue = { customPrayer ->
+                prayerQueue = prayerQueue.enqueue(customPrayer)
+            },
+            isWatchSelected = isWatchSelected,
+            onDismiss = { showCustomRakatModal = false },
+        )
+    }
     }
 }
 
@@ -1502,15 +1639,26 @@ internal fun shouldShowCameraGuardHoldPill(
 private fun SessionScreen(
     prayer: Prayer,
     masbuqOffset: Int = 0,
+    prayerQueue: List<Prayer> = emptyList(),
     trackingMode: TrackingMode,
     onTrackingModeChange: (TrackingMode) -> Unit,
     onBack: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
-    val initialMasbuq = masbuqOffset.coerceIn(0, (prayer.rakats - 1).coerceAtLeast(0))
-    val isTaraweeh = prayer.id == "taraweeh"
-    val session = remember(prayer, initialMasbuq) {
-        PrayerSession(prayer).apply {
+    val activeQueue = remember(prayer, prayerQueue) {
+        if (prayerQueue.isNotEmpty()) prayerQueue else listOf(prayer)
+    }
+    var queueIndex by remember(activeQueue) { mutableStateOf(0) }
+    val isQueuedSession = activeQueue.size > 1
+    fun activePrayerLive(): Prayer = activeQueue[queueIndex.coerceIn(0, activeQueue.lastIndex)]
+    fun isTaraweehLive(): Boolean = activePrayerLive().id == "taraweeh"
+    val activePrayer = activePrayerLive()
+    val isTaraweeh = activePrayer.id == "taraweeh"
+    val nextQueuedPrayer = activeQueue.getOrNull(queueIndex + 1)
+    val firstPrayer = activeQueue.first()
+    val initialMasbuq = masbuqOffset.coerceIn(0, (firstPrayer.rakats - 1).coerceAtLeast(0))
+    val session = remember(activeQueue, initialMasbuq) {
+        PrayerSession(firstPrayer).apply {
             if (initialMasbuq > 0) {
                 startFrom(initialMasbuq + 1)
             }
@@ -1518,6 +1666,7 @@ private fun SessionScreen(
     }
     val state by session.state.collectAsState()
     val c = state.counter
+    var reachedTargetInCurrentQueueItem by remember(session, queueIndex) { mutableStateOf(false) }
     var front by remember { mutableStateOf(false) }
     var showReviewModal by remember(session) { mutableStateOf(false) }
     var sessionDiscarded by remember(session) { mutableStateOf(false) }
@@ -1646,7 +1795,7 @@ private fun SessionScreen(
         return currentCompleted > activeMasbuqOffset ||
             hasPerformedProgress ||
             hasReviewAttentionEvents ||
-            (isTaraweeh && taraweehCumulativeRakats > 0)
+            (isTaraweehLive() && taraweehCumulativeRakats > 0)
     }
 
     // Block hardware back while touch-locked inside a pocket; otherwise open Post-Session Review if real progress happened
@@ -1666,7 +1815,7 @@ private fun SessionScreen(
         mutableStateOf(currentTimeMillis())
     }
     var activeSessionId by remember(session) {
-        mutableStateOf("${activeSessionTimestamp}_${prayer.id}_0")
+        mutableStateOf("${activeSessionTimestamp}_${firstPrayer.id}_0")
     }
     // Track true sensor/AI-detected rakats separately from live HUD +1/-1 manual adjustments
     var autoDetectedRakats by remember(session) {
@@ -1678,8 +1827,10 @@ private fun SessionScreen(
 
     val notificationPermission = rememberNotificationPermissionState()
     val latestStrings by rememberUpdatedState(strings)
-    fun currentHistoryPrayerName(): String =
-        if (isTaraweeh) "${prayer.name} #$taraweehSetNumber" else prayer.name
+    fun currentHistoryPrayerName(): String {
+        val current = activePrayerLive()
+        return if (current.id == "taraweeh") "${current.name} #$taraweehSetNumber" else current.name
+    }
 
     fun localizedTrackingModeShort(mode: TrackingMode, appStrings: AppStrings): String = when (mode) {
         TrackingMode.CAMERA -> appStrings.modeCameraShort
@@ -1689,8 +1840,9 @@ private fun SessionScreen(
     }
 
     fun currentLocalizedPrayerTitle(appStrings: AppStrings): String {
-        val localizedBase = appStrings.getPrayerName(prayer.id, prayer.name)
-        return if (isTaraweeh) "$localizedBase #$taraweehSetNumber" else localizedBase
+        val current = activePrayerLive()
+        val localizedBase = appStrings.getPrayerName(current.id, current.name)
+        return if (current.id == "taraweeh") "$localizedBase #$taraweehSetNumber" else localizedBase
     }
 
     fun persistCurrentSessionSnapshot(
@@ -1700,6 +1852,7 @@ private fun SessionScreen(
         confidenceName: String,
         corrections: List<CorrectionEvent> = liveCorrectionEvents,
     ) {
+        val taraweehNow = isTaraweehLive()
         PrayerHistoryRepository.upsertSession(
             sessionId = activeSessionId,
             prayerName = currentHistoryPrayerName(),
@@ -1717,15 +1870,107 @@ private fun SessionScreen(
                 masbuqOffset = activeMasbuqOffset,
                 isManualEntry = false,
                 correctionEvents = corrections,
-                taraweehSetNumber = if (isTaraweeh) taraweehSetNumber else 0,
-                taraweehCumulativeRakats = if (isTaraweeh) taraweehCumulativeRakats + completedRakats else 0,
+                taraweehSetNumber = if (taraweehNow) taraweehSetNumber else 0,
+                taraweehCumulativeRakats = if (taraweehNow) taraweehCumulativeRakats + completedRakats else 0,
             ),
         )
     }
 
+    fun advanceToNextQueuedPrayer(preserveStandingQiyam: Boolean) {
+        val nextIdx = queueIndex + 1
+        val nextPrayer = activeQueue.getOrNull(nextIdx) ?: return
+        val latest = session.state.value.counter
+        if (latest.completed > activeMasbuqOffset || (hasPerformedProgress && latest.completed > 0)) {
+            persistCurrentSessionSnapshot(
+                completedRakats = latest.completed,
+                targetRakats = latest.target,
+                missedRukuCount = latest.rakatsWithoutRuku,
+                confidenceName = latest.confidence.name,
+            )
+        }
+        val now = currentTimeMillis()
+        queueIndex = nextIdx
+        activeMasbuqOffset = 0
+        taraweehSetNumber = 1
+        taraweehCumulativeRakats = 0
+        resetSequence += 1
+        activeSessionTimestamp = now
+        activeSessionId = "${now}_${nextPrayer.id}_$resetSequence"
+        autoDetectedRakats = 0
+        liveCorrectionEvents = emptyList()
+        reviewTimelineEntries = emptyList()
+        hasReviewAttentionEvents = false
+        hasPerformedProgress = false
+        reachedTargetInCurrentQueueItem = false
+        session.setPrayer(nextPrayer)
+        fusionHost.withEngine { eng ->
+            eng.setTargetRakats(nextPrayer.rakats)
+            if (preserveStandingQiyam) {
+                eng.setCompletedRakats(0)
+            } else {
+                eng.resetCycleForNewStart(0)
+            }
+        }
+        PlatformFeedback.calibrated()
+        debugLogs = debugLogBuffer.add(
+            category = "QUEUE",
+            message = "Advanced to ${nextPrayer.name} (${nextIdx + 1}/${activeQueue.size})",
+            timestampMs = now,
+        )
+        if (!trackingMode.usesCamera) {
+            val s = latestStrings
+            updateLockScreenSensorStatus(
+                title = "${s.getPrayerName(nextPrayer.id, nextPrayer.name)} • 0/${nextPrayer.rakats} ${s.rakatsLabel}",
+                detail = s.sessionQueueStepBadge
+                    .replace("%1", (nextIdx + 1).toString())
+                    .replace("%2", activeQueue.size.toString()),
+                immediate = true,
+            )
+        }
+    }
+
+    // Fiqh-safe hands-free continuous queue progression in full-body V3 modes:
+    // Never auto-advances on a blind timer (worshippers sit for Tashahhud/Dua or Sajda Sahw).
+    // Arms only once the target is reached in TASHAHHUD, then advances when the worshipper stands
+    // back up into QIYAM for 600 ms so the new Qiyam begins Rakat 1 of the next queued Namaz seamlessly.
+    val currentPhaseState = fusionStatus?.currentState
+    LaunchedEffect(
+        isQueuedSession,
+        isV3,
+        trackingMode,
+        queueIndex,
+        c.completed,
+        c.target,
+        currentPhaseState,
+        showReviewModal,
+        state.paused,
+    ) {
+        if (!isQueuedSession || nextQueuedPrayer == null || !isV3 || trackingMode == TrackingMode.PRAYER_MAT) {
+            return@LaunchedEffect
+        }
+        if (c.completed < c.target) {
+            reachedTargetInCurrentQueueItem = false
+            return@LaunchedEffect
+        }
+        if (showReviewModal || state.paused) return@LaunchedEffect
+        if (currentPhaseState == PrayerPhaseState.TASHAHHUD) {
+            reachedTargetInCurrentQueueItem = true
+        } else if (reachedTargetInCurrentQueueItem && currentPhaseState == PrayerPhaseState.QIYAM) {
+            delay(600L)
+            if (
+                !showReviewModal &&
+                !session.state.value.paused &&
+                fusionStatus?.currentState == PrayerPhaseState.QIYAM &&
+                session.state.value.counter.completed >= session.state.value.counter.target
+            ) {
+                advanceToNextQueuedPrayer(preserveStandingQiyam = true)
+            }
+        }
+    }
+
     // Immediate non-visual haptic confirmation, lock-screen notification updates, and history saving.
     // Wired directly to PrayerSession.onEvent so everything fires synchronously even while screen is locked!
-    DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp, taraweehSetNumber, isV3) {
+    DisposableEffect(session, trackingMode, activeSessionId, activeSessionTimestamp, taraweehSetNumber, isV3, queueIndex) {
         session.onEvent = { event ->
             val s = latestStrings
             when (event) {
@@ -1874,6 +2119,7 @@ private fun SessionScreen(
         hasPerformedProgress,
         taraweehSetNumber,
         taraweehCumulativeRakats,
+        queueIndex,
     ) {
         if (sessionDiscarded || sessionReviewedAndFinalized) return@LaunchedEffect
         val latest = session.state.value.counter
@@ -2514,7 +2760,7 @@ private fun SessionScreen(
                     ) {
                         val backChevron = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "›" else "‹"
                         Text(
-                            text = "$backChevron ${strings.getPrayerName(prayer.id, prayer.name)}",
+                            text = "$backChevron ${strings.getPrayerName(activePrayer.id, activePrayer.name)}",
                             color = AppTheme.TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -3175,7 +3421,7 @@ private fun SessionScreen(
                                 activeMasbuqOffset = 0
                                 resetSequence += 1
                                 activeSessionTimestamp = now
-                                activeSessionId = "${now}_${prayer.id}_$resetSequence"
+                                activeSessionId = "${now}_${activePrayer.id}_$resetSequence"
                                 autoDetectedRakats = 0
                                 liveCorrectionEvents = emptyList()
                                 reviewTimelineEntries = emptyList()
@@ -3197,6 +3443,52 @@ private fun SessionScreen(
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
                         )
+                    }
+                }
+
+                if (isQueuedSession && c.completed >= c.target) {
+                    Spacer(Modifier.height(6.dp))
+                    if (nextQueuedPrayer != null) {
+                        val nextLabel = strings.sessionQueueNextButton
+                            .replace("%1", strings.getPrayerName(nextQueuedPrayer.id, nextQueuedPrayer.name))
+                            .replace("%2", nextQueuedPrayer.rakats.toString())
+                        NeoTactileButton(
+                            text = nextLabel,
+                            onClick = { advanceToNextQueuedPrayer(preserveStandingQiyam = false) },
+                            isActive = true,
+                            height = 48.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("session_queue_next_button"),
+                        )
+                        if (isV3 && trackingMode != TrackingMode.PRAYER_MAT) {
+                            Text(
+                                text = strings.sessionQueueStandUpHint,
+                                fontSize = 11.sp,
+                                color = AppTheme.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("session_queue_completed_badge")
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppTheme.AccentEmerald.copy(alpha = 0.16f))
+                                .border(1.dp, AppTheme.AccentEmerald.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "✓ ${strings.sessionQueueCompletedAll.replace("%1", activeQueue.size.toString())}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.AccentEmerald,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
 
@@ -3355,7 +3647,7 @@ private fun SessionScreen(
                                     val now = currentTimeMillis()
                                     resetSequence += 1
                                     activeSessionTimestamp = now
-                                    activeSessionId = "${now}_${prayer.id}_$resetSequence"
+                                    activeSessionId = "${now}_${activePrayer.id}_$resetSequence"
                                 } else {
                                     PrayerHistoryRepository.deleteSession(activeSessionId)
                                     SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
@@ -3470,12 +3762,23 @@ private fun SessionScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "${strings.getPrayerName(prayer.id, prayer.name)} • ${prayer.rakats} ${strings.rakatsLabel}",
+                                                text = "${strings.getPrayerName(activePrayer.id, activePrayer.name)} • ${activePrayer.rakats} ${strings.rakatsLabel}",
                                                 fontSize = (12.5f * hudScale).sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = AppTheme.TextSecondary,
                                                 maxLines = 1,
                                             )
+                                            if (isQueuedSession) {
+                                                Text(
+                                                    text = strings.sessionQueueStepBadge
+                                                        .replace("%1", (queueIndex + 1).toString())
+                                                        .replace("%2", activeQueue.size.toString()),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = AppTheme.ElectricBlueTop,
+                                                    modifier = Modifier.testTag("session_queue_step_badge"),
+                                                )
+                                            }
                                             if (isTaraweeh) {
                                                 Text(
                                                     text = strings.taraweehSetBadge
@@ -3567,12 +3870,23 @@ private fun SessionScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "${strings.getPrayerName(prayer.id, prayer.name)} • ${prayer.rakats} ${strings.rakatsLabel}",
+                                                text = "${strings.getPrayerName(activePrayer.id, activePrayer.name)} • ${activePrayer.rakats} ${strings.rakatsLabel}",
                                                 fontSize = if (isCameraLandscape) 11.5.sp else (12.5f * hudScale).sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = AppTheme.TextSecondary,
                                                 maxLines = 1,
                                             )
+                                            if (isQueuedSession) {
+                                                Text(
+                                                    text = strings.sessionQueueStepBadge
+                                                        .replace("%1", (queueIndex + 1).toString())
+                                                        .replace("%2", activeQueue.size.toString()),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = AppTheme.ElectricBlueTop,
+                                                    modifier = Modifier.testTag("session_queue_step_badge"),
+                                                )
+                                            }
                                             if (isTaraweeh) {
                                                 Text(
                                                     text = strings.taraweehSetBadge
@@ -3823,7 +4137,7 @@ private fun SessionScreen(
             exit = fadeOut(tween(AppTheme.MotionFastMs, easing = AppTheme.SubtleEaseInOut))
         ) {
             PocketTouchLockShield(
-                prayerName = strings.getPrayerName(prayer.id, prayer.name),
+                prayerName = strings.getPrayerName(activePrayer.id, activePrayer.name),
                 completed = c.completed,
                 target = c.target,
                 postureLabel = strings.getPostureName(state.posture),
@@ -3897,7 +4211,7 @@ private fun SessionScreen(
                     } else {
                         val started = PhoneDebugRecorder.startRecording(
                             mode = trackingMode,
-                            prayerName = prayer.name,
+                            prayerName = activePrayer.name,
                             expectedRakats = c.target,
                             calibrationProfileEncoded = savedProfile.encodeToString(),
                         )
@@ -3922,7 +4236,7 @@ private fun SessionScreen(
         if (showReviewModal) {
             PhonePostSessionReviewModal(
                 sessionId = activeSessionId,
-                prayerName = strings.getPrayerName(prayer.id, currentHistoryPrayerName()),
+                prayerName = strings.getPrayerName(activePrayer.id, currentHistoryPrayerName()),
                 rawCompletedRakats = autoDetectedRakats,
                 targetRakats = c.target,
                 confidence = c.confidence,
