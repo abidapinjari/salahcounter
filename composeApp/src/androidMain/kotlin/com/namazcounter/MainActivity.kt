@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.namazcounter.platform.ActionGraphStorage
 import com.namazcounter.platform.AndroidPhoneWatchSyncAdapter
 import com.namazcounter.platform.AndroidSensorServiceBus
 import com.namazcounter.platform.AppPreferences
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
         AppPreferences.init(applicationContext)
         PlatformFeedback.init(applicationContext)
         PhoneDebugRecorder.init(applicationContext)
+        ActionGraphStorage.init(applicationContext)
         PlatformStoreActions.init(applicationContext)
         PlatformStoreActions.attachActivity(this, updateResultLauncher)
         AndroidSensorServiceBus.init(applicationContext)

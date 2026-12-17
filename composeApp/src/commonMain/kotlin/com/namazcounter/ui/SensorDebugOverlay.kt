@@ -157,6 +157,7 @@ fun SensorDebugOverlay(
     onToggleRecordCsv: (() -> Unit)? = null,
     onMarkGroundTruth: ((String) -> Unit)? = null,
     onShareRecordedCsv: (() -> Unit)? = null,
+    onOpenLiveGraph: (() -> Unit)? = null,
     sensorEventsPerSec: Int = 0,
     cameraFps: Int = 0,
 ) {
@@ -218,6 +219,27 @@ fun SensorDebugOverlay(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onOpenLiveGraph != null) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("debug_live_graph_button")
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppTheme.AccentEmerald.copy(alpha = 0.20f))
+                                .border(1.dp, AppTheme.AccentEmerald.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenLiveGraph)
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = strings.actionGraphLiveButton,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppTheme.AccentEmerald
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)

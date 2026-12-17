@@ -99,6 +99,7 @@ internal fun stepDeleteAllLocalDataConfirmation(
 internal fun performDeleteAllLocalData() {
     SessionAuditRepository.clearAllLocalData()
     PhoneWatchSyncBridge.clearSyncedStateAndFiles()
+    com.namazcounter.platform.ActionGraphStorage.clearAllTraces()
     InAppReviewTracker.reset()
     AppPreferences.setString(PREF_TRACKING_MODE, TrackingMode.CAMERA.storageKey)
     AppPreferences.setString(PREF_CAMERA_LENS_MODE, CameraLensMode.AUTO.name)

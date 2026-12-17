@@ -570,6 +570,7 @@ fun PhonePostSessionReviewModal(
     timelineEntries: List<SessionReviewTimelineEntry> = emptyList(),
     autoScrollToTimeline: Boolean = false,
     onResume: (editedRakats: Int, editedCorrections: List<CorrectionEvent>) -> Unit = { _, _ -> },
+    onOpenActionGraph: (() -> Unit)? = null,
     onSave: (finalRakats: Int, corrections: List<CorrectionEvent>) -> Unit,
     onDiscard: () -> Unit,
 ) {
@@ -826,6 +827,28 @@ fun PhonePostSessionReviewModal(
                             }
                         }
                     }
+                }
+            }
+
+            if (onOpenActionGraph != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("review_see_detected_button")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppTheme.SanctuaryTeal.copy(alpha = 0.14f))
+                        .border(1.2.dp, AppTheme.SanctuaryTeal.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenActionGraph)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.actionGraphSeeDetected,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.SanctuaryTeal,
+                    )
                 }
             }
 
@@ -1091,6 +1114,8 @@ fun HistoryDetailAuditModal(
     record: PrayerHistoryRecord,
     audit: SessionAuditMetadata?,
     onEditCount: ((newRakats: Int) -> Unit)? = null,
+    hasActionGraph: Boolean = false,
+    onOpenActionGraph: (() -> Unit)? = null,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1295,6 +1320,29 @@ fun HistoryDetailAuditModal(
                             color = AppTheme.TextSecondary,
                         )
                     }
+                }
+            }
+
+            if (hasActionGraph && onOpenActionGraph != null) {
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("history_detail_action_graph_button")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppTheme.SanctuaryTeal.copy(alpha = 0.14f))
+                        .border(1.2.dp, AppTheme.SanctuaryTeal.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenActionGraph)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.actionGraphSeeDetected,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppTheme.SanctuaryTeal,
+                    )
                 }
             }
 

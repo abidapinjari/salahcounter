@@ -122,6 +122,8 @@ import com.namazcounter.domain.fusion.FusionEngine
 import com.namazcounter.domain.fusion.FusionStatus
 import com.namazcounter.domain.fusion.PrayerPhaseState
 import com.namazcounter.domain.fusion.UncertainRakatReason
+import com.namazcounter.domain.fusion.trace.FusionTraceSnapshot
+import com.namazcounter.platform.ActionGraphStorage
 import com.namazcounter.platform.AppPreferences
 import com.namazcounter.platform.CameraPoseView
 import com.namazcounter.platform.FusionPipelineHost
@@ -315,6 +317,7 @@ private fun PrayerPickerScreen(
     var showCalibrationCoach by remember { mutableStateOf(false) }
     var showManualEntry by remember { mutableStateOf(false) }
     var selectedHistoryRecord by remember { mutableStateOf<PrayerHistoryRecord?>(null) }
+    var historyActionGraphPair by remember { mutableStateOf<Pair<String, FusionTraceSnapshot>?>(null) }
     var walkingGuardEnabled by remember { mutableStateOf(FusionPreferences.loadWalkingGuardEnabled()) }
     var pickerEngineVersion by remember {
         mutableStateOf(
@@ -392,7 +395,7 @@ private fun PrayerPickerScreen(
     )
 
     val anyModalOpen = showPickerSensorDebug || showCalibrationCoach ||
-        showManualEntry || selectedHistoryRecord != null ||
+        showManualEntry || selectedHistoryRecord != null || historyActionGraphPair != null ||
         showTrackingSetupModal || showQueueEditorModal || showCustomRakatModal
     if (!anyModalOpen && selectedTab != 0) {
         BackHandler { selectedTab = 0 }
@@ -1535,11 +1538,29 @@ private fun PrayerPickerScreen(
                         ?: currentRecord.copy(completedRakats = clamped)
                 }
             },
+            hasActionGraph = ActionGraphStorage.hasTrace(currentRecord.id),
+            onOpenActionGraph = {
+                val loaded = ActionGraphStorage.loadTrace(currentRecord.id)
+                if (loaded != null) {
+                    historyActionGraphPair = currentRecord.id to loaded
+                }
+            },
             onDelete = {
                 SessionAuditRepository.deleteSessionWithTombstone(currentRecord.id)
+                ActionGraphStorage.deleteTrace(currentRecord.id)
                 selectedHistoryRecord = null
             },
             onDismiss = { selectedHistoryRecord = null }
+        )
+    }
+
+    val historyGraph = historyActionGraphPair
+    if (historyGraph != null) {
+        ActionGraphScreen(
+            snapshot = historyGraph.second,
+            liveUpdates = false,
+            onShare = { snap -> ActionGraphStorage.shareActionGraph(snap, historyGraph.first) },
+            onClose = { historyActionGraphPair = null },
         )
     }
 
@@ -1772,6 +1793,8 @@ private fun SessionScreen(
     val debugLogBuffer = remember(session) { SensorDebugLogBuffer(maxEntries = 60) }
     var debugLogs by remember(session) { mutableStateOf<List<SensorDebugLogEntry>>(emptyList()) }
     var showSensorDebug by remember(session) { mutableStateOf(false) }
+    var showLiveActionGraph by remember(session) { mutableStateOf(false) }
+    var reviewActionGraphSnapshot by remember(session) { mutableStateOf<FusionTraceSnapshot?>(null) }
     LaunchedEffect(showSensorDebug) {
         if (showSensorDebug) {
             latestSnapshot = latestSnapshotRef[0]
@@ -1799,7 +1822,7 @@ private fun SessionScreen(
     }
 
     // Block hardware back while touch-locked inside a pocket; otherwise open Post-Session Review if real progress happened
-    BackHandler(enabled = !showSensorDebug && !showReviewModal && !wizardActive) {
+    BackHandler(enabled = !showSensorDebug && !showLiveActionGraph && reviewActionGraphSnapshot == null && !showReviewModal && !wizardActive) {
         if (pocketShieldActive && trackingMode.isPocket) {
             // Intentionally consumed; require deliberate 1.5s hold-to-unlock
         } else if (hasUnsavedMeaningfulWork()) {
@@ -1874,6 +1897,10 @@ private fun SessionScreen(
                 taraweehCumulativeRakats = if (taraweehNow) taraweehCumulativeRakats + completedRakats else 0,
             ),
         )
+        val traceSnap = fusionHost.withEngine { it.snapshotTrace("1.0.0", targetRakats) }
+        if (traceSnap.sampleCount > 0 || traceSnap.events.isNotEmpty()) {
+            ActionGraphStorage.saveTrace(activeSessionId, traceSnap)
+        }
     }
 
     fun advanceToNextQueuedPrayer(preserveStandingQiyam: Boolean) {
@@ -3068,7 +3095,10 @@ private fun SessionScreen(
                         session.adjust(+1)
                         val updated = session.state.value.counter
                         if (updated.completed != prev) {
-                            fusionHost.withEngine { it.setCompletedRakats(updated.completed) }
+                            fusionHost.withEngine {
+                                it.setCompletedRakats(updated.completed)
+                                it.recordManualAdjust(updated.completed - prev, updated.completed, "uncertain_rakat_toast_confirm")
+                            }
                             hasPerformedProgress = true
                             liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                 eventId = "${activeSessionId}_uncertain_${liveCorrectionEvents.size + 1}_$now",
@@ -3541,7 +3571,10 @@ private fun SessionScreen(
                                 session.adjust(-1)
                                 val next = session.state.value.counter.completed
                                 if (next != prev) {
-                                    fusionHost.withEngine { it.setCompletedRakats(next) }
+                                    fusionHost.withEngine {
+                                        it.setCompletedRakats(next)
+                                        it.recordManualAdjust(next - prev, next, "phone_live_hud_adjustment")
+                                    }
                                     hasPerformedProgress = next > activeMasbuqOffset
                                     liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                         eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
@@ -3597,7 +3630,10 @@ private fun SessionScreen(
                                 session.adjust(+1)
                                 val updated = session.state.value.counter
                                 if (updated.completed != prev) {
-                                    fusionHost.withEngine { it.setCompletedRakats(updated.completed) }
+                                    fusionHost.withEngine {
+                                        it.setCompletedRakats(updated.completed)
+                                        it.recordManualAdjust(updated.completed - prev, updated.completed, "phone_live_hud_adjustment")
+                                    }
                                     hasPerformedProgress = true
                                     liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                         eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
@@ -4227,8 +4263,29 @@ private fun SessionScreen(
                 onShareRecordedCsv = {
                     PhoneDebugRecorder.shareLastRecording()
                 },
+                onOpenLiveGraph = {
+                    showLiveActionGraph = true
+                },
                 sensorEventsPerSec = fusionHost.sensorEventsPerSec,
                 cameraFps = cameraFps,
+            )
+        }
+
+        if (showLiveActionGraph) {
+            val initialLiveSnap = remember(fusionHost, showLiveActionGraph) {
+                fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target, lastWindowMs = 60_000L) }
+            }
+            ActionGraphScreen(
+                snapshot = initialLiveSnap,
+                liveUpdates = true,
+                onRefreshLive = {
+                    fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target, lastWindowMs = 60_000L) }
+                },
+                onShare = {
+                    val fullSnap = fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target) }
+                    ActionGraphStorage.shareActionGraph(fullSnap, activeSessionId)
+                },
+                onClose = { showLiveActionGraph = false },
             )
         }
 
@@ -4251,15 +4308,32 @@ private fun SessionScreen(
                     val delta = editedRakats - session.state.value.counter.completed
                     if (delta != 0) {
                         session.adjust(delta)
-                        fusionHost.withEngine { it.setCompletedRakats(session.state.value.counter.completed) }
+                        fusionHost.withEngine {
+                            it.setCompletedRakats(session.state.value.counter.completed)
+                            it.recordManualAdjust(delta, session.state.value.counter.completed, "phone_post_session_review")
+                        }
                         hasPerformedProgress = editedRakats > activeMasbuqOffset
                     }
                     liveCorrectionEvents = editedCorrections
                     showReviewModal = false
                     syncPauseState()
                 },
+                onOpenActionGraph = if (canShowActionGraphInReview(trackingMode)) {
+                    {
+                        reviewActionGraphSnapshot = fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target) }
+                    }
+                } else {
+                    null
+                },
                 onSave = { finalRakats, corrections ->
-                    fusionHost.withEngine { it.stopSession() }
+                    val reviewDelta = finalRakats - session.state.value.counter.completed
+                    fusionHost.withEngine {
+                        if (reviewDelta != 0) {
+                            it.setCompletedRakats(finalRakats)
+                            it.recordManualAdjust(reviewDelta, finalRakats, "phone_post_session_review")
+                        }
+                        it.stopSession()
+                    }
                     session.stopSession()
                     sessionDiscarded = false
                     sessionReviewedAndFinalized = true
@@ -4285,6 +4359,7 @@ private fun SessionScreen(
                         sessionDiscarded = true
                         PrayerHistoryRepository.deleteSession(activeSessionId)
                         SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
+                        ActionGraphStorage.deleteTrace(activeSessionId)
                     }
                     showReviewModal = false
                     onBack()
@@ -4296,9 +4371,20 @@ private fun SessionScreen(
                     sessionReviewedAndFinalized = true
                     PrayerHistoryRepository.deleteSession(activeSessionId)
                     SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
+                    ActionGraphStorage.deleteTrace(activeSessionId)
                     showReviewModal = false
                     onBack()
                 }
+            )
+        }
+
+        val reviewGraph = reviewActionGraphSnapshot
+        if (reviewGraph != null) {
+            ActionGraphScreen(
+                snapshot = reviewGraph,
+                liveUpdates = false,
+                onShare = { snap -> ActionGraphStorage.shareActionGraph(snap, activeSessionId) },
+                onClose = { reviewActionGraphSnapshot = null },
             )
         }
     }

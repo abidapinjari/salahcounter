@@ -562,6 +562,17 @@ interface AppStrings {
     val sessionQueueNextButton: String
     val sessionQueueStandUpHint: String
     val sessionQueueCompletedAll: String
+    val actionGraphTitle: String
+    val actionGraphSeeDetected: String
+    val actionGraphLiveButton: String
+    val actionGraphFitAll: String
+    val actionGraphShareButton: String
+    val actionGraphShareFailed: String
+    val actionGraphEmptyTitle: String
+    val actionGraphEmptyHint: String
+    val actionGraphTapToInspect: String
+    val actionGraphLiveWindowBadge: String
+    val actionGraphTruncatedNotice: String
 }
 
 /**

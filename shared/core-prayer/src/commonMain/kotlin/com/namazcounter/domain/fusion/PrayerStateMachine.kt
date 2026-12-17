@@ -3,6 +3,8 @@ package com.namazcounter.domain.fusion
 import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.TrackingMode
+import com.namazcounter.domain.fusion.trace.FusionTraceRecorder
+import com.namazcounter.domain.fusion.trace.RejectReason
 import kotlin.math.abs
 
 /**
@@ -155,6 +157,9 @@ class PrayerStateMachine(
     /** Reusable output populated in-place by [step]. */
     val output: StateMachineStepOutput = StateMachineStepOutput()
 
+    /** Optional side-channel trace recorder (zero hot-path allocations; never influences decisions). */
+    var traceRecorder: FusionTraceRecorder? = null
+
     var currentState: PrayerPhaseState = PrayerPhaseState.IDLE
         private set
     var inTransition: Boolean = false
@@ -186,6 +191,21 @@ class PrayerStateMachine(
     private var sajdaCandMs: Long = 0L
     private var jalsaCandMs: Long = 0L
     private var smStillRunMs: Long = 0L
+    var lastBodySettled: Boolean = false
+        private set
+
+    // Trace side-channel state (never alters detection behavior)
+    private var gateHoldActive: Boolean = false
+    private var gateHoldState: ActivityState = ActivityState.STILL
+    private var gateHoldStartMs: Long = Long.MIN_VALUE
+    private var lastTrackedOcclusion: OcclusionState = OcclusionState.FULL
+    private var lastTrackedOcclusionInit: Boolean = false
+
+    val qiyamCandidateMs: Long get() = qiyamCandMs
+    val rukuCandidateMs: Long get() = rukuCandMs
+    val sajdaCandidateMs: Long get() = sajdaCandMs
+    val jalsaCandidateMs: Long get() = jalsaCandMs
+    val stillRunMs: Long get() = smStillRunMs
 
     // Active rakat cycle tracking & per-posture dwell observations for TempoModel
     private var cycleStartMs: Long = Long.MIN_VALUE
@@ -289,6 +309,7 @@ class PrayerStateMachine(
         cameraStandUpConfirmed: Boolean = true,
         cameraSettled: Boolean = true,
         occlusionState: OcclusionState = OcclusionState.FULL,
+        gapDurationMs: Long = 0L,
     ): StateMachineStepOutput {
         output.eventType = FusionEventType.NONE
         output.rakatScore = 0f
@@ -316,8 +337,10 @@ class PrayerStateMachine(
 
         // 1. Sensor gap handling: freeze in-progress state, emit GAP_FROZEN, mark UNCERTAIN, never invent steps
         if (gapDetected) {
+            val prevBeforeGap = currentState
             if (currentState != PrayerPhaseState.IDLE && currentState != PrayerPhaseState.TASHAHHUD) {
                 currentState = PrayerPhaseState.IDLE
+                traceRecorder?.recordPhaseChange(nowMs, prevBeforeGap, PrayerPhaseState.IDLE)
             }
             inTransition = false
             resetCycleFlags()
@@ -326,8 +349,20 @@ class PrayerStateMachine(
             lastConfidence = CounterConfidence.UNCERTAIN
             output.eventType = FusionEventType.GAP_FROZEN
             output.rakatConfidence = CounterConfidence.UNCERTAIN
+            traceRecorder?.recordGapFrozen(nowMs, gapDurationMs)
             syncOutput(belief.observedMask)
             return output
+        }
+
+        // Track camera occlusion state transitions for trace side-channel
+        if (mode == TrackingMode.CAMERA) {
+            if (!lastTrackedOcclusionInit) {
+                lastTrackedOcclusion = occlusionState
+                lastTrackedOcclusionInit = true
+            } else if (occlusionState != lastTrackedOcclusion) {
+                traceRecorder?.recordOcclusionChange(nowMs, lastTrackedOcclusion, occlusionState)
+                lastTrackedOcclusion = occlusionState
+            }
         }
 
         // 2. Camera TARGET_OCCLUDED handling: freeze state machine, emit no posture, resume on return
@@ -366,10 +401,38 @@ class PrayerStateMachine(
             resetUnexplainedSajda()
         }
         if (!activity.state.allowsStateAdvance) {
+            val tr = traceRecorder
+            if (tr != null && tr.enabled) {
+                if (!gateHoldActive) {
+                    gateHoldActive = true
+                    gateHoldState = activity.state
+                    gateHoldStartMs = nowMs
+                    tr.recordGateHoldStart(nowMs, activity.state, activity.reasonBits)
+                } else if (gateHoldState != activity.state) {
+                    val prevDur = if (gateHoldStartMs != Long.MIN_VALUE) (nowMs - gateHoldStartMs).coerceAtLeast(0L) else 0L
+                    tr.recordGateHoldEnd(nowMs, gateHoldState, prevDur)
+                    gateHoldState = activity.state
+                    gateHoldStartMs = nowMs
+                    tr.recordGateHoldStart(nowMs, activity.state, activity.reasonBits)
+                }
+                tr.recordTransitionRejected(
+                    tMs = nowMs,
+                    from = currentState,
+                    wanted = inferWantedPhaseForTrace(belief, currentState),
+                    reason = RejectReason.GATE_HELD,
+                    detailValue = activity.blockingDurationMs.toFloat(),
+                    detailBits = activity.reasonBits,
+                )
+            }
             resetCandidateTimers()
             smStillRunMs = 0L
             syncOutput(belief.observedMask)
             return output
+        } else if (gateHoldActive) {
+            val holdDur = if (gateHoldStartMs != Long.MIN_VALUE) (nowMs - gateHoldStartMs).coerceAtLeast(0L) else 0L
+            traceRecorder?.recordGateHoldEnd(nowMs, gateHoldState, holdDur)
+            gateHoldActive = false
+            gateHoldStartMs = Long.MIN_VALUE
         }
 
         // 4. Relative max dwell guard (ZERO upper bound on IDLE, QIYAM, or TASHAHHUD for Taraweeh safety)
@@ -387,7 +450,7 @@ class PrayerStateMachine(
         } else {
             smStillRunMs = 0L
         }
-        updateHysteresisTimers(belief, dtMs)
+        updateHysteresisTimers(belief, dtMs, nowMs)
 
         // 6. Advance mode-appropriate state graph
         val isMatMode = mode == TrackingMode.PRAYER_MAT ||
@@ -461,6 +524,11 @@ class PrayerStateMachine(
         inTransition = false
         sessionStopped = false
         matSahwConsumed = false
+        gateHoldActive = false
+        gateHoldStartMs = Long.MIN_VALUE
+        lastTrackedOcclusion = OcclusionState.FULL
+        lastTrackedOcclusionInit = false
+        lastBodySettled = false
         resetCycleFlags()
         resetSahwTracker()
         clearOcclusionTracking()
@@ -534,6 +602,14 @@ class PrayerStateMachine(
                     cycleUncertain = false
                     cycleBridgedOcclusion = false
                     output.clearCycleContamination = true
+                } else if (sajdaCandMs >= matSajdaFloorMs && !gapFromPrevOk) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.IDLE,
+                        wanted = PrayerPhaseState.SAJDA_1,
+                        reason = RejectReason.MAT_GAP_BETWEEN_PAIRS,
+                        detailValue = (nowMs - lastRakatCountedMs).toFloat(),
+                    )
                 }
             }
             PrayerPhaseState.SAJDA_1 -> {
@@ -574,6 +650,13 @@ class PrayerStateMachine(
                     } else {
                         // Too quick flicker (< pairGapMinMs) — reject once and reset candidate hold
                         rejectedTransitionsCount += 1
+                        traceRecorder?.recordTransitionRejected(
+                            tMs = nowMs,
+                            from = PrayerPhaseState.JALSA,
+                            wanted = PrayerPhaseState.SAJDA_2,
+                            reason = RejectReason.MAT_PAIR_TOO_FAST,
+                            detailValue = sajda2OnsetGap.toFloat(),
+                        )
                         sajdaCandMs = 0L
                     }
                 }
@@ -619,6 +702,7 @@ class PrayerStateMachine(
         } else {
             !kinematics.inTransitionWindow && maxOf(kinematics.stillDurationMs, smStillRunMs) >= config.settleMs
         }
+        lastBodySettled = bodySettled
 
         val qiyamReady = qiyamCandMs >= config.physioFloorQiyamMs && bodySettled
         val rukuReady = rukuCandMs >= config.physioFloorRukuMs && bodySettled
@@ -655,8 +739,31 @@ class PrayerStateMachine(
                 } else if (sajdaReady || rukuReady) {
                     // Disallowed IDLE -> RUKU/SAJDA direct jump: ignore & log once per settled candidate
                     rejectedTransitionsCount += 1
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.IDLE,
+                        wanted = if (sajdaReady) PrayerPhaseState.SAJDA_1 else PrayerPhaseState.RUKU,
+                        reason = RejectReason.IDLE_DIRECT_TO_RUKU_OR_SAJDA,
+                        detailValue = effectiveFlexDeg,
+                    )
                     sajdaCandMs = 0L
                     rukuCandMs = 0L
+                } else if (qiyamReady && isCamera && !cameraStandUpConfirmed) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.IDLE,
+                        wanted = PrayerPhaseState.QIYAM,
+                        reason = RejectReason.STAND_UP_NOT_CONFIRMED,
+                        detailValue = effectiveFlexDeg,
+                    )
+                } else if (qiyamCandMs >= config.physioFloorQiyamMs && !bodySettled) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.IDLE,
+                        wanted = PrayerPhaseState.QIYAM,
+                        reason = RejectReason.NOT_SETTLED,
+                        detailValue = maxOf(kinematics.stillDurationMs, smStillRunMs).toFloat(),
+                    )
                 }
             }
 
@@ -688,8 +795,33 @@ class PrayerStateMachine(
                     // Allowed ONLY when mode cannot reliably observe Ruku (e.g. POCKET_TROUSER)
                     if (sajdaReady && trouserDescentHeightOk) {
                         enterSajda1(nowMs, belief.confidence, effectiveFlexDeg, kinematics.heightRelQiyamM)
+                    } else if (sajdaReady && !trouserDescentHeightOk) {
+                        traceRecorder?.recordTransitionRejected(
+                            tMs = nowMs,
+                            from = PrayerPhaseState.QIYAM,
+                            wanted = PrayerPhaseState.SAJDA_1,
+                            reason = RejectReason.TROUSER_DROP_TOO_SMALL,
+                            detailValue = minOf(kinematics.heightRelQiyamM, kinematics.lastTransitionDeltaM),
+                        )
+                    } else if (sajdaCandMs >= config.physioFloorSajdaMs && !bodySettled) {
+                        traceRecorder?.recordTransitionRejected(
+                            tMs = nowMs,
+                            from = PrayerPhaseState.QIYAM,
+                            wanted = PrayerPhaseState.SAJDA_1,
+                            reason = RejectReason.NOT_SETTLED,
+                            detailValue = maxOf(kinematics.stillDurationMs, smStillRunMs).toFloat(),
+                        )
                     }
                 } else {
+                    if (rukuCandMs >= config.physioFloorRukuMs && !bodySettled) {
+                        traceRecorder?.recordTransitionRejected(
+                            tMs = nowMs,
+                            from = PrayerPhaseState.QIYAM,
+                            wanted = PrayerPhaseState.RUKU,
+                            reason = RejectReason.NOT_SETTLED,
+                            detailValue = maxOf(kinematics.stillDurationMs, smStillRunMs).toFloat(),
+                        )
+                    }
                     // Ruku-observable modes (POCKET_CHEST / CAMERA): strictly reject QIYAM -> SAJDA_1,
                     // but track unexplained double-sajda cycles to emit UNCERTAIN_RAKAT (RUKU_NOT_OBSERVED)
                     // rather than silently dropping the rakat.
@@ -716,7 +848,22 @@ class PrayerStateMachine(
                 } else if (sajdaReady) {
                     // Disallowed RUKU -> SAJDA_1 direct skip (must pass through ITIDAL unless bridged from occlusion)
                     rejectedTransitionsCount += 1
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.RUKU,
+                        wanted = PrayerPhaseState.SAJDA_1,
+                        reason = RejectReason.RUKU_DIRECT_TO_SAJDA,
+                        detailValue = effectiveFlexDeg,
+                    )
                     sajdaCandMs = 0L
+                } else if (qiyamCandMs >= config.physioFloorQiyamMs && !bodySettled) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.RUKU,
+                        wanted = PrayerPhaseState.ITIDAL,
+                        reason = RejectReason.NOT_SETTLED,
+                        detailValue = maxOf(kinematics.stillDurationMs, smStillRunMs).toFloat(),
+                    )
                 }
             }
 
@@ -734,6 +881,22 @@ class PrayerStateMachine(
                     enterState(PrayerPhaseState.QIYAM, nowMs)
                     rukuObserved = false
                     rukuPeakConf = 0f
+                } else if (sajdaReady && !trouserDescentHeightOk) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.ITIDAL,
+                        wanted = PrayerPhaseState.SAJDA_1,
+                        reason = RejectReason.TROUSER_DROP_TOO_SMALL,
+                        detailValue = minOf(kinematics.heightRelQiyamM, kinematics.lastTransitionDeltaM),
+                    )
+                } else if (sajdaCandMs >= config.physioFloorSajdaMs && !bodySettled) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.ITIDAL,
+                        wanted = PrayerPhaseState.SAJDA_1,
+                        reason = RejectReason.NOT_SETTLED,
+                        detailValue = maxOf(kinematics.stillDurationMs, smStillRunMs).toFloat(),
+                    )
                 }
             }
 
@@ -787,6 +950,22 @@ class PrayerStateMachine(
                 } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed, bodySettled)) {
                     // Stood all the way back up after only 1 Sajda -> abort cycle (0 rakats)
                     handleSingleSajdaAbort(nowMs, belief.confidence)
+                } else if (jalsaReady && riseCueMs < config.riseMinMs) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.SAJDA_1,
+                        wanted = PrayerPhaseState.JALSA,
+                        reason = RejectReason.RISE_NOT_OBSERVED,
+                        detailValue = flexRiseDeg,
+                    )
+                } else if (jalsaCandMs >= config.physioFloorJalsaMs && !bodySettled) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.SAJDA_1,
+                        wanted = PrayerPhaseState.JALSA,
+                        reason = RejectReason.NOT_SETTLED,
+                        detailValue = maxOf(kinematics.stillDurationMs, smStillRunMs).toFloat(),
+                    )
                 }
             }
 
@@ -801,6 +980,22 @@ class PrayerStateMachine(
                 } else if (isStandUpConfirmed(mode, effectiveFlexDeg, kinematics, cameraStandUpConfirmed, bodySettled)) {
                     // Stood up from Jalsa without performing Sajda 2 -> abort cycle (0 rakats)
                     handleSingleSajdaAbort(nowMs, belief.confidence)
+                } else if (sajdaCandMs >= config.physioFloorSajdaMs && !bodySettled) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.JALSA,
+                        wanted = PrayerPhaseState.SAJDA_2,
+                        reason = RejectReason.NOT_SETTLED,
+                        detailValue = maxOf(kinematics.stillDurationMs, smStillRunMs).toFloat(),
+                    )
+                } else if (qiyamReady) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.JALSA,
+                        wanted = PrayerPhaseState.QIYAM,
+                        reason = RejectReason.STAND_UP_NOT_CONFIRMED,
+                        detailValue = if (isTrouser) effectiveFlexDeg else kinematics.heightRelQiyamM,
+                    )
                 }
             }
 
@@ -852,6 +1047,22 @@ class PrayerStateMachine(
                     enterState(PrayerPhaseState.TASHAHHUD, nowMs, recordPrevDwell = false)
                     resetCycleFlags()
                     resetSahwTracker()
+                } else if (jalsaReady && sajda2RiseCueMs < config.riseMinMs) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.SAJDA_2,
+                        wanted = PrayerPhaseState.TASHAHHUD,
+                        reason = RejectReason.RISE_NOT_OBSERVED,
+                        detailValue = flexRise2Deg,
+                    )
+                } else if (qiyamReady) {
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.SAJDA_2,
+                        wanted = PrayerPhaseState.QIYAM,
+                        reason = RejectReason.STAND_UP_NOT_CONFIRMED,
+                        detailValue = if (isTrouser) effectiveFlexDeg else kinematics.heightRelQiyamM,
+                    )
                 }
             }
 
@@ -863,6 +1074,15 @@ class PrayerStateMachine(
                     enterState(PrayerPhaseState.QIYAM, nowMs)
                     startCleanCycle(nowMs, belief.confidence)
                 } else {
+                    if (qiyamReady) {
+                        traceRecorder?.recordTransitionRejected(
+                            tMs = nowMs,
+                            from = PrayerPhaseState.TASHAHHUD,
+                            wanted = PrayerPhaseState.QIYAM,
+                            reason = RejectReason.STAND_UP_NOT_CONFIRMED,
+                            detailValue = if (isTrouser) effectiveFlexDeg else kinematics.heightRelQiyamM,
+                        )
+                    }
                     stepSajdaSahwInTashahhud(
                         mode = mode,
                         nowMs = nowMs,
@@ -969,11 +1189,21 @@ class PrayerStateMachine(
         returnedStanding: Boolean,
         returnedSeated: Boolean,
     ) {
+        val pre = pendingOcclusionPreState
+        val dur = pendingOcclusionDurationMs
         lastConfidence = CounterConfidence.UNCERTAIN
         output.eventType = FusionEventType.UNCERTAIN_RAKAT
         output.rakatScore = 0f
         output.rakatConfidence = CounterConfidence.UNCERTAIN
         output.uncertainReasonBits = UncertainRakatReason.OCCLUDED
+        traceRecorder?.recordTransitionRejected(
+            tMs = nowMs,
+            from = pre,
+            wanted = currentState,
+            reason = RejectReason.OCCLUDED_TOO_LONG,
+            detailValue = dur.toFloat(),
+        )
+        traceRecorder?.recordRakatUncertain(nowMs, 0f, UncertainRakatReason.OCCLUDED)
         clearPendingOcclusion()
         resetCycleFlags()
         when {
@@ -1090,10 +1320,19 @@ class PrayerStateMachine(
                         output.rakatScore = 0f
                         output.rakatConfidence = CounterConfidence.UNCERTAIN
                         output.uncertainReasonBits = UncertainRakatReason.STAND_UP_NOT_OBSERVED
+                        traceRecorder?.recordTransitionRejected(
+                            tMs = nowMs,
+                            from = PrayerPhaseState.TASHAHHUD,
+                            wanted = PrayerPhaseState.QIYAM,
+                            reason = RejectReason.STAND_UP_NOT_CONFIRMED,
+                            detailValue = effectiveFlexDeg,
+                        )
+                        traceRecorder?.recordRakatUncertain(nowMs, 0f, UncertainRakatReason.STAND_UP_NOT_OBSERVED)
                     } else {
                         sajdaSahwCount += 1
                         output.eventType = FusionEventType.SAJDA_SAHW_DETECTED
                         output.rakatConfidence = lastConfidence
+                        traceRecorder?.recordSajdaSahw(nowMs, sajdaSahwCount)
                     }
                     resetSahwTracker()
                     jalsaCandMs = 0L
@@ -1118,6 +1357,13 @@ class PrayerStateMachine(
             0 -> {
                 if (sajdaReady) {
                     rejectedTransitionsCount += 1
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.QIYAM,
+                        wanted = PrayerPhaseState.SAJDA_1,
+                        reason = RejectReason.QIYAM_DIRECT_TO_SAJDA,
+                        detailValue = effectiveFlexDeg,
+                    )
                     sajdaCandMs = 0L
                     unexplainedStage = 1
                     unexplainedRefFlexDeg = effectiveFlexDeg
@@ -1194,6 +1440,7 @@ class PrayerStateMachine(
                     output.rakatScore = 0f
                     output.rakatConfidence = CounterConfidence.UNCERTAIN
                     output.uncertainReasonBits = UncertainRakatReason.RUKU_NOT_OBSERVED
+                    traceRecorder?.recordRakatUncertain(nowMs, 0f, UncertainRakatReason.RUKU_NOT_OBSERVED)
                     resetUnexplainedSajda()
                     if (stoodUp) {
                         startCleanCycle(nowMs, belief.confidence)
@@ -1266,6 +1513,14 @@ class PrayerStateMachine(
             output.rakatScore = 0f
             output.rakatConfidence = CounterConfidence.UNCERTAIN
             output.uncertainReasonBits = reasonBits or UncertainRakatReason.TOO_FAST
+            traceRecorder?.recordTransitionRejected(
+                tMs = nowMs,
+                from = PrayerPhaseState.SAJDA_2,
+                wanted = PrayerPhaseState.IDLE,
+                reason = if (isMatMode) RejectReason.MAT_PAIR_TOO_FAST else RejectReason.SCORE_BELOW_THRESHOLD,
+                detailValue = measuredSpanMs.toFloat(),
+            )
+            traceRecorder?.recordRakatUncertain(nowMs, 0f, output.uncertainReasonBits)
             return
         }
         if (!sajda1Observed || !sajda2Observed || !riseObserved) {
@@ -1273,6 +1528,14 @@ class PrayerStateMachine(
             output.eventType = FusionEventType.UNCERTAIN_RAKAT
             output.rakatConfidence = CounterConfidence.UNCERTAIN
             output.uncertainReasonBits = reasonBits
+            traceRecorder?.recordTransitionRejected(
+                tMs = nowMs,
+                from = PrayerPhaseState.SAJDA_2,
+                wanted = PrayerPhaseState.IDLE,
+                reason = if (!riseObserved) RejectReason.RISE_NOT_OBSERVED else RejectReason.SCORE_BELOW_THRESHOLD,
+                detailValue = 0f,
+            )
+            traceRecorder?.recordRakatUncertain(nowMs, 0f, reasonBits)
             return
         }
         if (cycleContaminated) {
@@ -1281,6 +1544,14 @@ class PrayerStateMachine(
             output.rakatScore = 0f
             output.rakatConfidence = CounterConfidence.UNCERTAIN
             output.uncertainReasonBits = reasonBits
+            traceRecorder?.recordTransitionRejected(
+                tMs = nowMs,
+                from = PrayerPhaseState.SAJDA_2,
+                wanted = PrayerPhaseState.IDLE,
+                reason = RejectReason.CYCLE_CONTAMINATED,
+                detailValue = 0f,
+            )
+            traceRecorder?.recordRakatUncertain(nowMs, 0f, reasonBits)
             return
         }
 
@@ -1348,6 +1619,7 @@ class PrayerStateMachine(
                 output.rakatConfidence = CounterConfidence.HIGH
                 output.rakatWithoutRuku = false
                 output.isBridgedOcclusion = false
+                traceRecorder?.recordSajdaSahw(nowMs, sajdaSahwCount)
                 return
             }
 
@@ -1381,6 +1653,14 @@ class PrayerStateMachine(
             if (cycleBridgedOcclusion) {
                 output.uncertainReasonBits = UncertainRakatReason.BRIDGED_OCCLUSION
             }
+            traceRecorder?.recordRakatCounted(
+                tMs = nowMs,
+                rakatNumber = completedRakats,
+                score = score,
+                confidence = conf,
+                bridged = cycleBridgedOcclusion,
+                withoutRuku = !rukuObserved,
+            )
         } else {
             if (tempoModel.hasHistory && measuredSpanMs < minAllowedMs) {
                 reasonBits = reasonBits or UncertainRakatReason.TOO_FAST
@@ -1389,6 +1669,19 @@ class PrayerStateMachine(
             output.eventType = FusionEventType.UNCERTAIN_RAKAT
             output.rakatConfidence = CounterConfidence.UNCERTAIN
             output.uncertainReasonBits = reasonBits or UncertainRakatReason.LOW_SCORE
+            val rejectReason = if (isMatMode && !sajda1ImpulseCorroborated && !sajda2ImpulseCorroborated) {
+                RejectReason.MAT_NO_FLOOR_IMPULSE
+            } else {
+                RejectReason.SCORE_BELOW_THRESHOLD
+            }
+            traceRecorder?.recordTransitionRejected(
+                tMs = nowMs,
+                from = PrayerPhaseState.SAJDA_2,
+                wanted = PrayerPhaseState.IDLE,
+                reason = rejectReason,
+                detailValue = score,
+            )
+            traceRecorder?.recordRakatUncertain(nowMs, score, output.uncertainReasonBits)
         }
     }
 
@@ -1537,19 +1830,24 @@ class PrayerStateMachine(
     }
 
     private fun enterState(next: PrayerPhaseState, nowMs: Long, recordPrevDwell: Boolean = true) {
-        if (recordPrevDwell && currentState != PrayerPhaseState.IDLE && currentState != next) {
-            recordExitedStateDwell(currentState, nowMs)
+        val prev = currentState
+        if (recordPrevDwell && prev != PrayerPhaseState.IDLE && prev != next) {
+            recordExitedStateDwell(prev, nowMs)
         }
         currentState = next
         stateEnteredMs = nowMs
         inTransition = false
         exitHoldMs = 0L
         resetCandidateTimers()
+        if (prev != next) {
+            traceRecorder?.recordPhaseChange(nowMs, prev, next)
+        }
     }
 
     private fun updateHysteresisTimers(
         belief: PostureBelief,
         dtMs: Long,
+        nowMs: Long,
     ) {
         val pCurrent = when (currentState) {
             PrayerPhaseState.IDLE -> 0f
@@ -1566,10 +1864,55 @@ class PrayerStateMachine(
             inTransition = false
         }
 
+        val tr = traceRecorder
+        if (tr != null && tr.enabled) {
+            if (belief.pQiyam < config.enterP &&
+                qiyamCandMs in 60L until config.physioFloorQiyamMs &&
+                (currentState == PrayerPhaseState.IDLE || currentState == PrayerPhaseState.RUKU || currentState == PrayerPhaseState.TASHAHHUD)
+            ) {
+                val wanted = if (currentState == PrayerPhaseState.RUKU) PrayerPhaseState.ITIDAL else PrayerPhaseState.QIYAM
+                tr.recordTransitionRejected(nowMs, currentState, wanted, RejectReason.FLOOR_NOT_MET, qiyamCandMs.toFloat())
+            }
+            if (belief.pRuku < config.enterP &&
+                rukuCandMs in 60L until config.physioFloorRukuMs &&
+                currentState == PrayerPhaseState.QIYAM
+            ) {
+                tr.recordTransitionRejected(nowMs, currentState, PrayerPhaseState.RUKU, RejectReason.FLOOR_NOT_MET, rukuCandMs.toFloat())
+            }
+            if (belief.pSajda < config.enterP &&
+                sajdaCandMs in 60L until config.physioFloorSajdaMs &&
+                (currentState == PrayerPhaseState.IDLE || currentState == PrayerPhaseState.QIYAM || currentState == PrayerPhaseState.ITIDAL || currentState == PrayerPhaseState.JALSA)
+            ) {
+                val wanted = if (currentState == PrayerPhaseState.JALSA) PrayerPhaseState.SAJDA_2 else PrayerPhaseState.SAJDA_1
+                tr.recordTransitionRejected(nowMs, currentState, wanted, RejectReason.FLOOR_NOT_MET, sajdaCandMs.toFloat())
+            }
+            if (belief.pJalsa < config.enterP &&
+                jalsaCandMs in 60L until config.physioFloorJalsaMs &&
+                (currentState == PrayerPhaseState.SAJDA_1 || currentState == PrayerPhaseState.SAJDA_2)
+            ) {
+                val wanted = if (currentState == PrayerPhaseState.SAJDA_1) PrayerPhaseState.JALSA else PrayerPhaseState.TASHAHHUD
+                tr.recordTransitionRejected(nowMs, currentState, wanted, RejectReason.FLOOR_NOT_MET, jalsaCandMs.toFloat())
+            }
+        }
+
         qiyamCandMs = if (belief.pQiyam >= config.enterP) qiyamCandMs + dtMs else 0L
         rukuCandMs = if (belief.pRuku >= config.enterP) rukuCandMs + dtMs else 0L
         sajdaCandMs = if (belief.pSajda >= config.enterP) sajdaCandMs + dtMs else 0L
         jalsaCandMs = if (belief.pJalsa >= config.enterP) jalsaCandMs + dtMs else 0L
+    }
+
+    private fun inferWantedPhaseForTrace(
+        belief: PostureBelief,
+        from: PrayerPhaseState,
+    ): PrayerPhaseState {
+        val topP = maxOf(belief.pQiyam, belief.pRuku, belief.pSajda, belief.pJalsa)
+        if (topP < config.enterP) return from
+        return when (topP) {
+            belief.pSajda -> if (from == PrayerPhaseState.JALSA) PrayerPhaseState.SAJDA_2 else PrayerPhaseState.SAJDA_1
+            belief.pRuku -> PrayerPhaseState.RUKU
+            belief.pJalsa -> if (from == PrayerPhaseState.SAJDA_2) PrayerPhaseState.TASHAHHUD else PrayerPhaseState.JALSA
+            else -> if (from == PrayerPhaseState.RUKU) PrayerPhaseState.ITIDAL else PrayerPhaseState.QIYAM
+        }
     }
 
     private fun resetCandidateTimers() {
@@ -1625,6 +1968,11 @@ class PrayerStateMachine(
         cycleStartMs = Long.MIN_VALUE
         lastRakatCountedMs = Long.MIN_VALUE
         lastMatPhoneCovered = false
+        gateHoldActive = false
+        gateHoldStartMs = Long.MIN_VALUE
+        lastTrackedOcclusion = OcclusionState.FULL
+        lastTrackedOcclusionInit = false
+        lastBodySettled = false
         resetCandidateTimers()
         resetCycleFlags()
         resetSahwTracker()

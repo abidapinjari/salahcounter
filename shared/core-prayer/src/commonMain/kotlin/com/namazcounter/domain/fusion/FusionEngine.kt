@@ -4,6 +4,10 @@ import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.PoseFrame
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.TrackingMode
+import com.namazcounter.domain.fusion.trace.FusionTraceRecorder
+import com.namazcounter.domain.fusion.trace.FusionTraceSnapshot
+import com.namazcounter.domain.fusion.trace.TraceSampleFlags
+import kotlin.math.sqrt
 
 /**
  * Immutable UI/session telemetry snapshot emitted at throttled intervals (e.g. ~10 Hz) or
@@ -80,6 +84,7 @@ class FusionEngine(
     initialMode: TrackingMode = TrackingMode.POCKET_CHEST,
     val config: FusionConfig = FusionConfig.DEFAULT,
     enforceMinRate: Boolean = true,
+    traceEnabled: Boolean = true,
 ) {
     var mode: TrackingMode = initialMode
         private set
@@ -93,6 +98,7 @@ class FusionEngine(
     val anchors: OnlineAnchorAdapter = OnlineAnchorAdapter(config)
     val tempoModel: TempoModel = TempoModel(config)
     val stateMachine: PrayerStateMachine = PrayerStateMachine(config, tempoModel)
+    val trace: FusionTraceRecorder = FusionTraceRecorder(enabled = traceEnabled)
 
     private var activeProfile: CalibrationProfile = CalibrationProfile.defaultFor(initialMode)
     var lastFrameTimestampMs: Long = 0L
@@ -122,6 +128,7 @@ class FusionEngine(
     }
 
     init {
+        stateMachine.traceRecorder = if (traceEnabled) trace else null
         applyCalibrationProfile(activeProfile)
     }
 
@@ -189,6 +196,25 @@ class FusionEngine(
         if (profile.mode.isPocket && profile.roomLux > 1f) {
             activityGate.setPocketBaselineLux((profile.roomLux * 0.08f).coerceIn(3f, 20f))
         }
+        trace.recordCalibrationApplied(
+            tMs = lastFrameTimestampMs,
+            isUserCalibrated = profile.isUserCalibrated,
+            summary = buildCalibrationSummary(profile),
+        )
+    }
+
+    private fun buildCalibrationSummary(profile: CalibrationProfile): String {
+        val kind = if (profile.isUserCalibrated) "User" else "Default"
+        return when (profile.mode) {
+            TrackingMode.POCKET_CHEST ->
+                "$kind Q=${profile.qiyamFlexDeg.toInt()}° R=${profile.rukuFlexDeg.toInt()}° S=${profile.sajdaFlexDeg.toInt()}° J=${profile.jalsaFlexDeg.toInt()}°"
+            TrackingMode.POCKET_TROUSER ->
+                "$kind Q=${profile.qiyamFlexDeg.toInt()}° S=${profile.sajdaFlexDeg.toInt()}°±${profile.sajdaFlexSigmaDeg.toInt()}° J=${profile.jalsaFlexDeg.toInt()}°±${profile.jalsaFlexSigmaDeg.toInt()}°"
+            TrackingMode.PRAYER_MAT ->
+                "$kind roomLux=${profile.roomLux.toInt()}"
+            TrackingMode.CAMERA ->
+                "$kind hipY=${((profile.standingHipHeightNorm * 100f).toInt())}%"
+        }
     }
 
     /**
@@ -243,6 +269,10 @@ class FusionEngine(
             return stateMachine.output
         }
 
+        if (trace.enabled) {
+            trace.beginFrame(frame.stepEventsSinceLastFrame)
+        }
+
         val act = activityGate.step(mode, frame, angles, cameraGuardBlocked)
         val belief = pocketMatEvidence.evaluate(
             mode = mode,
@@ -265,6 +295,7 @@ class FusionEngine(
             effectiveFlexDeg = angles.flexionDeg,
             kinematics = kin,
             hasLinearAccel = frame.hasLinearAccel,
+            gapDurationMs = frame.gapDurationMs,
         )
 
         if (out.confirmedQiyamHold) {
@@ -280,6 +311,60 @@ class FusionEngine(
             if (holdPosture != Posture.UNKNOWN && belief.confidence >= config.adaptMinConfidence) {
                 anchors.adapt(holdPosture, angles.flexionDeg, kin.heightRelQiyamM, belief.confidence)
             }
+        }
+
+        if (trace.enabled && trace.advanceSensorSampleGate()) {
+            val gyroMag = if (frame.hasGyro && frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()) {
+                sqrt(frame.wx * frame.wx + frame.wy * frame.wy + frame.wz * frame.wz)
+            } else {
+                0f
+            }
+            val linMag = if (frame.hasLinearAccel && frame.linDevX.isFinite() && frame.linDevY.isFinite() && frame.linDevZ.isFinite()) {
+                sqrt(frame.linDevX * frame.linDevX + frame.linDevY * frame.linDevY + frame.linDevZ * frame.linDevZ)
+            } else {
+                0f
+            }
+            var sampleFlags = 0
+            if (kin.isStill) sampleFlags = sampleFlags or TraceSampleFlags.IS_STILL
+            if (kin.inTransitionWindow) sampleFlags = sampleFlags or TraceSampleFlags.IN_TRANSITION_WINDOW
+            if (frame.hasProximity) {
+                sampleFlags = sampleFlags or TraceSampleFlags.HAS_PROXIMITY
+                if (frame.proximityNear) sampleFlags = sampleFlags or TraceSampleFlags.PROXIMITY_NEAR
+            }
+            if (frame.hasLight) sampleFlags = sampleFlags or TraceSampleFlags.HAS_LIGHT
+            if (belief.matFloorCorroborated) sampleFlags = sampleFlags or TraceSampleFlags.MAT_FLOOR_CORROBORATED
+            if (out.isMatPhoneCovered || belief.matPhoneCovered) sampleFlags = sampleFlags or TraceSampleFlags.MAT_PHONE_COVERED
+            if (stateMachine.stillRunMs >= config.settleMs) sampleFlags = sampleFlags or TraceSampleFlags.BODY_SETTLED
+
+            trace.maybeRecordSample(
+                isCameraFrame = false,
+                tMs = frame.timestampMs,
+                phase = out.state,
+                activityState = act.state,
+                activityReasonBits = act.reasonBits,
+                occlusionState = OcclusionState.FULL,
+                evidenceReasonBits = belief.reasonBits,
+                flags = sampleFlags,
+                stillDurationMs = kin.stillDurationMs,
+                qiyamCandMs = stateMachine.qiyamCandidateMs,
+                rukuCandMs = stateMachine.rukuCandidateMs,
+                sajdaCandMs = stateMachine.sajdaCandidateMs,
+                jalsaCandMs = stateMachine.jalsaCandidateMs,
+                pQiyam = belief.pQiyam,
+                pRuku = belief.pRuku,
+                pSajda = belief.pSajda,
+                pJalsa = belief.pJalsa,
+                beliefConf = belief.confidence,
+                flexionDeg = angles.flexionDeg,
+                lateralDeg = angles.lateralDeg,
+                twistDeg = angles.twistDeg,
+                heightRelQiyamM = kin.heightRelQiyamM,
+                lastTransitionDeltaM = kin.lastTransitionDeltaM,
+                gyroMag = gyroMag,
+                linMag = linMag,
+                lightLux = if (frame.hasLight) frame.lightLux else Float.NaN,
+                force = true,
+            )
         }
 
         return out
@@ -365,6 +450,8 @@ class FusionEngine(
             activityGate.status.blockingDurationMs = 0L
         }
 
+        trace.beginFrame(0)
+
         val out = stateMachine.step(
             mode = TrackingMode.CAMERA,
             nowMs = poseFrame.timestampMs,
@@ -380,6 +467,39 @@ class FusionEngine(
         )
         if (out.clearCycleContamination) {
             activityGate.clearCycleContamination()
+        }
+        if (trace.enabled) {
+            var camFlags = 0
+            if (cameraEvidence.cameraStillDurationMs > 0L) camFlags = camFlags or TraceSampleFlags.IS_STILL
+            if (cameraEvidence.isCameraSettled) camFlags = camFlags or TraceSampleFlags.BODY_SETTLED
+            trace.maybeRecordSample(
+                isCameraFrame = true,
+                tMs = poseFrame.timestampMs,
+                phase = out.state,
+                activityState = activityGate.status.state,
+                activityReasonBits = activityGate.status.reasonBits,
+                occlusionState = cameraEvidence.lastOcclusionState,
+                evidenceReasonBits = camBelief.reasonBits,
+                flags = camFlags,
+                stillDurationMs = cameraEvidence.cameraStillDurationMs,
+                qiyamCandMs = stateMachine.qiyamCandidateMs,
+                rukuCandMs = stateMachine.rukuCandidateMs,
+                sajdaCandMs = stateMachine.sajdaCandidateMs,
+                jalsaCandMs = stateMachine.jalsaCandidateMs,
+                pQiyam = camBelief.pQiyam,
+                pRuku = camBelief.pRuku,
+                pSajda = camBelief.pSajda,
+                pJalsa = camBelief.pJalsa,
+                beliefConf = camBelief.confidence,
+                flexionDeg = cameraEvidence.lastTorsoInclinationDeg,
+                lateralDeg = cameraEvidence.lastHipFlexionDeg,
+                twistDeg = cameraEvidence.lastKneeAngleDeg,
+                heightRelQiyamM = -cameraEvidence.lastHipDropNorm,
+                lastTransitionDeltaM = 0f,
+                gyroMag = 0f,
+                linMag = cameraEvidence.lastBodySpeedNormPerSec,
+                lightLux = Float.NaN,
+            )
         }
         return out
     }
@@ -404,7 +524,9 @@ class FusionEngine(
         activityGate.status.state = if (cameraGuardBlocked) ActivityState.NOT_IN_PLACE else ActivityState.STILL
         activityGate.status.reasonBits = if (cameraGuardBlocked) ActivityGateReason.NOT_IN_PLACE_CAMERA_GUARD else ActivityGateReason.NONE
 
-        return stateMachine.step(
+        trace.beginFrame(0)
+
+        val out = stateMachine.step(
             mode = TrackingMode.CAMERA,
             nowMs = timestampMs,
             gapDetected = false,
@@ -417,6 +539,37 @@ class FusionEngine(
             cameraSettled = false,
             occlusionState = cameraEvidence.lastOcclusionState,
         )
+        if (trace.enabled) {
+            trace.maybeRecordSample(
+                isCameraFrame = true,
+                tMs = timestampMs,
+                phase = out.state,
+                activityState = activityGate.status.state,
+                activityReasonBits = activityGate.status.reasonBits,
+                occlusionState = cameraEvidence.lastOcclusionState,
+                evidenceReasonBits = cameraEvidence.belief.reasonBits,
+                flags = 0,
+                stillDurationMs = 0L,
+                qiyamCandMs = stateMachine.qiyamCandidateMs,
+                rukuCandMs = stateMachine.rukuCandidateMs,
+                sajdaCandMs = stateMachine.sajdaCandidateMs,
+                jalsaCandMs = stateMachine.jalsaCandidateMs,
+                pQiyam = cameraEvidence.belief.pQiyam,
+                pRuku = cameraEvidence.belief.pRuku,
+                pSajda = cameraEvidence.belief.pSajda,
+                pJalsa = cameraEvidence.belief.pJalsa,
+                beliefConf = cameraEvidence.belief.confidence,
+                flexionDeg = cameraEvidence.lastTorsoInclinationDeg,
+                lateralDeg = cameraEvidence.lastHipFlexionDeg,
+                twistDeg = cameraEvidence.lastKneeAngleDeg,
+                heightRelQiyamM = -cameraEvidence.lastHipDropNorm,
+                lastTransitionDeltaM = 0f,
+                gyroMag = 0f,
+                linMag = 0f,
+                lightLux = Float.NaN,
+            )
+        }
+        return out
     }
 
     /**
@@ -467,7 +620,54 @@ class FusionEngine(
 
     fun resetCycleForNewStart(completedCount: Int = 0) {
         stateMachine.resetCycleForNewStart(completedCount)
+        if (completedCount == 0) {
+            trace.reset()
+            trace.recordCalibrationApplied(
+                tMs = lastFrameTimestampMs,
+                isUserCalibrated = activeProfile.isUserCalibrated,
+                summary = buildCalibrationSummary(activeProfile),
+            )
+        }
     }
+
+    /** Records a user manual +/- count adjustment into the session Action Graph trace. */
+    fun recordManualAdjust(delta: Int, newCompleted: Int, reason: String = "manual_adjust") {
+        trace.recordManualAdjust(lastFrameTimestampMs, delta, newCompleted, reason)
+    }
+
+    /** Captures an immutable [FusionTraceSnapshot] for live visualization, review, or HTML/CSV export. */
+    fun snapshotTrace(
+        appVersion: String = "1.0.0",
+        expectedRakats: Int = stateMachine.targetRakats,
+        lastWindowMs: Long = 0L,
+    ): FusionTraceSnapshot = trace.snapshot(
+        mode = mode,
+        appVersion = appVersion,
+        calibrationSummary = buildCalibrationSummary(activeProfile),
+        isUserCalibrated = activeProfile.isUserCalibrated,
+        expectedRakats = expectedRakats,
+        countedRakats = stateMachine.completedRakats,
+        sajdaSahwCount = stateMachine.sajdaSahwCount,
+        qiyamFlexDeg = anchors.qiyamFlexDeg,
+        rukuFlexDeg = anchors.rukuFlexDeg,
+        sajdaFlexDeg = anchors.sajdaFlexDeg,
+        jalsaFlexDeg = anchors.jalsaFlexDeg,
+        qiyamFlexSigmaDeg = anchors.qiyamFlexSigmaDeg,
+        rukuFlexSigmaDeg = anchors.rukuFlexSigmaDeg,
+        sajdaFlexSigmaDeg = anchors.sajdaFlexSigmaDeg,
+        jalsaFlexSigmaDeg = anchors.jalsaFlexSigmaDeg,
+        qiyamHeightM = anchors.qiyamHeightM,
+        rukuHeightM = anchors.rukuHeightM,
+        sajdaHeightM = anchors.sajdaHeightM,
+        jalsaHeightM = anchors.jalsaHeightM,
+        roomLux = anchors.roomLux,
+        enterP = config.enterP,
+        trouserSajdaMinDropM = config.trouserSajdaMinDropM,
+        matShadowEnter = config.matShadowEnter,
+        matShadowExit = config.matShadowExit,
+        handlingLeanDeg = config.handlingLeanDeg,
+        lastWindowMs = lastWindowMs,
+    )
 
     /** Captures an immutable [FusionStatus] snapshot (call at UI throttle rate ~10 Hz or on discrete events). */
     fun snapshotStatus(): FusionStatus {
@@ -540,6 +740,7 @@ class FusionEngine(
         pocketMatEvidence.reset()
         cameraEvidence.reset(keepCalibration = keepCalibration)
         stateMachine.reset(keepTempoModel = keepTempoModel)
+        trace.reset()
         lastFrameTimestampMs = 0L
         prevCameraPoseMs = Long.MIN_VALUE
         lastGapDetected = false

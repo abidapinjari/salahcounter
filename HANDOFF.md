@@ -1094,6 +1094,39 @@
     - `./gradlew :app:assembleRelease -PbundleModel=true`: **PASSED** (R8 + `lintVitalRelease`).
     - `./gradlew :composeApp:compileKotlinIosSimulatorArm64`: **PASSED**.
     - Invariant audit: `PURE_STDLIB_OK`, `ZERO_BANG_BANG_OK`, `MERGED_RELEASE_MANIFEST_CLEAN_OK`, `:wearApp` untouched.
+- **2026-12-16 (Step 7 — Session Action Graph Across All 4 Modes)**:
+  - **Zero Detection Logic Drift**: Instrumentation and visualization only; no detection thresholds (`FusionConfig.kt`, `ActivityGate.kt`, `PostureEvidence.kt`, `CameraPoseV3.kt`, `OrientationEstimator.kt`, `VerticalKinematics.kt`, `FrameAligner.kt`) or decision branches were altered. Verified byte-for-byte identical outputs (`traceEnabled = true` vs `false`) across all 4 modes.
+  - **Part A — Zero-Allocation Trace Recorder & Engine Instrumentation (`:shared:core-prayer`, pure Kotlin stdlib)**:
+    - Added `FusionTrace.kt` (`RejectReason`, `TraceEvent`, `TraceSampleFlags`, `FusionTraceRecorder`, `FusionTraceSnapshot` with lossless `encodeCsv()`/`decodeCsv()`). Uses a contiguous AoS ring buffer (`LongArray` + stride-22 `IntArray`, zero allocation when disabled), 10 Hz sensor downsample (countdown gate, no modulo) while always capturing event frames, and a 64-slot + 1-slot fast-cached rate limiter for `TransitionRejected` (`<= 1/s` per `(from, wanted, reason)`).
+    - Instrumented `PrayerStateMachine.kt` and `FusionEngine.kt` (`traceEnabled: Boolean = true`) to record phase transitions, ActivityGate hold start/end, transition rejections (with detail values), counted/uncertain/Sahw decisions, sensor gap freezes, camera occlusion changes, manual adjustments, and applied calibration profiles.
+  - **Part B & D — Shared 6-Lane Layout & Standalone HTML Export (`:shared:core-prayer`, pure Kotlin stdlib)**:
+    - Added `ActionGraphLayout.kt` (6 synchronized lanes: `Phase`, `ActivityGate`, `Posture Probs`, mode-specific `Sensor / Signal` with secondary height/torso axis, `Motion & Stillness`, `Decisions`; min-max envelope downsampling; diagnostic summary with gate %, top 3 rejections, and reachability callouts).
+    - Added `ActionGraphHtml.kt` producing a single self-contained HTML5 + inline SVG report with zero external URLs (`http://`/`https://`/`<script src`), HTML-escaped strings, downsampling to `<= 4,000` points/series for sessions `> 10 min` while keeping every event in `<table id="events">`, and a lightweight hover crosshair script.
+  - **Part C — In-App Action Graph UI, Persistence, Share & 4-Locale Parity (`:composeApp`, `:app`)**:
+    - Added `ActionGraphScreen.kt` (pure Compose `Canvas`, forced `LayoutDirection.Ltr` time axis for RTL safety, scroll-friendly horizontal pan & pinch-to-zoom, tap cursor inspector card, `"Fit all"`, `>= 48.dp` lane toggle chips, live 60 s trailing window at `<= 2 Hz`, `BackHandler`, dark/light `AppTheme`).
+    - Added `ActionGraphStorage` (`expect`/Android/iOS) persisting the last 5 session traces in app-private `filesDir/traces/` (Android, registered in `app/src/main/res/xml/file_paths.xml`) / `Documents/traces/` (iOS), pruning stale share exports, wiping traces in `SettingsScreen.performDeleteAllLocalData()`, and sharing `.action-graph.html` + `.trace.csv` via the native share sheet (`FileProvider` `ACTION_SEND_MULTIPLE` / `UIActivityViewController` with iPadOS popover).
+    - Added all 11 Action Graph UI strings across `EN`, `UR`, `HI`, and `AR`.
+    - **How to open on a phone**:
+      - **Live (last 60 s)**: Open `SensorDebugOverlay` during a session → tap **`Live graph`**.
+      - **After a session (all 4 modes, including release builds)**: In `PhonePostSessionReviewModal` → tap **`See what was detected`**.
+      - **From History (last 5 sessions)**: Tap a saved session in History (`HistoryDetailAuditModal`) → tap **`See what was detected`** → tap **`Share graph`** to export both `.action-graph.html` and `.trace.csv`.
+  - **Part E — Offline Replay CLI (`:tools:replay`)**:
+    - Added `ActionGraphCli.kt`, `:tools:replay:graph` & `:tools:replay:graphAll` tasks in `tools/replay/build.gradle.kts`, and synthetic fixture `tools/replay/src/test/resources/synthetic_trouser_pocket.{csv,meta.json}`.
+    - **Single recording**: `./gradlew :tools:replay:graph -Pinput=path/to/recording.csv [-Pmode=POCKET_TROUSER] [-Poutput=out.action-graph.html]`
+    - **Batch directory**: `./gradlew :tools:replay:graphAll [-PinputDir=recordings] [-PoutputDir=build/action-graphs]` (writes per-session `.action-graph.html` + `.trace.csv` + `index.html`; skips cleanly if directory is absent/empty).
+  - **Line-by-Line Review Hardening**:
+    - Packed `FusionTraceRecorder` sample ring into contiguous AoS `IntArray` + `LongArray` and guarded `FusionEngine`/`PrayerStateMachine` hot paths, cutting steady-state trace overhead from `40.54%` → `4.86%` (`+22 ns/frame`).
+    - Guarded all `roundToInt()` cursor formatting in `ActionGraphScreen.kt` against `NaN`/`Infinity`, clipped out-of-window bands/markers in `drawLane`, made horizontal pan/pinch gesture handling vertical-scroll-friendly, and pruned previous share export files in Android & iOS `ActionGraphStorage`.
+  - **Verified Exit Gate (Line-by-Line Reviewed)**:
+    - **302 / 302 unit & replay tests PASSED (`0` failures, `0` errors, `0` skipped)**: `:shared:core-detection` **48/48**, `:shared:core-prayer` **87/87** (+14 new trace/layout/HTML/benchmark tests), `:shared:core-data` **23/23**, `:composeApp` **108/108** (+4 new storage/UI/locale tests), `:tools:replay` **15/15** (+2 new CLI tests), `:wearApp` **21/21**.
+    - **Measured Performance & Export Sizes**:
+      - Trace hot-path CPU overhead (100,000 50 Hz frames): **`4.86%`** (`off = 458 ns/frame`, `on = 480 ns/frame`, `< 5%` budget).
+      - 30-minute synthetic session HTML (`18,000` samples, `41` events): **`457,787` bytes (`447 KB`, `< 3 MB` budget)**.
+      - Synthetic trouser pocket CLI run (`:tools:replay:graph`): `counted=1/1`, `134` samples, `7` events, HTML **`32,926` bytes**, trace CSV **`19,257` bytes**, `0` external URLs.
+    - `./gradlew :tools:replay:graph ...` & `./gradlew :tools:replay:graphAll`: **PASSED**.
+    - `./gradlew :app:assembleRelease -PbundleModel=true`: **PASSED** (R8 minify + `lintVitalRelease`, `app-release-unsigned.apk` = `24 MB`).
+    - `./gradlew :composeApp:compileKotlinIosSimulatorArm64`: **PASSED**.
+    - Invariant audit: `PURE_STDLIB_OK`, `ZERO_BANG_BANG_OK`, `ZERO_NETWORK_PERMS_OK` (`INTERNET`/`ACCESS_NETWORK_STATE` absent in merged release manifest), `gradle/libs.versions.toml` and `:wearApp` untouched.
 
 
 

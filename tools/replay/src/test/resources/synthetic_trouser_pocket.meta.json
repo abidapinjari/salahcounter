@@ -1,0 +1,13 @@
+{
+  "sessionId": "synthetic_trouser_pocket",
+  "mode": "POCKET_TROUSER",
+  "placement": "pocket_trouser",
+  "tempo": "normal",
+  "occlusion": "none",
+  "prayer": "Sunnah",
+  "expectedRakats": 1,
+  "negative": false,
+  "isNegative": false,
+  "participant": "synthetic",
+  "deviceModel": "SyntheticFixture"
+}
