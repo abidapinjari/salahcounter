@@ -10,6 +10,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /** Canonical lane identifiers rendered in top-to-bottom order across Canvas and SVG. */
 enum class ActionGraphLaneId {
@@ -722,7 +723,7 @@ object ActionGraphLayout {
             title = "Motion & Steps",
             yMin = 0f,
             yMax = yMax,
-            yUnit = if (s.mode == TrackingMode.CAMERA) "t/s" else "rad/s",
+            yUnit = if (s.mode == TrackingMode.CAMERA) "t/s" else "rad/s | m/s²",
             bands = bands,
             hBands = emptyList(),
             hLines = emptyList(),
@@ -775,7 +776,7 @@ object ActionGraphLayout {
                     } else {
                         ""
                     }
-                    val detailVal = formatRejectDetail(ev.reason, ev.detailValue)
+                    val detailVal = formatRejectDetail(ev.reason, ev.detailValue, ev.detailBits)
                     markers.add(
                         GraphMarker(
                             tMs = ev.tMs,
@@ -990,16 +991,22 @@ object ActionGraphLayout {
     private fun isHoldState(st: ActivityState): Boolean =
         st == ActivityState.WALKING || st == ActivityState.HANDLING || st == ActivityState.NOT_IN_PLACE
 
-    private fun formatRejectDetail(reason: RejectReason, value: Float): String {
+    fun formatRejectDetail(reason: RejectReason, value: Float, detailBits: Int = RejectDetailUnit.UNSPECIFIED): String {
         if (!value.isFinite()) return "-"
         return when (reason) {
             RejectReason.TROUSER_DROP_TOO_SMALL -> "${format2(value)}m"
+            RejectReason.GATE_HELD,
             RejectReason.NOT_SETTLED,
             RejectReason.FLOOR_NOT_MET,
             RejectReason.MAT_PAIR_TOO_FAST,
             RejectReason.MAT_GAP_BETWEEN_PAIRS,
             RejectReason.OCCLUDED_TOO_LONG,
-            -> "${value.roundToInt()}ms"
+            -> "${value.toDouble().roundToLong()}ms"
+            RejectReason.STAND_UP_NOT_CONFIRMED -> when (detailBits) {
+                RejectDetailUnit.DEGREES -> "${format2(value)}°"
+                RejectDetailUnit.METERS -> "${format2(value)}m"
+                else -> format2(value)
+            }
             RejectReason.SCORE_BELOW_THRESHOLD -> "score=${format2(value)}"
             else -> format2(value)
         }
@@ -1139,12 +1146,14 @@ object ActionGraphLayout {
 
     fun format2(v: Float): String {
         if (!v.isFinite()) return "-"
-        val scaled = (v * 100f).roundToInt()
-        val sign = if (scaled < 0) "-" else ""
+        val d = v.toDouble() * 100.0
+        if (d >= 9.0e18 || d <= -9.0e18) return if (d > 0.0) ">9e16" else "<-9e16"
+        val scaled = d.roundToLong()
+        val sign = if (scaled < 0L) "-" else ""
         val absScaled = abs(scaled)
-        val whole = absScaled / 100
-        val frac = absScaled % 100
-        val fracStr = if (frac < 10) "0$frac" else "$frac"
+        val whole = absScaled / 100L
+        val frac = absScaled % 100L
+        val fracStr = if (frac < 10L) "0$frac" else "$frac"
         return "$sign$whole.$fracStr"
     }
 

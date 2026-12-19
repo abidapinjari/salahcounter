@@ -1,13 +1,23 @@
+@file:JvmName("ActionGraphStoragePlatformKt")
+
 package com.namazcounter.platform
 
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.namazcounter.domain.fusion.trace.ActionGraphHtml
 import com.namazcounter.domain.fusion.trace.FusionTraceSnapshot
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import java.io.File
+
+internal actual fun actionGraphIoDispatcher(): CoroutineDispatcher = Dispatchers.IO
+
+internal actual fun currentAppVersionName(): String = ActionGraphStorage.resolveAppVersionName()
 
 actual object ActionGraphStorage {
     private const val TRACES_DIR = "traces"
@@ -23,6 +33,24 @@ actual object ActionGraphStorage {
     fun init(context: Context) {
         synchronized(lock) {
             appContext = context.applicationContext
+        }
+    }
+
+    internal fun resolveAppVersionName(): String {
+        val ctx = synchronized(lock) { appContext } ?: return "unknown"
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.packageManager.getPackageInfo(
+                    ctx.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            }
+            info.versionName?.takeIf { it.isNotBlank() } ?: "unknown"
+        } catch (_: Throwable) {
+            "unknown"
         }
     }
 

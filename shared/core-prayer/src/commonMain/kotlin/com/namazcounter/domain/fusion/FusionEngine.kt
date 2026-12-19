@@ -621,13 +621,18 @@ class FusionEngine(
     fun resetCycleForNewStart(completedCount: Int = 0) {
         stateMachine.resetCycleForNewStart(completedCount)
         if (completedCount == 0) {
-            trace.reset()
-            trace.recordCalibrationApplied(
-                tMs = lastFrameTimestampMs,
-                isUserCalibrated = activeProfile.isUserCalibrated,
-                summary = buildCalibrationSummary(activeProfile),
-            )
+            resetTraceForNewSession()
         }
+    }
+
+    /** Clears the Action Graph trace ring and seeds it with the active calibration anchor summary. */
+    fun resetTraceForNewSession() {
+        trace.reset()
+        trace.recordCalibrationApplied(
+            tMs = lastFrameTimestampMs,
+            isUserCalibrated = activeProfile.isUserCalibrated,
+            summary = buildCalibrationSummary(activeProfile),
+        )
     }
 
     /** Records a user manual +/- count adjustment into the session Action Graph trace. */
@@ -749,5 +754,10 @@ class FusionEngine(
             activeProfile = CalibrationProfile.defaultFor(mode)
             anchors.loadProfile(activeProfile)
         }
+        trace.recordCalibrationApplied(
+            tMs = 0L,
+            isUserCalibrated = activeProfile.isUserCalibrated,
+            summary = buildCalibrationSummary(activeProfile),
+        )
     }
 }

@@ -185,40 +185,72 @@ fun SensorDebugOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             val strings = LocalAppStrings.current
-            // Header bar
-            Row(
+            // Header bar (title + Close on top, secondary actions wrapped below to prevent crowding in verbose locales)
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (snapshot != null) AppTheme.AccentEmerald else AppTheme.AccentAmber)
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (snapshot != null) AppTheme.AccentEmerald else AppTheme.AccentAmber)
+                            )
+                            Text(
+                                text = strings.debugTitle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.ElectricBlueTop,
+                                letterSpacing = 1.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = strings.debugTitle,
-                            fontSize = 11.sp,
+                            text = "${mode.label} • ${strings.getPostureName(posture)}",
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = AppTheme.ElectricBlueTop,
-                            letterSpacing = 1.sp
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = "${mode.label} • ${strings.getPostureName(posture)}",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
+
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("sensor_debug_close_button")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AppTheme.ElectricBlueTop.copy(alpha = 0.22f))
+                            .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(12.dp))
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = strings.debugClose,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (onOpenLiveGraph != null) {
                         Box(
                             modifier = Modifier
@@ -228,7 +260,7 @@ fun SensorDebugOverlay(
                                 .background(AppTheme.AccentEmerald.copy(alpha = 0.20f))
                                 .border(1.dp, AppTheme.AccentEmerald.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
                                 .clickable(onClick = onOpenLiveGraph)
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -256,25 +288,6 @@ fun SensorDebugOverlay(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFCBD5E1)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("sensor_debug_close_button")
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(AppTheme.ElectricBlueTop.copy(alpha = 0.22f))
-                            .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(12.dp))
-                            .clickable(onClick = onClose)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = strings.debugClose,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
                         )
                     }
                 }

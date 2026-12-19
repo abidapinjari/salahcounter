@@ -39,6 +39,13 @@ enum class RejectReason(val shortLabel: String) {
     }
 }
 
+/** Optional unit tag carried in `TraceEvent.TransitionRejected.detailBits` when a reason may report degrees or meters. */
+object RejectDetailUnit {
+    const val UNSPECIFIED: Int = 0
+    const val DEGREES: Int = 1
+    const val METERS: Int = 2
+}
+
 /**
  * Immutable discrete trace event emitted alongside the 10 Hz sample ring buffer.
  * Materialized ONLY when [FusionTraceRecorder.snapshot] or [FusionTraceSnapshot.decodeCsv] is called.
@@ -144,7 +151,7 @@ object TraceSampleFlags {
 class FusionTraceRecorder(
     val capacitySamples: Int = DEFAULT_SAMPLE_CAPACITY,
     val capacityEvents: Int = DEFAULT_EVENT_CAPACITY,
-    var enabled: Boolean = true,
+    val enabled: Boolean = true,
 ) {
     init {
         require(capacitySamples > 0) { "capacitySamples must be positive" }

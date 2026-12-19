@@ -54,7 +54,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -131,11 +133,16 @@ import com.namazcounter.platform.PhoneDebugRecorder
 import com.namazcounter.platform.PhoneWatchSyncBridge
 import com.namazcounter.platform.PlatformFeedback
 import com.namazcounter.platform.SensorStreamEffect
+import com.namazcounter.platform.actionGraphIoDispatcher
+import com.namazcounter.platform.currentAppVersionName
+import com.namazcounter.platform.launchActionGraphIo
 import com.namazcounter.platform.currentLocalClock
 import com.namazcounter.platform.currentTimeMillis
 import com.namazcounter.platform.probeDeviceSensorHealth
 import com.namazcounter.platform.updateLockScreenSensorStatus
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private sealed interface AppRoute {
@@ -267,6 +274,7 @@ private fun PrayerPickerScreen(
     onOpenSettings: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
+    val pickerScope = rememberCoroutineScope()
     val watchState by PhoneWatchSyncBridge.state.collectAsState()
     val auditMap by SessionAuditRepository.metadata.collectAsState()
     val isUpdateDownloaded by PlatformStoreActions.isUpdateDownloaded.collectAsState()
@@ -1500,6 +1508,11 @@ private fun PrayerPickerScreen(
     if (detailRecord != null) {
         val currentRecord = historyRecords.firstOrNull { it.id == detailRecord.id } ?: detailRecord
         val currentAudit = auditMap[currentRecord.id]
+        val hasSavedActionGraph by produceState(initialValue = false, key1 = currentRecord.id) {
+            value = withContext(actionGraphIoDispatcher()) {
+                ActionGraphStorage.hasTrace(currentRecord.id)
+            }
+        }
         HistoryDetailAuditModal(
             record = currentRecord,
             audit = currentAudit,
@@ -1538,16 +1551,24 @@ private fun PrayerPickerScreen(
                         ?: currentRecord.copy(completedRakats = clamped)
                 }
             },
-            hasActionGraph = ActionGraphStorage.hasTrace(currentRecord.id),
+            hasActionGraph = hasSavedActionGraph,
             onOpenActionGraph = {
-                val loaded = ActionGraphStorage.loadTrace(currentRecord.id)
-                if (loaded != null) {
-                    historyActionGraphPair = currentRecord.id to loaded
+                val targetId = currentRecord.id
+                pickerScope.launch {
+                    val loaded = withContext(actionGraphIoDispatcher()) {
+                        ActionGraphStorage.loadTrace(targetId)
+                    }
+                    if (loaded != null) {
+                        historyActionGraphPair = targetId to loaded
+                    }
                 }
             },
             onDelete = {
-                SessionAuditRepository.deleteSessionWithTombstone(currentRecord.id)
-                ActionGraphStorage.deleteTrace(currentRecord.id)
+                val targetId = currentRecord.id
+                SessionAuditRepository.deleteSessionWithTombstone(targetId)
+                launchActionGraphIo {
+                    ActionGraphStorage.deleteTrace(targetId)
+                }
                 selectedHistoryRecord = null
             },
             onDismiss = { selectedHistoryRecord = null }
@@ -1559,7 +1580,11 @@ private fun PrayerPickerScreen(
         ActionGraphScreen(
             snapshot = historyGraph.second,
             liveUpdates = false,
-            onShare = { snap -> ActionGraphStorage.shareActionGraph(snap, historyGraph.first) },
+            onShare = { snap ->
+                withContext(actionGraphIoDispatcher()) {
+                    ActionGraphStorage.shareActionGraph(snap, historyGraph.first)
+                }
+            },
             onClose = { historyActionGraphPair = null },
         )
     }
@@ -1666,6 +1691,7 @@ private fun SessionScreen(
     onBack: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val appVersion = remember { currentAppVersionName() }
     val activeQueue = remember(prayer, prayerQueue) {
         if (prayerQueue.isNotEmpty()) prayerQueue else listOf(prayer)
     }
@@ -1897,9 +1923,12 @@ private fun SessionScreen(
                 taraweehCumulativeRakats = if (taraweehNow) taraweehCumulativeRakats + completedRakats else 0,
             ),
         )
-        val traceSnap = fusionHost.withEngine { it.snapshotTrace("1.0.0", targetRakats) }
+        val traceSnap = fusionHost.withEngine { it.snapshotTrace(appVersion, targetRakats) }
+        val traceSessionId = activeSessionId
         if (traceSnap.sampleCount > 0 || traceSnap.events.isNotEmpty()) {
-            ActionGraphStorage.saveTrace(activeSessionId, traceSnap)
+            launchActionGraphIo {
+                ActionGraphStorage.saveTrace(traceSessionId, traceSnap)
+            }
         }
     }
 
@@ -1934,6 +1963,7 @@ private fun SessionScreen(
             eng.setTargetRakats(nextPrayer.rakats)
             if (preserveStandingQiyam) {
                 eng.setCompletedRakats(0)
+                eng.resetTraceForNewSession()
             } else {
                 eng.resetCycleForNewStart(0)
             }
@@ -4273,17 +4303,20 @@ private fun SessionScreen(
 
         if (showLiveActionGraph) {
             val initialLiveSnap = remember(fusionHost, showLiveActionGraph) {
-                fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target, lastWindowMs = 60_000L) }
+                fusionHost.withEngine { it.snapshotTrace(appVersion, c.target, lastWindowMs = 60_000L) }
             }
             ActionGraphScreen(
                 snapshot = initialLiveSnap,
                 liveUpdates = true,
                 onRefreshLive = {
-                    fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target, lastWindowMs = 60_000L) }
+                    fusionHost.withEngine { it.snapshotTrace(appVersion, c.target, lastWindowMs = 60_000L) }
                 },
                 onShare = {
-                    val fullSnap = fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target) }
-                    ActionGraphStorage.shareActionGraph(fullSnap, activeSessionId)
+                    val fullSnap = fusionHost.withEngine { it.snapshotTrace(appVersion, c.target) }
+                    val targetId = activeSessionId
+                    withContext(actionGraphIoDispatcher()) {
+                        ActionGraphStorage.shareActionGraph(fullSnap, targetId)
+                    }
                 },
                 onClose = { showLiveActionGraph = false },
             )
@@ -4320,7 +4353,7 @@ private fun SessionScreen(
                 },
                 onOpenActionGraph = if (canShowActionGraphInReview(trackingMode)) {
                     {
-                        reviewActionGraphSnapshot = fusionHost.withEngine { it.snapshotTrace("1.0.0", c.target) }
+                        reviewActionGraphSnapshot = fusionHost.withEngine { it.snapshotTrace(appVersion, c.target) }
                     }
                 } else {
                     null
@@ -4357,9 +4390,10 @@ private fun SessionScreen(
                         }
                     } else {
                         sessionDiscarded = true
-                        PrayerHistoryRepository.deleteSession(activeSessionId)
-                        SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
-                        ActionGraphStorage.deleteTrace(activeSessionId)
+                        val targetId = activeSessionId
+                        PrayerHistoryRepository.deleteSession(targetId)
+                        SessionAuditRepository.deleteAudit(targetId, recordTombstone = false)
+                        launchActionGraphIo { ActionGraphStorage.deleteTrace(targetId) }
                     }
                     showReviewModal = false
                     onBack()
@@ -4369,9 +4403,10 @@ private fun SessionScreen(
                     session.stopSession()
                     sessionDiscarded = true
                     sessionReviewedAndFinalized = true
-                    PrayerHistoryRepository.deleteSession(activeSessionId)
-                    SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
-                    ActionGraphStorage.deleteTrace(activeSessionId)
+                    val targetId = activeSessionId
+                    PrayerHistoryRepository.deleteSession(targetId)
+                    SessionAuditRepository.deleteAudit(targetId, recordTombstone = false)
+                    launchActionGraphIo { ActionGraphStorage.deleteTrace(targetId) }
                     showReviewModal = false
                     onBack()
                 }
@@ -4383,7 +4418,12 @@ private fun SessionScreen(
             ActionGraphScreen(
                 snapshot = reviewGraph,
                 liveUpdates = false,
-                onShare = { snap -> ActionGraphStorage.shareActionGraph(snap, activeSessionId) },
+                onShare = { snap ->
+                    val targetId = activeSessionId
+                    withContext(actionGraphIoDispatcher()) {
+                        ActionGraphStorage.shareActionGraph(snap, targetId)
+                    }
+                },
                 onClose = { reviewActionGraphSnapshot = null },
             )
         }

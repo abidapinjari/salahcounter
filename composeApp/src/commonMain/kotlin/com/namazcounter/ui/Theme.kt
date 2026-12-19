@@ -150,6 +150,19 @@ object AppTheme {
 
     val TextWhite = Color(0xFFFFFFFF)
 
+    // Action Graph canvas tokens (dark sanctuary & sunlit alabaster parity)
+    val GraphSurface: Color
+        get() = if (isDark) Color(0xFF0A141D) else Color(0xFFFFFFFF)
+
+    val GraphGrid: Color
+        get() = if (isDark) Color(0xFF1E293B) else Color(0xFFCBD5E1)
+
+    val GraphFrame: Color
+        get() = if (isDark) Color(0xFF334155) else Color(0xFF94A3B8)
+
+    val GraphCursor: Color
+        get() = if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
+
     // Dynamic aliases for backward compatibility with existing screen code
     val TextDark: Color
         get() = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F1D26)

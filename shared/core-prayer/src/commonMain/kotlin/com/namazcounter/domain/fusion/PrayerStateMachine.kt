@@ -4,6 +4,7 @@ import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.Posture
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.fusion.trace.FusionTraceRecorder
+import com.namazcounter.domain.fusion.trace.RejectDetailUnit
 import com.namazcounter.domain.fusion.trace.RejectReason
 import kotlin.math.abs
 
@@ -345,6 +346,12 @@ class PrayerStateMachine(
             inTransition = false
             resetCycleFlags()
             resetCandidateTimers()
+            if (gateHoldActive) {
+                val holdDur = if (gateHoldStartMs != Long.MIN_VALUE) (nowMs - gateHoldStartMs).coerceAtLeast(0L) else 0L
+                traceRecorder?.recordGateHoldEnd(nowMs, gateHoldState, holdDur)
+                gateHoldActive = false
+                gateHoldStartMs = Long.MIN_VALUE
+            }
             clearOcclusionTracking()
             lastConfidence = CounterConfidence.UNCERTAIN
             output.eventType = FusionEventType.GAP_FROZEN
@@ -648,15 +655,25 @@ class PrayerStateMachine(
                         sajda2PeakConf = belief.confidence
                         sajda2ImpulseCorroborated = belief.matFloorCorroborated
                     } else {
-                        // Too quick flicker (< pairGapMinMs) — reject once and reset candidate hold
+                        // Too quick flicker (< pairGapMinMs) or incomplete release — reject once and reset candidate hold
                         rejectedTransitionsCount += 1
-                        traceRecorder?.recordTransitionRejected(
-                            tMs = nowMs,
-                            from = PrayerPhaseState.JALSA,
-                            wanted = PrayerPhaseState.SAJDA_2,
-                            reason = RejectReason.MAT_PAIR_TOO_FAST,
-                            detailValue = sajda2OnsetGap.toFloat(),
-                        )
+                        if (sajda2OnsetGap < pairGapMinMs) {
+                            traceRecorder?.recordTransitionRejected(
+                                tMs = nowMs,
+                                from = PrayerPhaseState.JALSA,
+                                wanted = PrayerPhaseState.SAJDA_2,
+                                reason = RejectReason.MAT_PAIR_TOO_FAST,
+                                detailValue = sajda2OnsetGap.toFloat(),
+                            )
+                        } else if (!releaseSatisfied) {
+                            traceRecorder?.recordTransitionRejected(
+                                tMs = nowMs,
+                                from = PrayerPhaseState.JALSA,
+                                wanted = PrayerPhaseState.SAJDA_2,
+                                reason = RejectReason.FLOOR_NOT_MET,
+                                detailValue = matRiseReleaseMs.toFloat(),
+                            )
+                        }
                         sajdaCandMs = 0L
                     }
                 }
@@ -755,6 +772,7 @@ class PrayerStateMachine(
                         wanted = PrayerPhaseState.QIYAM,
                         reason = RejectReason.STAND_UP_NOT_CONFIRMED,
                         detailValue = effectiveFlexDeg,
+                        detailBits = RejectDetailUnit.DEGREES,
                     )
                 } else if (qiyamCandMs >= config.physioFloorQiyamMs && !bodySettled) {
                     traceRecorder?.recordTransitionRejected(
@@ -995,6 +1013,7 @@ class PrayerStateMachine(
                         wanted = PrayerPhaseState.QIYAM,
                         reason = RejectReason.STAND_UP_NOT_CONFIRMED,
                         detailValue = if (isTrouser) effectiveFlexDeg else kinematics.heightRelQiyamM,
+                        detailBits = if (isTrouser) RejectDetailUnit.DEGREES else RejectDetailUnit.METERS,
                     )
                 }
             }
@@ -1062,6 +1081,7 @@ class PrayerStateMachine(
                         wanted = PrayerPhaseState.QIYAM,
                         reason = RejectReason.STAND_UP_NOT_CONFIRMED,
                         detailValue = if (isTrouser) effectiveFlexDeg else kinematics.heightRelQiyamM,
+                        detailBits = if (isTrouser) RejectDetailUnit.DEGREES else RejectDetailUnit.METERS,
                     )
                 }
             }
@@ -1081,6 +1101,7 @@ class PrayerStateMachine(
                             wanted = PrayerPhaseState.QIYAM,
                             reason = RejectReason.STAND_UP_NOT_CONFIRMED,
                             detailValue = if (isTrouser) effectiveFlexDeg else kinematics.heightRelQiyamM,
+                            detailBits = if (isTrouser) RejectDetailUnit.DEGREES else RejectDetailUnit.METERS,
                         )
                     }
                     stepSajdaSahwInTashahhud(
@@ -1326,6 +1347,7 @@ class PrayerStateMachine(
                             wanted = PrayerPhaseState.QIYAM,
                             reason = RejectReason.STAND_UP_NOT_CONFIRMED,
                             detailValue = effectiveFlexDeg,
+                            detailBits = RejectDetailUnit.DEGREES,
                         )
                         traceRecorder?.recordRakatUncertain(nowMs, 0f, UncertainRakatReason.STAND_UP_NOT_OBSERVED)
                     } else {

@@ -234,4 +234,22 @@ class ActionGraphLayoutAndHtmlTest {
         val trCount = tbody.split("<tr>").size - 1
         assertEquals(snap.events.size, trCount, "Event table row count must equal snapshot.events.size")
     }
+
+    @Test
+    fun rejectDetailAndExtremeFloatsFormatSafelyWithUnits() {
+        assertEquals("1420ms", ActionGraphLayout.formatRejectDetail(RejectReason.GATE_HELD, 1420f))
+        assertEquals("45.50°", ActionGraphLayout.formatRejectDetail(RejectReason.STAND_UP_NOT_CONFIRMED, 45.5f, RejectDetailUnit.DEGREES))
+        assertEquals("-0.35m", ActionGraphLayout.formatRejectDetail(RejectReason.STAND_UP_NOT_CONFIRMED, -0.35f, RejectDetailUnit.METERS))
+        assertEquals(">9e16", ActionGraphLayout.format2(Float.MAX_VALUE))
+        assertEquals("<-9e16", ActionGraphLayout.format2(-Float.MAX_VALUE))
+        assertEquals("-", ActionGraphLayout.format2(Float.NaN))
+
+        val trouserMotion = ActionGraphLayout.build(FusionTraceSnapshot.empty(TrackingMode.POCKET_TROUSER))
+            .lanes.first { it.id == ActionGraphLaneId.MOTION }
+        assertEquals("rad/s | m/s²", trouserMotion.yUnit)
+
+        val camMotion = ActionGraphLayout.build(FusionTraceSnapshot.empty(TrackingMode.CAMERA))
+            .lanes.first { it.id == ActionGraphLaneId.MOTION }
+        assertEquals("t/s", camMotion.yUnit)
+    }
 }

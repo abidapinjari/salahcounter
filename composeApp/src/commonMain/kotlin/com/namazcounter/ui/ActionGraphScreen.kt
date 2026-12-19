@@ -37,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,7 @@ import com.namazcounter.domain.fusion.trace.MarkerStyle
 import com.namazcounter.domain.fusion.trace.TraceEvent
 import com.namazcounter.domain.fusion.trace.TraceSampleFlags
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -123,21 +126,25 @@ fun ActionGraphScreen(
     snapshot: FusionTraceSnapshot,
     liveUpdates: Boolean = false,
     onRefreshLive: (() -> FusionTraceSnapshot)? = null,
-    onShare: ((FusionTraceSnapshot) -> Boolean)? = null,
+    onShare: (suspend (FusionTraceSnapshot) -> Boolean)? = null,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onClose() }
 
     val strings = LocalAppStrings.current
+    val coroutineScope = rememberCoroutineScope()
+    val currentOnRefreshLive by rememberUpdatedState(onRefreshLive)
     var activeSnapshot by remember(snapshot) { mutableStateOf(snapshot) }
     var shareError by remember { mutableStateOf(false) }
+    var isSharing by remember { mutableStateOf(false) }
 
-    // Live mode polls <= 2 Hz (every 600 ms) for the newest 60-second window
-    LaunchedEffect(liveUpdates, onRefreshLive) {
-        if (liveUpdates && onRefreshLive != null) {
+    // Live mode polls <= 2 Hz (every 600 ms) without restarting on parent recompositions
+    LaunchedEffect(liveUpdates) {
+        if (liveUpdates) {
             while (true) {
-                activeSnapshot = onRefreshLive()
+                val refresher = currentOnRefreshLive ?: break
+                activeSnapshot = refresher()
                 delay(600L)
             }
         }
@@ -147,13 +154,23 @@ fun ActionGraphScreen(
     val fullEnd = max(activeSnapshot.endMs, fullStart + 1_000L)
     val fullSpan = (fullEnd - fullStart).coerceAtLeast(1_000L)
 
-    var viewStartMs by remember(activeSnapshot.startMs, activeSnapshot.endMs, liveUpdates) {
+    var isFollowingLive by remember(liveUpdates) { mutableStateOf(liveUpdates) }
+    var viewStartMs by remember(snapshot.startMs, liveUpdates) {
         mutableLongStateOf(
             if (liveUpdates && fullSpan > 60_000L) fullEnd - 60_000L else fullStart,
         )
     }
-    var viewEndMs by remember(activeSnapshot.startMs, activeSnapshot.endMs, liveUpdates) {
+    var viewEndMs by remember(snapshot.startMs, liveUpdates) {
         mutableLongStateOf(fullEnd)
+    }
+
+    // Advance trailing 60s window only when following live; preserve manual zoom/pan otherwise
+    if (liveUpdates && isFollowingLive) {
+        val desiredStart = if (fullSpan > 60_000L) fullEnd - 60_000L else fullStart
+        if (viewStartMs != desiredStart || viewEndMs != fullEnd) {
+            viewStartMs = desiredStart
+            viewEndMs = fullEnd
+        }
     }
 
     // Keep view clamped when new samples arrive
@@ -245,8 +262,21 @@ fun ActionGraphScreen(
                             testTag = "action_graph_share_button",
                             accent = AppTheme.SanctuaryTeal,
                             onClick = {
-                                val ok = onShare(activeSnapshot)
-                                shareError = !ok
+                                if (!isSharing) {
+                                    isSharing = true
+                                    shareError = false
+                                    val snapToShare = activeSnapshot
+                                    coroutineScope.launch {
+                                        val ok = try {
+                                            onShare(snapToShare)
+                                        } catch (_: Throwable) {
+                                            false
+                                        } finally {
+                                            isSharing = false
+                                        }
+                                        shareError = !ok
+                                    }
+                                }
                             },
                         )
                     }
@@ -303,6 +333,7 @@ fun ActionGraphScreen(
                     testTag = "action_graph_fit_all_button",
                     accent = AppTheme.SanctuaryGold,
                     onClick = {
+                        isFollowingLive = liveUpdates
                         viewStartMs = fullStart
                         viewEndMs = fullEnd
                         cursorTimeMs = null
@@ -372,6 +403,7 @@ fun ActionGraphScreen(
                             nextEnd = fullEnd
                             nextStart = (fullEnd - newSpan).coerceAtLeast(fullStart)
                         }
+                        isFollowingLive = false
                         viewStartMs = nextStart
                         viewEndMs = nextEnd
                     },
@@ -599,10 +631,14 @@ private fun ActionGraphCanvasCard(
     val relMid = ((windowStartMs + windowEndMs) / 2L - sessionStartMs).coerceAtLeast(0L)
     val relEnd = (windowEndMs - sessionStartMs).coerceAtLeast(0L)
 
-    val gridColor = if (isDark) Color(0xFF1E293B) else Color(0xFFCBD5E1)
-    val frameColor = if (isDark) Color(0xFF334155) else Color(0xFF94A3B8)
-    val laneBg = if (isDark) Color(0xFF0A141D) else Color(0xFFFFFFFF)
-    val cursorColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val gridColor = AppTheme.GraphGrid
+    val frameColor = AppTheme.GraphFrame
+    val laneBg = AppTheme.GraphSurface
+    val cursorColor = AppTheme.GraphCursor
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
+    val reusablePath = remember { Path() }
+    val frameStroke = remember { Stroke(width = 1f) }
+    val strokeCache = remember { HashMap<Long, Stroke>() }
 
     Column(
         modifier = Modifier
@@ -720,6 +756,10 @@ private fun ActionGraphCanvasCard(
                         gridColor = gridColor,
                         frameColor = frameColor,
                         cursorColor = cursorColor,
+                        dashEffect = dashEffect,
+                        reusablePath = reusablePath,
+                        frameStroke = frameStroke,
+                        strokeCache = strokeCache,
                     )
                 }
             }
@@ -760,6 +800,10 @@ private fun DrawScope.drawLane(
     gridColor: Color,
     frameColor: Color,
     cursorColor: Color,
+    dashEffect: PathEffect,
+    reusablePath: Path,
+    frameStroke: Stroke,
+    strokeCache: MutableMap<Long, Stroke>,
 ) {
     val w = size.width
     val h = size.height
@@ -810,7 +854,6 @@ private fun DrawScope.drawLane(
     }
 
     // Horizontal threshold reference lines
-    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
     for (hl in lane.hLines) {
         val y = yOf(hl.yValue, hl.useSecondaryAxis)
         drawLine(
@@ -825,7 +868,7 @@ private fun DrawScope.drawLane(
     // Polylines
     for (pl in lane.polylines) {
         if (pl.tMs.isEmpty()) continue
-        val path = Path()
+        reusablePath.reset()
         var started = false
         for (i in pl.tMs.indices) {
             val v = pl.values[i]
@@ -836,19 +879,24 @@ private fun DrawScope.drawLane(
             val px = xOf(pl.tMs[i])
             val py = yOf(v, pl.useSecondaryAxis)
             if (!started) {
-                path.moveTo(px, py)
+                reusablePath.moveTo(px, py)
                 started = true
             } else {
-                path.lineTo(px, py)
+                reusablePath.lineTo(px, py)
             }
         }
-        drawPath(
-            path = path,
-            color = Color(pl.argb),
-            style = Stroke(
-                width = pl.strokeWidthPx.dp.toPx() * 0.8f,
+        val strokeW = pl.strokeWidthPx.dp.toPx() * 0.8f
+        val strokeKey = (strokeW.toRawBits().toLong() shl 1) or if (pl.dashed) 1L else 0L
+        val stroke = strokeCache.getOrPut(strokeKey) {
+            Stroke(
+                width = strokeW,
                 pathEffect = if (pl.dashed) dashEffect else null,
-            ),
+            )
+        }
+        drawPath(
+            path = reusablePath,
+            color = Color(pl.argb),
+            style = stroke,
         )
     }
 
@@ -867,23 +915,21 @@ private fun DrawScope.drawLane(
             }
             MarkerStyle.SQUARE -> drawRect(col, Offset(mx - r, my - r), Size(r * 2f, r * 2f))
             MarkerStyle.DIAMOND -> {
-                val p = Path().apply {
-                    moveTo(mx, my - r * 1.15f)
-                    lineTo(mx + r * 1.15f, my)
-                    lineTo(mx, my + r * 1.15f)
-                    lineTo(mx - r * 1.15f, my)
-                    close()
-                }
-                drawPath(p, col)
+                reusablePath.reset()
+                reusablePath.moveTo(mx, my - r * 1.15f)
+                reusablePath.lineTo(mx + r * 1.15f, my)
+                reusablePath.lineTo(mx, my + r * 1.15f)
+                reusablePath.lineTo(mx - r * 1.15f, my)
+                reusablePath.close()
+                drawPath(reusablePath, col)
             }
             MarkerStyle.TRIANGLE -> {
-                val p = Path().apply {
-                    moveTo(mx, my - r * 1.15f)
-                    lineTo(mx + r, my + r)
-                    lineTo(mx - r, my + r)
-                    close()
-                }
-                drawPath(p, col)
+                reusablePath.reset()
+                reusablePath.moveTo(mx, my - r * 1.15f)
+                reusablePath.lineTo(mx + r, my + r)
+                reusablePath.lineTo(mx - r, my + r)
+                reusablePath.close()
+                drawPath(reusablePath, col)
             }
             MarkerStyle.CROSS -> {
                 val s = r * 0.95f
@@ -906,7 +952,7 @@ private fun DrawScope.drawLane(
     }
 
     // Subtle border
-    drawRect(color = frameColor.copy(alpha = 0.5f), style = Stroke(width = 1f))
+    drawRect(color = frameColor.copy(alpha = 0.5f), style = frameStroke)
 }
 
 @Composable
@@ -958,7 +1004,8 @@ private fun formatInspectorEvent(ev: TraceEvent): String = when (ev) {
     is TraceEvent.PhaseChange -> "Phase ${ev.from.name} → ${ev.to.name}"
     is TraceEvent.GateHoldStart -> "Gate hold ${ev.state.name} (${FusionTraceSnapshot.describeActivityReasons(ev.reasonBits)})"
     is TraceEvent.GateHoldEnd -> "Gate released ${ev.state.name} (${ev.durationMs} ms)"
-    is TraceEvent.TransitionRejected -> "Rejected ${ev.from.name}→${ev.wanted.name}: ${ev.reason.shortLabel} (${ActionGraphLayout.format2(ev.detailValue)})"
+    is TraceEvent.TransitionRejected ->
+        "Rejected ${ev.from.name}→${ev.wanted.name}: ${ev.reason.shortLabel} (${ActionGraphLayout.formatRejectDetail(ev.reason, ev.detailValue, ev.detailBits)})"
     is TraceEvent.RakatCounted -> "Counted Rakat #${ev.rakatNumber} (score=${ActionGraphLayout.format2(ev.score)})"
     is TraceEvent.RakatUncertain -> "Uncertain rakat (score=${ActionGraphLayout.format2(ev.score)}, ${FusionTraceSnapshot.describeUncertainReasons(ev.reasonBits)})"
     is TraceEvent.SajdaSahw -> "Sajda Sahw #${ev.sahwCount}"

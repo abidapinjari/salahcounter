@@ -79,7 +79,7 @@ object ActionGraphCli {
         }
         engine.stopSession()
         return engine.snapshotTrace(
-            appVersion = "1.0.0",
+            appVersion = ActionGraphCli::class.java.`package`?.implementationVersion ?: "replay-cli",
             expectedRakats = meta.expectedRakats,
         )
     }

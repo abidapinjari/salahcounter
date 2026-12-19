@@ -5,6 +5,7 @@ import com.namazcounter.domain.fusion.trace.ActionGraphLayout
 import com.namazcounter.domain.fusion.trace.FusionTraceSnapshot
 import com.namazcounter.platform.ActionGraphStorage
 import com.namazcounter.platform.MAX_SAVED_ACTION_TRACES
+import com.namazcounter.platform.sanitizeTraceId
 import com.namazcounter.platform.selectTraceIdsToPrune
 import com.namazcounter.ui.ArabicStrings
 import com.namazcounter.ui.EnglishStrings
@@ -85,5 +86,12 @@ class ActionGraphUiTest {
             assertTrue(s.actionGraphLiveWindowBadge.isNotBlank(), "$code missing actionGraphLiveWindowBadge")
             assertTrue(s.actionGraphTruncatedNotice.isNotBlank(), "$code missing actionGraphTruncatedNotice")
         }
+    }
+
+    @Test
+    fun sanitizeTraceIdCollapsesTraversalDots() {
+        assertEquals("a_b", sanitizeTraceId("..a..b.."))
+        assertEquals("session", sanitizeTraceId("..."))
+        assertEquals("123_fajr_1", sanitizeTraceId("123/fajr:1"))
     }
 }

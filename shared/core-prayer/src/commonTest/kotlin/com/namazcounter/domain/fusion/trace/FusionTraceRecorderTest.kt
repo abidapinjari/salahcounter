@@ -3,11 +3,16 @@ package com.namazcounter.domain.fusion.trace
 import com.namazcounter.domain.CounterConfidence
 import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.fusion.ActivityGateReason
+import com.namazcounter.domain.fusion.ActivityGateStatus
 import com.namazcounter.domain.fusion.ActivityState
 import com.namazcounter.domain.fusion.EvidenceReason
+import com.namazcounter.domain.fusion.FusionEngine
 import com.namazcounter.domain.fusion.OcclusionState
+import com.namazcounter.domain.fusion.PostureBelief
 import com.namazcounter.domain.fusion.PrayerPhaseState
+import com.namazcounter.domain.fusion.PrayerStateMachine
 import com.namazcounter.domain.fusion.UncertainRakatReason
+import com.namazcounter.domain.fusion.VerticalKinematicsState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -260,5 +265,57 @@ class FusionTraceRecorderTest {
         assertFalse(full.truncated)
         assertTrue(last60s.sampleCount in 590..615, "Expected ~600 samples in 60s @ 10Hz, got ${last60s.sampleCount}")
         assertTrue(last60s.durationMs <= 60_500L)
+    }
+
+    @Test
+    fun disabledRecorderSafelyIgnoresWrites() {
+        val rec = FusionTraceRecorder(capacitySamples = 16, capacityEvents = 16, enabled = false)
+        assertFalse(rec.enabled)
+        recordDummySample(rec, tMs = 1_000L)
+        rec.recordPhaseChange(1_000L, PrayerPhaseState.IDLE, PrayerPhaseState.QIYAM)
+        rec.recordTransitionRejected(1_020L, PrayerPhaseState.IDLE, PrayerPhaseState.SAJDA_1, RejectReason.NOT_SETTLED, 50f)
+        val snapshot = snap(rec)
+        assertEquals(0, snapshot.sampleCount)
+        assertTrue(snapshot.events.isEmpty())
+    }
+
+    @Test
+    fun gateHoldClosesCleanlyOnSensorGapWithoutSpuriousPostGapEnd() {
+        val rec = FusionTraceRecorder(capacitySamples = 32, capacityEvents = 32, enabled = true)
+        val sm = PrayerStateMachine()
+        sm.traceRecorder = rec
+        val act = ActivityGateStatus().apply {
+            state = ActivityState.WALKING
+            reasonBits = ActivityGateReason.WALK_STEP_DETECTOR
+            blockingDurationMs = 200L
+        }
+        val belief = PostureBelief()
+        val kin = VerticalKinematicsState()
+
+        sm.step(TrackingMode.POCKET_TROUSER, 1_000L, gapDetected = false, act, belief, 0f, kin)
+        sm.step(TrackingMode.POCKET_TROUSER, 1_500L, gapDetected = true, act, belief, 0f, kin, gapDurationMs = 400L)
+
+        // Recover to STILL — must NOT emit a second GateHoldEnd spanning the gap
+        act.state = ActivityState.STILL
+        act.reasonBits = ActivityGateReason.NONE
+        act.blockingDurationMs = 0L
+        sm.step(TrackingMode.POCKET_TROUSER, 2_000L, gapDetected = false, act, belief, 0f, kin)
+
+        val holdEnds = snap(rec).events.filterIsInstance<TraceEvent.GateHoldEnd>()
+        assertEquals(1, holdEnds.size)
+        assertEquals(1_500L, holdEnds[0].tMs)
+        assertEquals(500L, holdEnds[0].durationMs)
+    }
+
+    @Test
+    fun fusionEngineEmitsCalibrationAppliedAfterResetAndNewSessionTraceReset() {
+        val engine = FusionEngine(initialMode = TrackingMode.POCKET_TROUSER)
+        engine.reset(keepCalibration = true)
+        val afterReset = engine.snapshotTrace(appVersion = "test", expectedRakats = 4)
+        assertTrue(afterReset.events.any { it is TraceEvent.CalibrationApplied })
+
+        engine.resetTraceForNewSession()
+        val afterQueueReset = engine.snapshotTrace(appVersion = "test", expectedRakats = 2)
+        assertEquals(1, afterQueueReset.events.count { it is TraceEvent.CalibrationApplied })
     }
 }

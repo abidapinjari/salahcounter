@@ -27,8 +27,18 @@ import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import platform.Foundation.NSBundle
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
+
+internal actual fun actionGraphIoDispatcher(): CoroutineDispatcher = Dispatchers.Default
+
+internal actual fun currentAppVersionName(): String =
+    (NSBundle.mainBundle.infoDictionary?.get("CFBundleShortVersionString") as? String)
+        ?.takeIf { it.isNotBlank() }
+        ?: "unknown"
 
 actual object ActionGraphStorage {
     private const val TRACES_SUBDIR = "traces"

@@ -3,6 +3,7 @@ package com.namazcounter.domain.fusion.trace
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Pure-Kotlin standalone HTML5 + inline SVG exporter for Detection V3 [FusionTraceSnapshot]s.
@@ -113,12 +114,17 @@ object ActionGraphHtml {
         appendSvg(sb, model)
         sb.append("</div>\n</section>\n")
 
-        // Complete event table (1 <tr> per TraceEvent in tbody)
+        // Complete event table (1 <tr> per TraceEvent within the rendered window)
+        val tableEvents = if (model.windowStartMs <= snapshot.startMs && model.windowEndMs >= snapshot.endMs) {
+            snapshot.events
+        } else {
+            snapshot.events.filter { it.tMs in model.windowStartMs..model.windowEndMs }
+        }
         sb.append("<section class=\"table-wrap\">\n")
-        sb.append("<h2>Events (").append(snapshot.events.size).append(")</h2>\n")
+        sb.append("<h2>Events (").append(tableEvents.size).append(")</h2>\n")
         sb.append("<table id=\"events\">\n<thead><tr><th>Time</th><th>Type</th><th>Details</th></tr></thead>\n<tbody>\n")
         val t0 = model.windowStartMs
-        for (ev in snapshot.events) {
+        for (ev in tableEvents) {
             val relMs = (ev.tMs - t0).coerceAtLeast(0L)
             val pair = describeEventRow(ev)
             sb.append("<tr><td class=\"mono\">").append(escapeHtml(formatMsSec(relMs))).append("</td>")
@@ -393,7 +399,8 @@ object ActionGraphHtml {
             } else {
                 ""
             }
-            "TRANSITION_REJECTED" to "${ev.from.name} -> ${ev.wanted.name}: ${ev.reason.name} (${ActionGraphLayout.format2(ev.detailValue)})$extra"
+            val detailText = ActionGraphLayout.formatRejectDetail(ev.reason, ev.detailValue, ev.detailBits)
+            "TRANSITION_REJECTED" to "${ev.from.name} -> ${ev.wanted.name}: ${ev.reason.name} ($detailText)$extra"
         }
         is TraceEvent.RakatCounted -> {
             val flags = buildString {
@@ -443,10 +450,12 @@ object ActionGraphHtml {
 
     private fun format1(v: Float): String {
         if (!v.isFinite()) return "0.0"
-        val scaled = (v * 10f).roundToInt()
-        val sign = if (scaled < 0) "-" else ""
+        val d = v.toDouble() * 10.0
+        if (d >= 9.0e18 || d <= -9.0e18) return if (d > 0.0) ">9e17" else "<-9e17"
+        val scaled = d.roundToLong()
+        val sign = if (scaled < 0L) "-" else ""
         val a = abs(scaled)
-        return "$sign${a / 10}.${a % 10}"
+        return "$sign${a / 10L}.${a % 10L}"
     }
 
     private fun format2(v: Float): String = ActionGraphLayout.format2(v)
