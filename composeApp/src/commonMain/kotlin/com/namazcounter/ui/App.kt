@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -119,6 +120,7 @@ import com.namazcounter.domain.TrackingMode
 import com.namazcounter.domain.WorshipperTracker
 import com.namazcounter.domain.fusion.ActivityState
 import com.namazcounter.domain.fusion.CalibrationWizardProgress
+import com.namazcounter.domain.fusion.CameraPoseEvidenceEvaluator
 import com.namazcounter.domain.fusion.DetectionEngineVersion
 import com.namazcounter.domain.fusion.FusionEngine
 import com.namazcounter.domain.fusion.FusionStatus
@@ -1749,6 +1751,11 @@ private fun SessionScreen(
         FusionPipelineHost(
             FusionEngine(initialMode = trackingMode).apply {
                 applyCalibrationProfile(loaded)
+                setRequireManualStandingAnchor(
+                    trackingMode.isPocket &&
+                        !initialSensorHealth.proximity.isUsable &&
+                        !initialSensorHealth.light.isUsable
+                )
                 if (loadedTempo.isNotBlank()) {
                     loadTempoModel(loadedTempo)
                 }
@@ -1772,33 +1779,37 @@ private fun SessionScreen(
     var reviewTimelineEntries by remember(session) { mutableStateOf<List<SessionReviewTimelineEntry>>(emptyList()) }
     var hasReviewAttentionEvents by remember(session) { mutableStateOf(false) }
     var wizardActive by remember(session, trackingMode, isV3) {
-        mutableStateOf(
-            isV3 && !trackingMode.usesCamera && !FusionPreferences.loadCalibrationProfile(trackingMode).isUserCalibrated
-        )
+        // Issue 3: never auto-block the session on start; user opens calibration from the session HUD
+        mutableStateOf(false)
     }
     var wizardQuickOnly by remember(session, trackingMode) { mutableStateOf(false) }
     var wizardProgress by remember(session, trackingMode) { mutableStateOf<CalibrationWizardProgress?>(null) }
+    var lastSeenAnchorLockedCount by remember(session, trackingMode) { mutableStateOf(0) }
+    var cameraRotationDeg by remember(session) { mutableStateOf(0) }
+    val mappedGravityBuf = remember(session) { FloatArray(3) }
+    var manualStandCountdownSec by remember(session, trackingMode) { mutableStateOf(0) }
     var showUncertainToast by remember(session) { mutableStateOf(false) }
     var uncertainToastNonce by remember(session) { mutableStateOf(0) }
     var uncertainToastReasonBits by remember(session) { mutableStateOf(UncertainRakatReason.NONE) }
     var isRecordingCsv by remember { mutableStateOf(PhoneDebugRecorder.isRecording) }
     var hasRecordedCsv by remember { mutableStateOf(PhoneDebugRecorder.lastRecordingPath != null) }
 
+    LaunchedEffect(manualStandCountdownSec) {
+        if (manualStandCountdownSec > 0) {
+            delay(1000L)
+            val next = manualStandCountdownSec - 1
+            manualStandCountdownSec = next
+            if (next == 0) {
+                fusionHost.withEngine { it.confirmManualStandingAnchor() }
+            }
+        }
+    }
+
     LaunchedEffect(uncertainToastNonce) {
         if (uncertainToastNonce > 0) {
             showUncertainToast = true
             delay(6000L)
             showUncertainToast = false
-        }
-    }
-
-    LaunchedEffect(wizardActive, wizardQuickOnly, trackingMode, isV3) {
-        if (isV3 && wizardActive) {
-            wizardProgress = null
-            fusionHost.withEngine { it.startCalibrationWizard(quickReanchorOnly = wizardQuickOnly) }
-        } else {
-            fusionHost.withEngine { it.cancelCalibrationWizard() }
-            wizardProgress = null
         }
     }
 
@@ -1892,6 +1903,30 @@ private fun SessionScreen(
         val current = activePrayerLive()
         val localizedBase = appStrings.getPrayerName(current.id, current.name)
         return if (current.id == "taraweeh") "$localizedBase #$taraweehSetNumber" else localizedBase
+    }
+
+    // Issue 3: update lock-screen status & auto-dismiss calibration after 60 s inactivity
+    LaunchedEffect(wizardActive, wizardQuickOnly, trackingMode, isV3) {
+        if (isV3 && wizardActive) {
+            wizardProgress = null
+            fusionHost.withEngine { it.startCalibrationWizard(quickReanchorOnly = wizardQuickOnly) }
+            val s = latestStrings
+            val cnt = session.state.value.counter
+            updateLockScreenSensorStatus(
+                title = "${currentLocalizedPrayerTitle(s)} • ${cnt.completed}/${cnt.target} ${s.rakatsLabel}",
+                detail = s.notifCalibratingNotCounting,
+                immediate = true,
+            )
+            delay(60_000L)
+            if (wizardActive) {
+                wizardActive = false
+                wizardQuickOnly = false
+                debugLogs = debugLogBuffer.add("CALIB", "Wizard timed out after 60 s — resumed counting", currentTimeMillis())
+            }
+        } else {
+            fusionHost.withEngine { it.cancelCalibrationWizard() }
+            wizardProgress = null
+        }
     }
 
     fun persistCurrentSessionSnapshot(
@@ -2348,6 +2383,21 @@ private fun SessionScreen(
                 lastLoggedPocketIn = projected.isPhoneEnclosed
                 debugLogs = debugLogBuffer.add("POCKET", projected.pocketDetection.summary, currentTimeMillis())
             }
+            if (fs.sessionGeneration != fusionHost.currentSessionGeneration()) {
+                return@SensorStreamEffect
+            }
+            if (fs.pocketAnchorLockedCount > lastSeenAnchorLockedCount) {
+                lastSeenAnchorLockedCount = fs.pocketAnchorLockedCount
+                PlatformFeedback.calibrated()
+                val s = latestStrings
+                val cnt = session.state.value.counter
+                debugLogs = debugLogBuffer.add("ANCHOR", s.pocketAnchorReady, currentTimeMillis())
+                updateLockScreenSensorStatus(
+                    title = "${currentLocalizedPrayerTitle(s)} • ${cnt.completed}/${cnt.target} ${s.rakatsLabel}",
+                    detail = s.pocketAnchorReady,
+                    immediate = true,
+                )
+            }
             if (!wizardActive) {
                 session.onFusionResult(fs)
             }
@@ -2368,12 +2418,16 @@ private fun SessionScreen(
         },
         onWizardProgress = { prog ->
             wizardProgress = prog
-            if (prog.stepJustCompleted) {
+            if (prog.needsRedoStep != null) {
+                PlatformFeedback.calibrationRedo()
+            } else if (prog.stepJustCompleted) {
                 PlatformFeedback.calibrated()
             }
             val done = prog.completedProfile
             if (done != null) {
-                FusionPreferences.saveCalibrationProfile(done)
+                if (!prog.fellBackToDefaults) {
+                    FusionPreferences.saveCalibrationProfile(done)
+                }
                 savedProfile = done
                 wizardActive = false
                 wizardQuickOnly = false
@@ -2381,7 +2435,11 @@ private fun SessionScreen(
                 val nowTs = currentTimeMillis()
                 debugLogs = debugLogBuffer.add(
                     category = "CALIB",
-                    message = "${trackingMode.shortLabel} V3 profile calibrated",
+                    message = if (prog.fellBackToDefaults) {
+                        latestStrings.calibFallbackToDefaults
+                    } else {
+                        "${trackingMode.shortLabel} V3 profile calibrated"
+                    },
                     timestampMs = nowTs,
                 )
                 val s = latestStrings
@@ -2574,11 +2632,18 @@ private fun SessionScreen(
                 val targetFrame = updatedTrack.lockedFrame
                 if (isV3) {
                     val g = latestSnapshotRef[0]?.gravity
-                    // Mirror gravity X on front camera so de-rotation matches horizontally mirrored landmarks
-                    val rawGx = g?.x ?: 0f
-                    val gx = if (front) -rawGx else rawGx
-                    val gy = g?.y ?: 9.81f
-                    val gz = g?.z ?: 0f
+                    // Issue 5a: rotate gravity into displayed upright frame and flip Z (not X) for mirrored front camera
+                    CameraPoseEvidenceEvaluator.mapGravityForCamera(
+                        rawGx = g?.x ?: 0f,
+                        rawGy = g?.y ?: 9.81f,
+                        rawGz = g?.z ?: 0f,
+                        displayRotationDeg = cameraRotationDeg,
+                        isFrontCamera = front,
+                        out = mappedGravityBuf,
+                    )
+                    val gx = mappedGravityBuf[0]
+                    val gy = mappedGravityBuf[1]
+                    val gz = mappedGravityBuf[2]
                     if (PhoneDebugRecorder.isRecording) {
                         if (targetFrame != null) {
                             PhoneDebugRecorder.recordPoseFrame(targetFrame, gx, gy, gz)
@@ -2593,9 +2658,14 @@ private fun SessionScreen(
                             }
                             if (prog != null) {
                                 wizardProgress = prog
+                                if (prog.needsRedoStep != null) {
+                                    PlatformFeedback.calibrationRedo()
+                                }
                                 val done = prog.completedProfile
                                 if (done != null) {
-                                    FusionPreferences.saveCalibrationProfile(done)
+                                    if (!prog.fellBackToDefaults) {
+                                        FusionPreferences.saveCalibrationProfile(done)
+                                    }
                                     savedProfile = done
                                     wizardActive = false
                                     PlatformFeedback.calibrated()
@@ -2603,6 +2673,15 @@ private fun SessionScreen(
                             }
                         } else if (updatedTrack.needsSelection) {
                             targetLostSinceMs = -1L
+                            val fs = fusionHost.withEngine {
+                                it.stepCameraTargetOccluded(
+                                    timestampMs = now,
+                                    targetMemoryActive = updatedTrack.lockedTrackId != null,
+                                    cameraGuardBlocked = false,
+                                )
+                                it.snapshotStatus()
+                            }
+                            fusionStatus = fs
                             session.holdForContextGuard()
                         } else if (updatedTrack.isTargetTemporarilyLost || targetFrame == null) {
                             if (targetLostSinceMs < 0L) targetLostSinceMs = now
@@ -2704,6 +2783,9 @@ private fun SessionScreen(
                             },
                             onFrameAspectRatio = { ratio ->
                                 cameraFrameAspectRatio = ratio
+                            },
+                            onFrameRotation = { rotDeg ->
+                                cameraRotationDeg = rotDeg
                             },
                         )
                     }
@@ -2852,11 +2934,13 @@ private fun SessionScreen(
                             CameraGuardReason.SENSOR_COVERED -> strings.sessionStatusCovered
                             CameraGuardReason.CLEAR -> strings.inFrame
                         }
-                        trackingMode.usesCamera && trackState.needsSelection -> "${trackState.people.size} • ${strings.cameraSwitchPersonAction}"
+                        trackingMode.usesCamera && trackState.needsSelection -> "${trackState.people.size} • ${strings.cameraSelectPersonPrompt}"
                         trackingMode.usesCamera && trackState.isTargetTemporarilyLost -> strings.stepBack
                         trackingMode.usesCamera && trackState.lockedTrackId != null && state.personVisible -> strings.cameraPersonLockedBadge
                         trackingMode.usesCamera && state.personVisible -> strings.inFrame
                         trackingMode.usesCamera -> strings.stepBack
+                        isV3 && trackingMode.isPocket && fusionStatus?.pocketAnchorConfirmed == false ->
+                            if (manualStandCountdownSec > 0) "${strings.pocketManualStandStart} ($manualStandCountdownSec)" else strings.sessionStatusCalibrating
                         sensorStatus.isWalkingRejected -> strings.sessionStatusMoving
                         sensorStatus.isCalibrated -> strings.sessionStatusSensorsLive
                         else -> strings.sessionStatusCalibrating
@@ -3573,6 +3657,44 @@ private fun SessionScreen(
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
+
+                // Issue 1: clear manual standing confirmation when device lacks proximity & light sensors
+                AnimatedVisibility(
+                    visible = isV3 &&
+                        trackingMode.isPocket &&
+                        !initialSensorHealth.proximity.isUsable &&
+                        !initialSensorHealth.light.isUsable &&
+                        fusionStatus?.pocketAnchorConfirmed != true &&
+                        !wizardActive,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("manual_standing_start_button")
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(AppTheme.ElectricBlueTop.copy(alpha = 0.20f))
+                            .border(1.2.dp, AppTheme.ElectricBlueTop, RoundedCornerShape(24.dp))
+                            .clickable {
+                                if (manualStandCountdownSec == 0) {
+                                    manualStandCountdownSec = 3
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (manualStandCountdownSec > 0) {
+                                "${strings.pocketManualStandStart} ($manualStandCountdownSec)"
+                            } else {
+                                strings.pocketManualStandStart
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
+                }
             }
 
             @Composable
@@ -3606,6 +3728,7 @@ private fun SessionScreen(
                                         it.recordManualAdjust(next - prev, next, "phone_live_hud_adjustment")
                                     }
                                     hasPerformedProgress = next > activeMasbuqOffset
+                                    debugLogs = debugLogBuffer.add("COUNT_WRITE", "manual_minus: $prev->$next", now)
                                     liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                         eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
                                         sessionId = activeSessionId,
@@ -3665,6 +3788,7 @@ private fun SessionScreen(
                                         it.recordManualAdjust(updated.completed - prev, updated.completed, "phone_live_hud_adjustment")
                                     }
                                     hasPerformedProgress = true
+                                    debugLogs = debugLogBuffer.add("COUNT_WRITE", "manual_plus: $prev->${updated.completed}", now)
                                     liveCorrectionEvents = liveCorrectionEvents + CorrectionEvent(
                                         eventId = "${activeSessionId}_hud_${liveCorrectionEvents.size + 1}_$now",
                                         sessionId = activeSessionId,
@@ -3768,15 +3892,19 @@ private fun SessionScreen(
                     currentPosture = state.posture,
                     modifier = Modifier.fillMaxWidth(),
                     onActionClick = {
-                        if (trackingMode.usesCamera) {
-                            guardState = cameraGuard.onUserInteracted(currentTimeMillis())
-                        }
-                        val before = session.state.value.counter.completed
-                        session.simulatePosture(it.posture)
-                        val after = session.state.value.counter.completed
-                        if (after != before) {
-                            fusionHost.withEngine { eng -> eng.setCompletedRakats(after) }
-                            hasPerformedProgress = true
+                        // Issue 6a: in live V3 mode, carousel taps are display-only so they never fight the engine
+                        if (!isV3) {
+                            if (trackingMode.usesCamera) {
+                                guardState = cameraGuard.onUserInteracted(currentTimeMillis())
+                            }
+                            val before = session.state.value.counter.completed
+                            session.simulatePosture(it.posture)
+                            val after = session.state.value.counter.completed
+                            if (after != before) {
+                                debugLogs = debugLogBuffer.add("COUNT_WRITE", "carousel_sim: $before->$after", currentTimeMillis())
+                                fusionHost.withEngine { eng -> eng.setCompletedRakats(after) }
+                                hasPerformedProgress = true
+                            }
                         }
                     },
                 )

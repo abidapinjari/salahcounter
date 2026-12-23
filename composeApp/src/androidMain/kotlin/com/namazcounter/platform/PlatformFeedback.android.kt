@@ -105,6 +105,15 @@ actual object PlatformFeedback {
         )
     }
 
+    actual fun calibrationRedo() {
+        val mode = PhoneFeedbackPreferences.current()
+        if (!mode.allowsHaptics) return
+        vibrateWaveform(
+            timings = longArrayOf(0L, 140L, 60L, 140L, 60L, 140L),
+            amplitudes = intArrayOf(0, 220, 0, 220, 0, 220),
+        )
+    }
+
     actual fun rakatCounted() {
         val mode = PhoneFeedbackPreferences.current()
         if (mode.allowsHaptics) {

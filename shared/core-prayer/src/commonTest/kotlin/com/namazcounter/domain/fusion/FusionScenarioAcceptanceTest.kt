@@ -1328,7 +1328,7 @@ class FusionScenarioAcceptanceTest {
             sajdaQuat = sajdaQ, // 55 deg delta -> fallback must learn hinge from sajdaQuat
         )
         val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
-        engine.applyCalibrationProfile(profile)
+        engine.applyCalibrationProfile(profile, applyOrientationAnchor = true)
 
         val frame = FusedFrame().apply {
             timestampMs = 1_000L

@@ -39,7 +39,7 @@ class PhoneReplayRunnerTest {
             sb.append("$tsNs,LINEAR_ACCEL,$lx,$ly,$lz,0,3\n")
             sb.append("$tsNs,ACCEL,${gx + lx},${gy + ly},${gz + lz},0,3\n")
             sb.append("$tsNs,GYRO,0,0,0,0,3\n")
-            sb.append("$tsNs,PROXIMITY,1,0,0,0,3\n")
+            sb.append("$tsNs,PROXIMITY,0,1,0,0,3\n")
             sb.append("$tsNs,LIGHT,2,0,0,0,3\n")
             tMs += 20L
         }
@@ -96,7 +96,7 @@ class PhoneReplayRunnerTest {
             sb.append("$tsNs,LINEAR_ACCEL,0,$bounce,0,0,3\n")
             sb.append("$tsNs,ACCEL,0,${9.80665f + bounce},0,0,3\n")
             sb.append("$tsNs,GYRO,0.2,0.1,0.1,0,3\n")
-            sb.append("$tsNs,PROXIMITY,1,0,0,0,3\n")
+            sb.append("$tsNs,PROXIMITY,0,1,0,0,3\n")
             sb.append("$tsNs,LIGHT,2,0,0,0,3\n")
             tMs += 20L
         }
@@ -159,8 +159,8 @@ class PhoneReplayRunnerTest {
                 """
                 # Comment header line
                 t_ns,type,v0,v1,v2,v3,accuracy
-                2000000000,PROXIMITY,1,0,0,0,3
-                1000000000,PROXIMITY,0,0,0,0,3
+                2000000000,PROXIMITY,0,1,0,0,3
+                1000000000,PROXIMITY,5,0,0,0,3
                 1500000000,PROXIMITY,NaN,0,0,0,3
                 1600000000,LIGHT,Infinity,0,0,0,3
                 1700000000,ACCEL,0.1,bad,9.8,0,3
@@ -193,9 +193,11 @@ class PhoneReplayRunnerTest {
             // Only the 2 finite valid sensor rows survive, sorted chronologically (1000 ms then 2000 ms)
             assertEquals(2, session.events.size, "Malformed and NaN/Infinity rows must be skipped, never coerced to 0f")
             assertEquals(1_000_000_000L, session.events[0].timestampNanos)
-            assertEquals(0f, session.events[0].v0)
+            assertEquals(5f, session.events[0].v0)
+            assertEquals(0f, session.events[0].v1)
             assertEquals(2_000_000_000L, session.events[1].timestampNanos)
-            assertEquals(1f, session.events[1].v0)
+            assertEquals(0f, session.events[1].v0)
+            assertEquals(1f, session.events[1].v1)
 
             // Ground-truth markers sorted chronologically; 'M' preserved with null posture
             assertEquals(2, session.groundTruth.size)
@@ -253,7 +255,7 @@ class PhoneReplayRunnerTest {
             val tsNs = tMs * 1_000_000L
             sb.append("$tsNs,ACCEL,0,0,${9.80665f + az},0,3\n")
             sb.append("$tsNs,LINEAR_ACCEL,0,0,$az,0,3\n")
-            sb.append("$tsNs,PROXIMITY,${if (proxNear) 1 else 0},0,0,0,3\n")
+            sb.append("$tsNs,PROXIMITY,${if (proxNear) "0,1" else "5,0"},0,0,3\n")
             sb.append("$tsNs,LIGHT,$lux,0,0,0,3\n")
             tMs += 20L
         }

@@ -585,8 +585,8 @@ internal class AndroidMultiSensorEngine(
                         curProximityNear = near
                         ringBuffer.offer(
                             RawSensorType.PROXIMITY,
-                            if (near) 1f else 0f,
                             event.values[0],
+                            if (near) RawSensorEvent.NEAR_FLAG else RawSensorEvent.FAR_FLAG,
                             0f,
                             0f,
                             alignedNs,

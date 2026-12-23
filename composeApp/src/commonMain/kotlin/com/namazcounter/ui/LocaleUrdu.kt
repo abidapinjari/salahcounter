@@ -489,4 +489,8 @@ object UrduStrings : AppStrings {
     override val actionGraphTapToInspect = "تفصیل کے لیے ٹیپ کریں • زوم کے لیے پنچ کریں"
     override val actionGraphLiveWindowBadge = "لائیو • 60 سیکنڈ"
     override val actionGraphTruncatedNotice = "طویل سیشن — تازہ ترین ڈیٹا دکھایا جا رہا ہے"
+    override val pocketAnchorReady = "تیار"
+    override val pocketManualStandStart = "میں کھڑا ہوں، شروع کریں"
+    override val notifCalibratingNotCounting = "گنتی رکی ہے — کیلیبریشن جاری"
+    override val calibFallbackToDefaults = "حالتوں کی تصدیق نہ ہو سکی — پہلے سے طے شدہ رہنما استعمال ہو رہا ہے"
 }

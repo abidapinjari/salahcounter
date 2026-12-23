@@ -114,6 +114,30 @@ class RawSensorEvent(
         this.timestampNanos = other.timestampNanos
         this.accuracy = other.accuracy
     }
+
+    /** Encodes a [RawSensorType.PROXIMITY] event using the shared contract: `v0` = distance cm, `v1 > 0.5f` = near. */
+    fun setProximity(
+        near: Boolean,
+        distanceCm: Float = if (near) 0f else DEFAULT_FAR_CM,
+        timestampNanos: Long,
+        accuracy: Int = 3,
+    ) {
+        set(
+            type = RawSensorType.PROXIMITY,
+            v0 = distanceCm,
+            v1 = if (near) NEAR_FLAG else FAR_FLAG,
+            v2 = 0f,
+            v3 = 0f,
+            timestampNanos = timestampNanos,
+            accuracy = accuracy,
+        )
+    }
+
+    companion object {
+        const val NEAR_FLAG: Float = 1f
+        const val FAR_FLAG: Float = 0f
+        const val DEFAULT_FAR_CM: Float = 5f
+    }
 }
 
 /**

@@ -147,6 +147,8 @@ class OrientationEstimator(
 
     // Qiyam reference anchor (device -> world quaternion + unit gravity in Qiyam device frame)
     private var hasQiyamAnchor: Boolean = false
+    var isAnchorConfirmed: Boolean = false
+        private set
     private var qiyamQx: Float = 0f
     private var qiyamQy: Float = 0f
     private var qiyamQz: Float = 0f
@@ -196,6 +198,7 @@ class OrientationEstimator(
         val qn = qiyamQuat.normalized()
         qiyamQx = qn.x; qiyamQy = qn.y; qiyamQz = qn.z; qiyamQw = qn.w
         hasQiyamAnchor = true
+        isAnchorConfirmed = true
 
         if (qiyamGravityUnit != null && qiyamGravityUnit.size >= 3) {
             val gm = sqrt(
@@ -333,6 +336,7 @@ class OrientationEstimator(
                 computeVertFromQiyamQuat()
             }
             hasQiyamAnchor = true
+            isAnchorConfirmed = false
             hingeLearned = false
             initDefaultHinge()
         }
@@ -683,6 +687,7 @@ class OrientationEstimator(
         prevTimestampMs = Long.MIN_VALUE
         if (!keepQiyamAnchor) {
             hasQiyamAnchor = false
+            isAnchorConfirmed = false
             hingeLearned = false
             gyroAxisAccX = 0f; gyroAxisAccY = 0f; gyroAxisAccZ = 0f; gyroAxisAccWeight = 0f
             initDefaultHinge()

@@ -63,6 +63,10 @@ data class FusionStatus(
     val isMatPhoneCovered: Boolean = false,
     val showLowerOcclusionSetupTip: Boolean = false,
     val tempoUpdated: Boolean = false,
+    val pocketAnchorConfirmed: Boolean = true,
+    val pocketAnchorLockedCount: Int = 0,
+    val hasEnclosureSensors: Boolean = true,
+    val sessionGeneration: Long = 0L,
 )
 
 /**
@@ -104,8 +108,26 @@ class FusionEngine(
     var lastFrameTimestampMs: Long = 0L
         private set
     private var prevCameraPoseMs: Long = Long.MIN_VALUE
+    private var prevStepTsMs: Long = Long.MIN_VALUE
     private var lastGapDetected: Boolean = false
     private var lastSensorQuality: Float = 0f
+    private var hasProcessedLiveFrame: Boolean = false
+    private var lastHasEnclosureSensors: Boolean = true
+
+    // Issue 1: pocket standing reference state (auto-locks on enclosed+still ~2 s, re-anchors after removal)
+    var pocketAnchorConfirmed: Boolean = !initialMode.isPocket
+        private set
+    var pocketAnchorLockedCount: Int = 0
+        private set
+    private var pocketAutoAnchorStillMs: Long = 0L
+    private var pocketUnenclosedSinceMs: Long = Long.MIN_VALUE
+    private var pocketRemovedPendingReanchor: Boolean = false
+    private var requireManualStandingAnchor: Boolean = false
+    private var pendingManualStandingAnchor: Boolean = false
+
+    // Issue 6c: monotonic generation bumped on session start/reset/configure so stale async statuses drop cleanly
+    var sessionGeneration: Long = 0L
+        private set
 
     /** Optional active guided calibration wizard; when non-null, frames advance calibration instead of counting. */
     var activeWizard: CalibrationWizardController? = null
@@ -174,18 +196,38 @@ class FusionEngine(
         lastWizardProgress = null
     }
 
-    /** Applies a saved or freshly calibrated [CalibrationProfile] to orientation, anchors, and camera evaluator. */
-    fun applyCalibrationProfile(profile: CalibrationProfile) {
+    /**
+     * Applies a saved or freshly calibrated [CalibrationProfile] to anchors and ambient baseline.
+     *
+     * For saved profiles loaded at session start (`applyOrientationAnchor = false`), world heading
+     * quaternions and saved camera hip heights are intentionally NOT reused so praying at a new
+     * heading or camera position never locks the detector (Issues 2 & 5b).
+     * Live wizard completions pass `applyOrientationAnchor = true`.
+     */
+    fun applyCalibrationProfile(
+        profile: CalibrationProfile,
+        applyOrientationAnchor: Boolean = false,
+    ) {
         activeProfile = profile
         anchors.loadProfile(profile)
-        if (profile.isUserCalibrated && profile.mode.isPocket) {
+        if (applyOrientationAnchor && profile.isUserCalibrated && profile.mode.isPocket) {
             orientation.setQiyamAnchor(profile.qiyamQuat, resetHinge = true)
-            val learnedFromRuku = profile.rukuQuat?.let { orientation.setHingeFromBowAnchor(it) } == true
-            if (!learnedFromRuku) {
-                profile.sajdaQuat?.let { orientation.setHingeFromBowAnchor(it) }
+            if (profile.mode == TrackingMode.POCKET_TROUSER) {
+                // Trouser thigh bends most cleanly in Sajda; prefer Sajda over Ruku
+                val learnedFromSajda = profile.sajdaQuat?.let { orientation.setHingeFromBowAnchor(it) } == true
+                if (!learnedFromSajda) {
+                    profile.rukuQuat?.let { orientation.setHingeFromBowAnchor(it) }
+                }
+            } else {
+                val learnedFromRuku = profile.rukuQuat?.let { orientation.setHingeFromBowAnchor(it) } == true
+                if (!learnedFromRuku) {
+                    profile.sajdaQuat?.let { orientation.setHingeFromBowAnchor(it) }
+                }
             }
+            pocketAnchorConfirmed = true
+            pocketAnchorLockedCount += 1
         }
-        if (profile.mode == TrackingMode.CAMERA && profile.isUserCalibrated) {
+        if (applyOrientationAnchor && profile.mode == TrackingMode.CAMERA && profile.isUserCalibrated) {
             val torsoRef = if (cameraEvidence.lastTorsoLen2D > 0.10f) {
                 cameraEvidence.lastTorsoLen2D
             } else {
@@ -221,10 +263,45 @@ class FusionEngine(
      * Quick 2-second Qiyam re-anchor: realigns the Qiyam quaternion to the phone's current orientation
      * inside the pocket and resets the hinge axis for online re-learning on the first > 40 deg forward bend,
      * while preserving calibrated scalar flexion/height anchors.
+     *
+     * Guards against calling before any live frame has arrived (which would lock `Quat.IDENTITY`).
      */
     fun quickReanchorQiyam(currentQuat: Quat = orientation.currentQuaternion()) {
+        if (!hasProcessedLiveFrame && currentQuat == Quat.IDENTITY) {
+            pendingManualStandingAnchor = true
+            return
+        }
         orientation.setQiyamAnchor(currentQuat, resetHinge = true)
         kinematics.resetHeightToQiyam()
+        pocketAnchorConfirmed = true
+        pocketAutoAnchorStillMs = 0L
+        pocketUnenclosedSinceMs = Long.MIN_VALUE
+        pocketRemovedPendingReanchor = false
+    }
+
+    /** Requires manual standing confirmation on pocket devices that lack proximity and light sensors. */
+    fun setRequireManualStandingAnchor(required: Boolean) {
+        requireManualStandingAnchor = required
+        if (required && mode.isPocket && !lastHasEnclosureSensors) {
+            pocketAnchorConfirmed = false
+        }
+    }
+
+    /** Confirms standing reference from the manual "I am standing, start" trigger (safe even before frame 1). */
+    fun confirmManualStandingAnchor() {
+        if (hasProcessedLiveFrame && orientation.hasQuaternion) {
+            quickReanchorQiyam(orientation.currentQuaternion())
+            pocketAnchorLockedCount += 1
+            pendingManualStandingAnchor = false
+        } else {
+            pendingManualStandingAnchor = true
+        }
+    }
+
+    /** Increments [sessionGeneration] so stale main-thread snapshots emitted before a reset are ignored. */
+    fun bumpSessionGeneration(): Long {
+        sessionGeneration += 1L
+        return sessionGeneration
     }
 
     /**
@@ -245,8 +322,15 @@ class FusionEngine(
         frame: FusedFrame,
         cameraGuardBlocked: Boolean = false,
     ): StateMachineStepOutput {
+        val dtMs = if (prevStepTsMs != Long.MIN_VALUE && frame.timestampMs > prevStepTsMs) {
+            (frame.timestampMs - prevStepTsMs).coerceIn(1L, 250L)
+        } else {
+            config.frameStepMs
+        }
+        prevStepTsMs = frame.timestampMs
         lastFrameTimestampMs = frame.timestampMs
         lastGapDetected = frame.gapDetected
+        hasProcessedLiveFrame = true
 
         val angles = orientation.step(frame)
         val kin = kinematics.step(frame, orientation)
@@ -260,9 +344,10 @@ class FusionEngine(
                 activeWizard = null
                 if (wizard.quickReanchorOnly) {
                     quickReanchorQiyam(doneProfile.qiyamQuat)
+                    pocketAnchorLockedCount += 1
                     activeProfile = doneProfile
                 } else {
-                    applyCalibrationProfile(doneProfile)
+                    applyCalibrationProfile(doneProfile, applyOrientationAnchor = !prog.fellBackToDefaults)
                 }
             }
             stateMachine.output.eventType = FusionEventType.NONE
@@ -274,6 +359,73 @@ class FusionEngine(
         }
 
         val act = activityGate.step(mode, frame, angles, cameraGuardBlocked)
+
+        // Issue 1: pocket modes treat the initial pose as provisional and lock Qiyam only once
+        // enclosed + still for ~2 s (or manual confirm when no enclosure sensors exist).
+        if (mode.isPocket) {
+            val hasEnclosure = frame.hasProximity || frame.hasLight
+            lastHasEnclosureSensors = hasEnclosure
+
+            if (pendingManualStandingAnchor && orientation.hasQuaternion) {
+                quickReanchorQiyam(orientation.currentQuaternion())
+                pocketAnchorLockedCount += 1
+                pendingManualStandingAnchor = false
+            }
+
+            if (hasEnclosure) {
+                if (pocketAnchorConfirmed) {
+                    if (!act.isPocketEnclosed) {
+                        if (pocketUnenclosedSinceMs == Long.MIN_VALUE) {
+                            pocketUnenclosedSinceMs = frame.timestampMs
+                        } else if ((frame.timestampMs - pocketUnenclosedSinceMs) > config.notInPlaceTimeoutMs) {
+                            // Phone left the pocket — wait to re-anchor once re-pocketed, keeping completedRakats
+                            pocketRemovedPendingReanchor = true
+                            pocketAnchorConfirmed = false
+                            pocketAutoAnchorStillMs = 0L
+                        }
+                    } else {
+                        pocketUnenclosedSinceMs = Long.MIN_VALUE
+                    }
+                }
+                if (!pocketAnchorConfirmed) {
+                    if (act.isPocketEnclosed && kin.isStill && !frame.gapDetected && orientation.hasQuaternion) {
+                        pocketAutoAnchorStillMs += dtMs
+                        if (pocketAutoAnchorStillMs >= POCKET_AUTO_ANCHOR_STILL_MS) {
+                            val wasRemoved = pocketRemovedPendingReanchor
+                            val savedCompleted = stateMachine.completedRakats
+                            quickReanchorQiyam(orientation.currentQuaternion())
+                            pocketAnchorLockedCount += 1
+                            if (wasRemoved) {
+                                stateMachine.resetCycleForNewStart(savedCompleted)
+                            }
+                        }
+                    } else {
+                        pocketAutoAnchorStillMs = (pocketAutoAnchorStillMs - dtMs * 2L).coerceAtLeast(0L)
+                    }
+                    if (pocketRemovedPendingReanchor && !act.state.allowsStateAdvance) {
+                        return stateMachine.step(
+                            mode = mode,
+                            nowMs = frame.timestampMs,
+                            gapDetected = frame.gapDetected,
+                            activity = act,
+                            belief = pocketMatEvidence.belief,
+                            effectiveFlexDeg = angles.flexionDeg,
+                            kinematics = kin,
+                            hasLinearAccel = frame.hasLinearAccel,
+                            gapDurationMs = frame.gapDurationMs,
+                        )
+                    }
+                    stateMachine.output.eventType = FusionEventType.NONE
+                    return stateMachine.output
+                }
+            } else if (requireManualStandingAnchor && !pocketAnchorConfirmed) {
+                stateMachine.output.eventType = FusionEventType.NONE
+                return stateMachine.output
+            } else if (!pocketAnchorConfirmed) {
+                pocketAnchorConfirmed = true
+            }
+        }
+
         val belief = pocketMatEvidence.evaluate(
             mode = mode,
             frame = frame,
@@ -383,11 +535,19 @@ class FusionEngine(
         timestampMs: Long = poseFrame?.timestampMs ?: (lastFrameTimestampMs + 33L),
     ): CalibrationWizardProgress? {
         val wizard = activeWizard ?: return null
-        val hipY = if (poseFrame != null) {
+        val hipY: Float?
+        val poseStandingAndStill: Boolean
+        if (poseFrame != null) {
             cameraEvidence.evaluate(poseFrame, gravityX, gravityY, gravityZ)
-            cameraEvidence.lastHipDown
+            hipY = cameraEvidence.lastHipDown
+            val uprightStanding = cameraEvidence.lastTorsoInclinationDeg < 24f &&
+                !cameraEvidence.lastHeadBelowHip &&
+                cameraEvidence.isCameraStandUpConfirmed
+            val bodyStill = cameraEvidence.lastBodySpeedNormPerSec < config.cameraSettleSpeedNormPerSec
+            poseStandingAndStill = uprightStanding && bodyStill
         } else {
-            null
+            hipY = null
+            poseStandingAndStill = false
         }
         cameraCalibFrame.timestampMs = timestampMs
         cameraCalibFrame.hasGyro = false
@@ -397,12 +557,13 @@ class FusionEngine(
             orientation = orientation,
             kinematics = kinematics,
             cameraStandingHipY = hipY,
+            cameraPoseStandingAndStill = poseStandingAndStill,
         )
         lastWizardProgress = prog
         val doneProfile = prog.completedProfile
         if (doneProfile != null) {
             activeWizard = null
-            applyCalibrationProfile(doneProfile)
+            applyCalibrationProfile(doneProfile, applyOrientationAnchor = !prog.fellBackToDefaults)
         }
         return prog
     }
@@ -438,14 +599,13 @@ class FusionEngine(
         pocketMatEvidence.belief.copyFrom(camBelief)
         lastSensorQuality = camBelief.confidence
 
-        // Update ActivityGate for camera guard blocking using actual inter-frame dt
+        // Update ActivityGate for camera guard blocking using actual inter-frame dt.
+        // Do NOT mark cycleContaminated purely from guard duration (Issue 5c): pause cleanly while
+        // held, and let the state machine emit UNCERTAIN_RAKAT only if a required posture was missed.
         activityGate.status.state = if (cameraGuardBlocked) ActivityState.NOT_IN_PLACE else ActivityState.STILL
         activityGate.status.reasonBits = if (cameraGuardBlocked) ActivityGateReason.NOT_IN_PLACE_CAMERA_GUARD else ActivityGateReason.NONE
         if (cameraGuardBlocked) {
             activityGate.status.blockingDurationMs += camDtMs
-            if (activityGate.status.blockingDurationMs > config.contaminateMs) {
-                activityGate.status.cycleContaminated = true
-            }
         } else {
             activityGate.status.blockingDurationMs = 0L
         }
@@ -619,6 +779,7 @@ class FusionEngine(
     }
 
     fun resetCycleForNewStart(completedCount: Int = 0) {
+        bumpSessionGeneration()
         stateMachine.resetCycleForNewStart(completedCount)
         if (completedCount == 0) {
             resetTraceForNewSession()
@@ -722,6 +883,10 @@ class FusionEngine(
             isMatPhoneCovered = out.isMatPhoneCovered || b.matPhoneCovered,
             showLowerOcclusionSetupTip = mode == TrackingMode.CAMERA && cameraEvidence.setupLowerOcclusionTipTriggered,
             tempoUpdated = out.tempoUpdated,
+            pocketAnchorConfirmed = if (mode.isPocket) pocketAnchorConfirmed else true,
+            pocketAnchorLockedCount = pocketAnchorLockedCount,
+            hasEnclosureSensors = if (mode.isPocket) lastHasEnclosureSensors else true,
+            sessionGeneration = sessionGeneration,
         )
     }
 
@@ -748,8 +913,16 @@ class FusionEngine(
         trace.reset()
         lastFrameTimestampMs = 0L
         prevCameraPoseMs = Long.MIN_VALUE
+        prevStepTsMs = Long.MIN_VALUE
         lastGapDetected = false
         lastSensorQuality = 0f
+        hasProcessedLiveFrame = false
+        pocketAutoAnchorStillMs = 0L
+        pocketUnenclosedSinceMs = Long.MIN_VALUE
+        pocketRemovedPendingReanchor = false
+        pendingManualStandingAnchor = false
+        pocketAnchorConfirmed = !mode.isPocket
+        bumpSessionGeneration()
         if (!keepCalibration) {
             activeProfile = CalibrationProfile.defaultFor(mode)
             anchors.loadProfile(activeProfile)
@@ -759,5 +932,9 @@ class FusionEngine(
             isUserCalibrated = activeProfile.isUserCalibrated,
             summary = buildCalibrationSummary(activeProfile),
         )
+    }
+
+    companion object {
+        const val POCKET_AUTO_ANCHOR_STILL_MS: Long = 2_000L
     }
 }

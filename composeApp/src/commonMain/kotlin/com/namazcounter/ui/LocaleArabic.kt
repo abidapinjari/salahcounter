@@ -489,4 +489,8 @@ object ArabicStrings : AppStrings {
     override val actionGraphTapToInspect = "اضغط للفحص • اسحب للتمرير أو كبّر"
     override val actionGraphLiveWindowBadge = "مباشر • 60 ث"
     override val actionGraphTruncatedNotice = "جلسة طويلة — عرض أحدث البيانات"
+    override val pocketAnchorReady = "جاهز"
+    override val pocketManualStandStart = "أنا واقف، ابدأ"
+    override val notifCalibratingNotCounting = "العدّ متوقف — جارٍ المعايرة"
+    override val calibFallbackToDefaults = "تعذر التحقق من الوضعيات — استخدام الإعدادات الافتراضية"
 }

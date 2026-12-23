@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Size
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -49,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,8 +104,10 @@ actual fun CameraPoseView(
     lensMode: CameraLensMode,
     isDuoFormFactor: Boolean,
     onDualCameraCapabilitiesChanged: ((DualCameraCapabilities) -> Unit)?,
+    onFrameRotation: ((Int) -> Unit)?,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val strings = LocalAppStrings.current
     var granted by remember {
         mutableStateOf(
@@ -121,6 +125,16 @@ actual fun CameraPoseView(
     val latestOnFrameAspectRatio by rememberUpdatedState(onFrameAspectRatio)
     val latestOnCapabilities by rememberUpdatedState(onDualCameraCapabilitiesChanged)
     val latestOnCameraInterrupted by rememberUpdatedState(LocalOnCameraInterrupted.current)
+    val latestOnFrameRotation by rememberUpdatedState(onFrameRotation)
+    val displayRotationDeg = when (view.display?.rotation ?: Surface.ROTATION_0) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_180 -> 180
+        Surface.ROTATION_270 -> 270
+        else -> 0
+    }
+    LaunchedEffect(displayRotationDeg) {
+        latestOnFrameRotation?.invoke(displayRotationDeg)
+    }
 
     // Thread-safe holders read by MediaPipe's background result/model threads (zero Compose snapshot reads off-main)
     val stringsRef = remember { AtomicReference(strings) }

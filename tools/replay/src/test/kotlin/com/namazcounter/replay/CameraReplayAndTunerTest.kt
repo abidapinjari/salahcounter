@@ -106,7 +106,7 @@ class CameraReplayAndTunerTest {
             sb.append("$tsNs,LINEAR_ACCEL,0,$ly,$lz,0,3\n")
             sb.append("$tsNs,ACCEL,0,${gy + ly},${gz + lz},0,3\n")
             sb.append("$tsNs,GYRO,0,0,0,0,3\n")
-            sb.append("$tsNs,PROXIMITY,1,0,0,0,3\n")
+            sb.append("$tsNs,PROXIMITY,0,1,0,0,3\n")
             sb.append("$tsNs,LIGHT,2,0,0,0,3\n")
             tMs += 20L
         }

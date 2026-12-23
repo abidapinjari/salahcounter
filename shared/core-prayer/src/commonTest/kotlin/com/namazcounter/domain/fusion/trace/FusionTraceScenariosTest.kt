@@ -134,6 +134,8 @@ class FusionTraceScenariosTest {
         // Brief upright reference (< holdQiyamMs so phase stays IDLE), then jump straight to Sajda (125°)
         var t = 1_000L
         t = stepHold(engine, startMs = t, flexDeg = 0f, durationMs = 120L)
+        // Confirm standing anchor explicitly (Issue 1 requires confirmed pocket anchor before advancing)
+        engine.confirmManualStandingAnchor()
         assertEquals(PrayerPhaseState.IDLE, engine.stateMachine.currentState)
         t = stepTransition(engine, startMs = t, fromFlex = 0f, toFlex = 125f, dhM = -0.95f)
         stepHold(engine, startMs = t, flexDeg = 125f, durationMs = 2_000L)
@@ -177,7 +179,8 @@ class FusionTraceScenariosTest {
     fun pocketLux60AndProxFar6sEmitsNotInPlacePocketGateHold() {
         val engine = FusionEngine(initialMode = TrackingMode.POCKET_TROUSER)
         var t = 1_000L
-        t = stepHold(engine, t, flexDeg = 0f, durationMs = 1_500L, proxNear = true, lux = 2f)
+        // Hold enclosed + still >= 2 s so Issue 1 auto-anchors before simulating pocket removal
+        t = stepHold(engine, t, flexDeg = 0f, durationMs = 2_100L, proxNear = true, lux = 2f)
         // Take phone out of pocket: lux=60, proxNear=false for 6 seconds, then flex to 52°
         t = stepHold(engine, t, flexDeg = 0f, durationMs = 6_000L, proxNear = false, lux = 60f)
         stepHold(engine, t, flexDeg = 52f, durationMs = 1_500L, proxNear = false, lux = 60f)

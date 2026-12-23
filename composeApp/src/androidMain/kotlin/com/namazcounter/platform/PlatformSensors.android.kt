@@ -80,7 +80,7 @@ actual fun SensorStreamEffect(
                 override fun onFusionStatus(status: FusionStatus) {
                     if (active.get()) {
                         mainHandler.post {
-                            if (active.get()) {
+                            if (active.get() && status.sessionGeneration == fusionHost.currentSessionGeneration()) {
                                 latestOnFusionStatus?.invoke(status)
                             }
                         }

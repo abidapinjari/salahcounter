@@ -879,5 +879,51 @@ class CameraPoseEvidenceEvaluator(
         private const val LOWER_OCCLUDED_AUTO_CALIB_HOLD_MS: Long = 800L
         private const val SETUP_OCCLUSION_TIP_WINDOW_MS: Long = 5_000L
         private const val SETUP_OCCLUSION_TIP_HOLD_MS: Long = 1_000L
+
+        /**
+         * Maps device-frame gravity (`+X` right, `+Y` up, `+Z` out of screen toward user; upright portrait = `(0, +g, 0)`)
+         * into the displayed upright camera frame expected by [evaluate].
+         *
+         * - Rotates `(rawGx, rawGy)` by [displayRotationDeg] (`0`, `90`, `180`, `270` matching `Surface.ROTATION_*`).
+         * - Does NOT negate `X` for front camera because `CameraPoseView` already mirrors X horizontally
+         *   so both rear and mirrored-front previews match screen `(right, up)` axes.
+         * - Negates `Z` for front camera because the front lens faces `+Z` (opposite the rear lens `-Z`),
+         *   keeping 3D world-landmark `down3` aligned when the phone leans back.
+         *
+         * Zero heap allocations: writes `(gx, gy, gz)` into [out] (length >= 3).
+         */
+        fun mapGravityForCamera(
+            rawGx: Float,
+            rawGy: Float,
+            rawGz: Float,
+            displayRotationDeg: Int,
+            isFrontCamera: Boolean,
+            out: FloatArray,
+        ) {
+            val rot = ((displayRotationDeg % 360) + 360) % 360
+            val dx: Float
+            val dy: Float
+            when (rot) {
+                90 -> {
+                    dx = -rawGy
+                    dy = rawGx
+                }
+                180 -> {
+                    dx = -rawGx
+                    dy = -rawGy
+                }
+                270 -> {
+                    dx = rawGy
+                    dy = -rawGx
+                }
+                else -> {
+                    dx = rawGx
+                    dy = rawGy
+                }
+            }
+            out[0] = dx
+            out[1] = dy
+            out[2] = if (isFrontCamera) -rawGz else rawGz
+        }
     }
 }

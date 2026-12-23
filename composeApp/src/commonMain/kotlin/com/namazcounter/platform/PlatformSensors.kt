@@ -49,6 +49,8 @@ class FusionPipelineHost(
         }
     }
 
+    fun currentSessionGeneration(): Long = lock.withLock { engine.sessionGeneration }
+
     inline fun <T> withEngine(crossinline block: (FusionEngine) -> T): T = lock.withLock { block(engine) }
 }
 

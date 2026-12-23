@@ -489,4 +489,8 @@ object EnglishStrings : AppStrings {
     override val actionGraphTapToInspect = "Tap to inspect • Pinch to zoom • Drag to pan"
     override val actionGraphLiveWindowBadge = "LIVE • 60s"
     override val actionGraphTruncatedNotice = "Long session — showing newest samples"
+    override val pocketAnchorReady = "Ready"
+    override val pocketManualStandStart = "I am standing, start"
+    override val notifCalibratingNotCounting = "Not counting — calibrating"
+    override val calibFallbackToDefaults = "Could not verify holds — using default posture guide"
 }

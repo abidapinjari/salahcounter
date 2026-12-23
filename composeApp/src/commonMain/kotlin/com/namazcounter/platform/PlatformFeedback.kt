@@ -132,6 +132,9 @@ expect object PlatformFeedback {
     /** Crisp 2-tap haptic confirmation when sensor fusion finishes baseline calibration. */
     fun calibrated()
 
+    /** Distinct short warning buzz when calibration validation fails and must restart from Stand. */
+    fun calibrationRedo()
+
     /** Unmistakable double-pulse haptic + gentle chime when a full Rakat is completed. */
     fun rakatCounted()
 

@@ -265,8 +265,11 @@ actual fun SensorStreamEffect(
                     lastPostedActivity = actState
                     lastPostedGap = gapNow
                     val snap = engine.snapshotStatus()
+                    val hostRef = fusionHost
                     dispatch_async(dispatch_get_main_queue()) {
-                        if (!shared.disposed) latestOnFusionStatus?.invoke(snap)
+                        if (!shared.disposed && (hostRef == null || snap.sessionGeneration == hostRef.currentSessionGeneration())) {
+                            latestOnFusionStatus?.invoke(snap)
+                        }
                     }
                 }
             }
@@ -332,7 +335,14 @@ actual fun SensorStreamEffect(
                 sensorQueue.addOperationWithBlock {
                     if (shared.disposed) return@addOperationWithBlock
                     val tsNs = if (lastMotionNs > 0L) lastMotionNs else iosSystemUptimeNanos()
-                    dispatchFusionEvent(RawSensorType.PROXIMITY, if (near) 1f else 0f, 0f, 0f, 0f, tsNs)
+                    dispatchFusionEvent(
+                        RawSensorType.PROXIMITY,
+                        if (near) 0f else RawSensorEvent.DEFAULT_FAR_CM,
+                        if (near) RawSensorEvent.NEAR_FLAG else RawSensorEvent.FAR_FLAG,
+                        0f,
+                        0f,
+                        tsNs,
+                    )
                 }
             }
         } else {

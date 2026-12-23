@@ -181,6 +181,7 @@ class PrayerStateMachine(
         private set
 
     private var matSahwConsumed: Boolean = false
+    private var manualRakatCreditPending: Int = 0
 
     private var prevTimestampMs: Long = Long.MIN_VALUE
     private var stateEnteredMs: Long = 0L
@@ -513,6 +514,12 @@ class PrayerStateMachine(
      */
     fun setCompletedRakats(count: Int) {
         val clamped = count.coerceAtLeast(0)
+        val delta = clamped - completedRakats
+        if (delta > 0 && (sajda1Observed || sajda2Observed)) {
+            manualRakatCreditPending += delta
+        } else if (delta < 0 && manualRakatCreditPending > 0) {
+            manualRakatCreditPending = (manualRakatCreditPending + delta).coerceAtLeast(0)
+        }
         completedRakats = clamped
         if (targetRakats <= 0 || clamped < targetRakats) {
             matSahwConsumed = false
@@ -531,6 +538,7 @@ class PrayerStateMachine(
         inTransition = false
         sessionStopped = false
         matSahwConsumed = false
+        manualRakatCreditPending = 0
         gateHoldActive = false
         gateHoldStartMs = Long.MIN_VALUE
         lastTrackedOcclusion = OcclusionState.FULL
@@ -1651,6 +1659,19 @@ class PrayerStateMachine(
                 score >= config.rakatScoreHigh -> CounterConfidence.HIGH
                 else -> CounterConfidence.MEDIUM
             }
+            // Issue 6b: if user already manually tapped +1 during this rakat's Sajda 1/2,
+            // consume that pending credit instead of double-counting when standing up.
+            if (manualRakatCreditPending > 0) {
+                manualRakatCreditPending -= 1
+                lastRakatCountedMs = nowMs
+                lastConfidence = conf
+                output.eventType = FusionEventType.NONE
+                output.rakatConfidence = conf
+                output.rakatWithoutRuku = !rukuObserved
+                output.isBridgedOcclusion = cycleBridgedOcclusion
+                return
+            }
+
             completedRakats += 1
             lastRakatCountedMs = nowMs
             lastConfidence = conf
@@ -1976,6 +1997,7 @@ class PrayerStateMachine(
         completedRakats = 0
         sajdaSahwCount = 0
         matSahwConsumed = false
+        manualRakatCreditPending = 0
         sessionStopped = false
         if (!keepTempoModel) {
             tempoModel.reset()

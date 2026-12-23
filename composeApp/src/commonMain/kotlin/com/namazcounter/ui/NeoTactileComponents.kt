@@ -50,7 +50,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1165,26 +1167,41 @@ fun PrayerActionCarousel(
     val strings = LocalAppStrings.current
     val listState = rememberLazyListState()
 
-    val isQiyamDone = counter.rukuSeenInCurrent || counter.sajdasInCurrent > 0
-    val isRukuDone = counter.rukuSeenInCurrent && (currentPosture != Posture.RUKU || counter.sajdasInCurrent > 0)
-    val isSajda1Done = counter.sajdasInCurrent >= 1
-    val isJalsaDone = counter.jalsaSeenInCurrent || counter.sajdasInCurrent >= 2
-    val isSajda2Done = counter.sajdasInCurrent >= 2
-
-    val activeIndex = when {
-        !isQiyamDone -> 0
-        !isRukuDone -> 1
-        !isSajda1Done -> 2
-        !isJalsaDone -> 3
-        !isSajda2Done -> 4
-        else -> 4
+    val rawStepCount = when {
+        counter.sajdasInCurrent >= 2 -> 5
+        counter.jalsaSeenInCurrent -> 4
+        counter.sajdasInCurrent >= 1 -> 3
+        counter.rukuSeenInCurrent && currentPosture != Posture.RUKU -> 2
+        counter.rukuSeenInCurrent || counter.qiyamSeenInCurrent -> 1
+        else -> 0
     }
+    val cycleResetKey = counter.completed
+    var maxStepReached by remember(cycleResetKey) { mutableStateOf(0) }
+    val cycleIsEmpty = !counter.qiyamSeenInCurrent &&
+        !counter.rukuSeenInCurrent &&
+        counter.sajdasInCurrent == 0 &&
+        !counter.jalsaSeenInCurrent
+    val effectiveStepCount = if (cycleIsEmpty) {
+        maxStepReached = 0
+        0
+    } else {
+        if (rawStepCount > maxStepReached) maxStepReached = rawStepCount
+        maxStepReached
+    }
+
+    val isQiyamDone = effectiveStepCount >= 1
+    val isRukuDone = effectiveStepCount >= 2
+    val isSajda1Done = effectiveStepCount >= 3
+    val isJalsaDone = effectiveStepCount >= 4
+    val isSajda2Done = effectiveStepCount >= 5
+
+    val activeIndex = effectiveStepCount.coerceIn(0, 4)
 
     LaunchedEffect(activeIndex) {
         listState.animateScrollToItem(activeIndex.coerceIn(0, 4))
     }
 
-    val completedCount = listOf(isQiyamDone, isRukuDone, isSajda1Done, isJalsaDone, isSajda2Done).count { it }
+    val completedCount = effectiveStepCount.coerceIn(0, 5)
 
     Column(modifier = modifier) {
         Row(

@@ -573,6 +573,10 @@ interface AppStrings {
     val actionGraphTapToInspect: String
     val actionGraphLiveWindowBadge: String
     val actionGraphTruncatedNotice: String
+    val pocketAnchorReady: String
+    val pocketManualStandStart: String
+    val notifCalibratingNotCounting: String
+    val calibFallbackToDefaults: String
 }
 
 /**

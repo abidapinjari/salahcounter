@@ -489,4 +489,8 @@ object HindiStrings : AppStrings {
     override val actionGraphTapToInspect = "जाँचने के लिए टैप करें • ज़ूम के लिए पिंच करें"
     override val actionGraphLiveWindowBadge = "लाइव • 60 सेकंड"
     override val actionGraphTruncatedNotice = "लंबा सत्र — नवीनतम डेटा दिखाया जा रहा है"
+    override val pocketAnchorReady = "तैयार"
+    override val pocketManualStandStart = "मैं खड़ा हूँ, शुरू करें"
+    override val notifCalibratingNotCounting = "गिनती रुकी है — कैलिब्रेशन जारी"
+    override val calibFallbackToDefaults = "मुद्राओं की पुष्टि नहीं हो सकी — डिफ़ॉल्ट गाइड का उपयोग हो रहा है"
 }

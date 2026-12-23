@@ -24,4 +24,5 @@ expect fun CameraPoseView(
     lensMode: CameraLensMode = CameraLensMode.AUTO,
     isDuoFormFactor: Boolean = false,
     onDualCameraCapabilitiesChanged: ((DualCameraCapabilities) -> Unit)? = null,
+    onFrameRotation: ((Int) -> Unit)? = null,
 )

@@ -379,6 +379,7 @@ data class CalibrationWizardProgress(
     val needsRedoStep: CalibrationStep? = null,
     val redoReason: String = "",
     val completedProfile: CalibrationProfile? = null,
+    val fellBackToDefaults: Boolean = false,
 )
 
 /**
@@ -413,6 +414,7 @@ class CalibrationWizardController(
     private var stepIdx: Int = 0
     private var stillElapsedMs: Long = 0L
     private var prevTsMs: Long = Long.MIN_VALUE
+    private var validationFailureCount: Int = 0
 
     // Running accumulators for current step
     private var sampleCount: Int = 0
@@ -450,6 +452,7 @@ class CalibrationWizardController(
         orientation: OrientationEstimator,
         kinematics: VerticalKinematics,
         cameraStandingHipY: Float? = null,
+        cameraPoseStandingAndStill: Boolean = true,
     ): CalibrationWizardProgress {
         val currentStep = steps[stepIdx.coerceIn(0, steps.lastIndex)]
         val dtMs = if (prevTsMs != Long.MIN_VALUE && frame.timestampMs > prevTsMs) {
@@ -468,8 +471,16 @@ class CalibrationWizardController(
 
         val flatOk = currentStep != CalibrationStep.PLACE_FLAT ||
             !frame.hasGravity || frame.gz >= config.matFlatMinGravityZ
-        val cameraPoseOk = currentStep != CalibrationStep.CAMERA_STAND || cameraStandingHipY != null
-        val isStill = flatOk && cameraPoseOk && gyroMag < config.stillGyro && linMag < config.stillLin
+        val pocketHasEnclosureSensors = frame.hasProximity || frame.hasLight
+        val pocketEnclosedOk = currentStep != CalibrationStep.STAND ||
+            !mode.isPocket ||
+            !pocketHasEnclosureSensors ||
+            (frame.hasProximity && frame.proximityNear) ||
+            (frame.hasLight && frame.lightLux <= 25f)
+        val cameraPoseOk = currentStep != CalibrationStep.CAMERA_STAND ||
+            (cameraStandingHipY != null && cameraPoseStandingAndStill)
+        val isStill = flatOk && pocketEnclosedOk && cameraPoseOk &&
+            gyroMag < config.stillGyro && linMag < config.stillLin
 
         if (!isStill) {
             // Require continuous stillness for hold
@@ -551,15 +562,29 @@ class CalibrationWizardController(
         }
 
         if (!validation.isValid && validation.failedStep != null) {
-            val redoIndex = steps.indexOf(validation.failedStep).coerceAtLeast(0)
-            stepIdx = redoIndex
+            validationFailureCount += 1
+            if (validationFailureCount >= MAX_VALIDATION_FAILURES) {
+                val fallback = CalibrationProfile.defaultFor(mode)
+                return CalibrationWizardProgress(
+                    step = currentStep,
+                    stepIndex = steps.lastIndex,
+                    totalSteps = steps.size,
+                    progress = 1f,
+                    isStill = true,
+                    redoReason = validation.reason,
+                    completedProfile = fallback,
+                    fellBackToDefaults = true,
+                )
+            }
+            // Restart from the first step (STAND for pocket modes) so anchors stay internally consistent
+            stepIdx = 0
             return CalibrationWizardProgress(
                 step = steps[stepIdx],
                 stepIndex = stepIdx,
                 totalSteps = steps.size,
                 progress = 0f,
                 isStill = false,
-                needsRedoStep = validation.failedStep,
+                needsRedoStep = steps[0],
                 redoReason = validation.reason,
             )
         }
@@ -696,5 +721,9 @@ class CalibrationWizardController(
         heightSum = 0.0
         luxSum = 0.0; luxCount = 0
         hipSum = 0.0; hipCount = 0
+    }
+
+    companion object {
+        const val MAX_VALIDATION_FAILURES: Int = 2
     }
 }

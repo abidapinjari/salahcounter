@@ -574,6 +574,7 @@ actual fun CameraPoseView(
     lensMode: CameraLensMode,
     isDuoFormFactor: Boolean,
     onDualCameraCapabilitiesChanged: ((DualCameraCapabilities) -> Unit)?,
+    onFrameRotation: ((Int) -> Unit)?,
 ) {
     val strings = LocalAppStrings.current
     val latestOnPose by rememberUpdatedState(onPose)
@@ -584,6 +585,7 @@ actual fun CameraPoseView(
     val latestLensMode by rememberUpdatedState(lensMode)
     val latestIsDuoFormFactor by rememberUpdatedState(isDuoFormFactor)
     val latestOnCapabilities by rememberUpdatedState(onDualCameraCapabilitiesChanged)
+    val latestOnFrameRotation by rememberUpdatedState(onFrameRotation)
 
     val rig = remember(useFrontCamera) { discoverIosDualCameraRig(useFrontCamera) }
 
@@ -1141,6 +1143,13 @@ actual fun CameraPoseView(
                     prev != orientation
                 }
                 if (changed) {
+                    val rotDeg = when (orientation) {
+                        UIInterfaceOrientationLandscapeRight -> 90
+                        UIInterfaceOrientationPortraitUpsideDown -> 180
+                        UIInterfaceOrientationLandscapeLeft -> 270
+                        else -> 0
+                    }
+                    latestOnFrameRotation?.invoke(rotDeg)
                     dispatch_async(visionQueue) {
                         sampleDelegateHolder[0]?.resetReportedAspect()
                     }

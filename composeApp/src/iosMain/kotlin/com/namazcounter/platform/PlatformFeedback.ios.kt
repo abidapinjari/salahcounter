@@ -105,6 +105,17 @@ actual object PlatformFeedback {
         }
     }
 
+    actual fun calibrationRedo() {
+        if (!PhoneFeedbackPreferences.current().allowsHaptics) return
+        runOnMain {
+            try {
+                val gen = UINotificationFeedbackGenerator()
+                gen.prepare()
+                gen.notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeError)
+            } catch (_: Throwable) {}
+        }
+    }
+
     actual fun rakatCounted() {
         val mode = PhoneFeedbackPreferences.current()
         if (!mode.allowsHaptics && !mode.allowsAudio) return

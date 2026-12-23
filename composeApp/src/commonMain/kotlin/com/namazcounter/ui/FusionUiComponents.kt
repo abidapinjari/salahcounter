@@ -489,6 +489,14 @@ fun CalibrationWizardOverlay(
             )
 
             Text(
+                text = strings.notifCalibratingNotCounting,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppTheme.AccentAmber,
+                textAlign = TextAlign.Center,
+            )
+
+            Text(
                 text = "$stepIndex / $totalSteps",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
