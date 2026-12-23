@@ -160,7 +160,7 @@ data class SensorHealthReport(
             gravity == SensorAvailabilityState.NOT_REPORTING ->
                 "Motion sensor not reporting data — Prayer Mat Mode paused"
             !proximity.isUsable && !light.isUsable ->
-                "Proximity & Light sensors unavailable — Prayer Mat Mode requires at least one"
+                "Proximity & Light sensors unavailable — Prayer Mat Mode needs at least one. Switch to Pocket or Camera mode."
             !proximity.isUsable ->
                 "Proximity sensor unavailable — using Ambient Light shadow-dip fallback"
             else -> null

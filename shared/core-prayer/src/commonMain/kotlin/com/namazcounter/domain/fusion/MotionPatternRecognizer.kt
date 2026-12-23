@@ -60,6 +60,15 @@ class MotionPatternDecision {
     var moveIsSlip: Boolean = false
     var returnedToStanding: Boolean = false
     var rejectReasonCode: Int = 0
+    // Step 10 multi-sensor breakdown & debug fields
+    var vertScore: Float = 0f
+    var rotScore: Float = 0f
+    var envScore: Float = 0f
+    var agreeingGroups: Int = 0
+    var baroDeltaM: Float = 0f
+    var baroBonus: Float = 0f
+    var standMatchHeight: Boolean = false
+    var standMatchTilt: Boolean = false
 
     fun clear() {
         event = MotionPatternEvent.NONE
@@ -86,6 +95,14 @@ class MotionPatternDecision {
         moveIsSlip = false
         returnedToStanding = false
         rejectReasonCode = 0
+        vertScore = 0f
+        rotScore = 0f
+        envScore = 0f
+        agreeingGroups = 0
+        baroDeltaM = 0f
+        baroBonus = 0f
+        standMatchHeight = false
+        standMatchTilt = false
     }
 }
 
@@ -164,6 +181,7 @@ class MotionPatternRecognizer(
     private var priorSajdaDeg: Float = 0f
     private var priorJalsaDeg: Float = 0f
     private var hasAnglePrior: Boolean = false
+    private var currentAccelOnlyHeightDegraded: Boolean = false
 
     fun setOptionalAnglePriors(rukuDeg: Float, sajdaDeg: Float, jalsaDeg: Float, enabled: Boolean) {
         priorRukuDeg = rukuDeg
@@ -213,7 +231,13 @@ class MotionPatternRecognizer(
         seg: HoldMoveSegmenter,
         moveIdx: Int,
         nowMs: Long,
+        groupEvidence: SensorGroupEvidence? = null,
+        enclosed: Boolean = true,
+        baroDeltaM: Float = 0f,
+        baroHoldValid: Boolean = false,
+        accelOnlyHeightDegraded: Boolean = false,
     ): MotionPatternDecision {
+        currentAccelOnlyHeightDegraded = accelOnlyHeightDegraded
         decision.clear()
         if (moveIdx !in 0 until HoldMoveSegmenter.MOVE_CAP) return decision
         val toHoldIdx = seg.moveToHold[moveIdx]
@@ -239,9 +263,35 @@ class MotionPatternRecognizer(
         decision.moveDurMs = moveDurMs
         decision.moveIsSlip = isSlip
 
+        if (groupEvidence != null) {
+            val baroConfirms = baroHoldValid &&
+                ((deltaH < 0f && baroDeltaM <= -config.baroConfirmDeltaM) ||
+                    (deltaH > 0f && baroDeltaM >= config.baroConfirmDeltaM))
+            val summary = groupEvidence.classifyMove(
+                deltaHM = deltaH,
+                hasLinAccel = hasLin,
+                gravAngleDeg = gravDeg,
+                rotEnergyRad = seg.moveRotEnergyRad[moveIdx],
+                peakGyroRad = seg.movePeakGyroRad[moveIdx],
+                slipSuspected = isSlip,
+                enclosed = enclosed,
+                baroDeltaM = baroDeltaM,
+                baroConfirms = baroConfirms,
+                baroValidForHold = baroHoldValid,
+            )
+            decision.vertScore = summary.vertScore
+            decision.rotScore = summary.rotScore
+            decision.envScore = summary.envScore
+            decision.agreeingGroups = summary.agreeingGroups
+            decision.baroDeltaM = summary.baroDeltaM
+            decision.baroBonus = summary.baroBonus
+        }
+
         if (!hasStandingRef) {
             setStandingReference(gx, gy, gz, h)
             decision.event = MotionPatternEvent.STANDING_CONFIRMED
+            decision.standMatchHeight = true
+            decision.standMatchTilt = true
             return decision
         }
 
@@ -334,17 +384,29 @@ class MotionPatternRecognizer(
         if (isSlip) lowPhaseHadSlip = true
 
         // 2a. Check if this MOVE is a clear return UP to STANDING (ends the low phase!)
-        // NEVER treat upright gravity alone as standing (Jalsa is upright in chest & back-pocket modes
-        // while still ~0.4-0.5 m below standing!). Always require returning near standing height.
+        // Height return + hold = standing. Tilt adds confidence (never required); tilt-only without
+        // height is NOT standing (Jalsa is upright in chest & back-pocket modes while ~0.4-0.5 m low!).
         val strongRise = hasLin && deltaH >= descentFloorM * 0.72f
         val nearStandingHeight = !hasLin || relHFromStand >= -standReturnBandM
         val postRakatReturnRise = lowPhaseRakatEmitted && hasLin && deltaH >= config.mfMinVertMoveFloorM && nearStandingHeight
-        val returnedToStanding = (strongRise && nearStandingHeight) || postRakatReturnRise
+        val standTiltTol = bodyModel.standingTiltTolDeg.coerceIn(config.mfStandTiltMinTolDeg, config.mfStandTiltMaxTolDeg)
+        val standMatchHeight = hasLin && nearStandingHeight && (strongRise || postRakatReturnRise)
+        val standMatchTilt = gravFromStandDeg <= standTiltTol
+        val returnedToStanding = standMatchHeight || (!hasLin && standMatchTilt && gravDeg >= config.mfMinGravChangeFloorDeg)
+        decision.standMatchHeight = standMatchHeight
+        decision.standMatchTilt = standMatchTilt
 
         if (returnedToStanding) {
+            // Update learned standing tilt tolerance only when height actually confirmed standing
+            if (standMatchHeight) {
+                bodyModel.recordStandingTiltDiff(gravFromStandDeg, config.mfStandTiltMinTolDeg, config.mfStandTiltMaxTolDeg)
+            }
             // If we were inside a matched A2 (Sajda 2) and stood straight up -> emit rakat RIGHT NOW!
             if (matchedA2Active && !lowPhaseRakatEmitted) {
                 finalizeMatchedPattern(mode, nowMs)
+                if (!standMatchTilt) {
+                    decision.confidence = (decision.confidence * 0.90f).coerceIn(0f, 1f)
+                }
                 decision.returnedToStanding = true
                 closeLowPhase(gx, gy, gz, h, seg)
                 return decision
@@ -363,12 +425,13 @@ class MotionPatternRecognizer(
                     decision.event = MotionPatternEvent.SINGLE_SAJDA_ABORT
                     decision.hadRuku = lowPhaseRukuSeen
                 } else if (lowPhaseRealMoves >= 2 && lpCount >= 2) {
-                    // Never silent when a low phase with >= 2 real moves ends without a count!
+                    // Distinguish ambiguous/flat Jalsa from slip/low-score — never silent!
+                    val jalsaNotClear = isJalsaIndistinct()
                     decision.event = MotionPatternEvent.LOW_PHASE_ENDED_UNCERTAIN
-                    decision.uncertainReasonBits = if (lowPhaseHadSlip) {
-                        UncertainRakatReason.CONTAMINATED
-                    } else {
-                        UncertainRakatReason.LOW_SCORE
+                    decision.uncertainReasonBits = when {
+                        lowPhaseHadSlip -> UncertainRakatReason.CONTAMINATED
+                        jalsaNotClear -> UncertainRakatReason.JALSA_NOT_CLEAR
+                        else -> UncertainRakatReason.LOW_SCORE
                     }
                     decision.confidence = 0.42f
                 }
@@ -481,7 +544,8 @@ class MotionPatternRecognizer(
                 val ba2AbsH = abs(ba2SignedH)
 
                 // In chest mode, the chest rises clearly from A -> B and falls from B -> A2
-                if (isChest && (abSignedH < minDiffH || ba2SignedH > -minDiffH)) {
+                // (Skip strict height-direction veto only when height is degraded raw-accel-only without gyro/gravity.)
+                if (isChest && !currentAccelOnlyHeightDegraded && (abSignedH < minDiffH || ba2SignedH > -minDiffH)) {
                     continue
                 }
 
@@ -509,16 +573,24 @@ class MotionPatternRecognizer(
                     else -> 0.0f
                 }
 
-                // Require S3 + at least TWO agreeing signals from {S1, S2, S4}.
-                // When vertical delta between A and B is below the noise floor (e.g. back pocket vs chair leg-cross),
-                // require B to swing closer to STANDING than to A (angle-free relative geometry, no fixed angles).
+                // Step 10 angle-free relative geometry check inside a LOW_PHASE:
+                // When |h(B)-h(A)| is below the integrator noise floor, distinguish real Sajda<->Jalsa
+                // (back-pocket B swinging toward standing, or front-pocket B swinging >= 0.65x A's angle from
+                // standing) from tiny fidgets (16 deg) and chair leg-cross (85->55 deg, 0.35x of 85 deg).
                 val hasVerticalSep = abAbsH >= minDiffH && ba2AbsH >= minDiffH
+                val aGravFromStand = HoldMoveSegmenter.angleBetweenUnitDeg(
+                    standGx, standGy, standGz,
+                    lpGx[a], lpGy[a], lpGz[a],
+                )
                 val bGravFromStand = HoldMoveSegmenter.angleBetweenUnitDeg(
                     standGx, standGy, standGz,
                     lpGx[b], lpGy[b], lpGz[b],
                 )
                 val bCloserToStandThanA = bGravFromStand < abGrav && bGravFromStand < ba2Grav
-                if (!isChest && !hasVerticalSep && !bCloserToStandThanA && !lowPhaseHadSlip) continue
+                val largeRelativeSwing = minOf(abGrav, ba2Grav) >= aGravFromStand * 0.60f &&
+                    minOf(abGrav, ba2Grav) >= minDiffDeg * 1.5f
+                val geomOk = isChest || hasVerticalSep || bCloserToStandThanA || largeRelativeSwing || lowPhaseHadSlip
+                if (!geomOk) continue
 
                 val agreeingCount = (if (s1Vert >= 0.60f) 1 else 0) +
                     (if (s2Grav >= 0.60f) 1 else 0) +
@@ -575,7 +647,9 @@ class MotionPatternRecognizer(
         val s5 = computeOptionalAngleBonus(mode, abGrav)
 
         val coreScore = (0.24f * s1 + 0.30f * s2 + 0.16f * s3 + 0.30f * s4).coerceIn(0f, 1f)
-        val finalConf = (coreScore * 0.90f + s5 * 0.10f).coerceIn(0f, 1f)
+        // Bounded barometer bonus (never blocks/counts alone) + optional angle prior bonus
+        val baroAdj = decision.baroBonus.coerceIn(-config.baroConfidenceBonus, config.baroConfidenceBonus)
+        val finalConf = (coreScore * 0.90f + s5 * 0.10f + baroAdj).coerceIn(0f, 1f)
 
         decision.s1Vert = s1
         decision.s2Grav = s2
@@ -597,11 +671,18 @@ class MotionPatternRecognizer(
         decision.lowPhaseStartMs = lowPhaseStartMs
 
         val hasVerticalSep = abAbsH >= minDiffH && ba2AbsH >= minDiffH
+        val aGravFromStand = HoldMoveSegmenter.angleBetweenUnitDeg(
+            standGx, standGy, standGz,
+            lpGx[a], lpGy[a], lpGz[a],
+        )
         val bGravFromStand = HoldMoveSegmenter.angleBetweenUnitDeg(
             standGx, standGy, standGz,
             lpGx[b], lpGy[b], lpGz[b],
         )
         val bCloserToStandThanA = bGravFromStand < abGrav && bGravFromStand < ba2Grav
+        val largeRelativeSwing = minOf(abGrav, ba2Grav) >= aGravFromStand * 0.60f &&
+            minOf(abGrav, ba2Grav) >= minDiffDeg * 1.5f
+        val geomOk = hasVerticalSep || bCloserToStandThanA || largeRelativeSwing
 
         val agreeing = (if (s1 >= 0.55f) 1 else 0) +
             (if (s2 >= 0.55f) 1 else 0) +
@@ -609,7 +690,7 @@ class MotionPatternRecognizer(
 
         val strongMatch = !lowPhaseHadSlip &&
             agreeing >= 2 &&
-            (hasVerticalSep || bCloserToStandThanA) &&
+            geomOk &&
             finalConf >= config.rakatScoreCount
         if (strongMatch) {
             decision.event = MotionPatternEvent.PATTERN_COMPLETE_COUNT
@@ -623,6 +704,26 @@ class MotionPatternRecognizer(
         }
         lowPhaseRakatEmitted = true
         lowPhaseSahwStartIdx = lpCount
+    }
+
+    /** Returns true when no hold inside the low phase differed meaningfully from the first hold in gravity or height. */
+    private fun isJalsaIndistinct(): Boolean {
+        if (lpCount < 2) return false
+        val minDiffDeg = if (bodyModel.hasHistory) {
+            maxOf(config.mfMinGravChangeFloorDeg, bodyModel.sajdaJalsaGravDeg * 0.42f)
+        } else {
+            config.mfMinGravChangeFloorDeg
+        }
+        val minDiffH = config.mfMinVertMoveFloorM
+        var maxG = 0f
+        var maxH = 0f
+        for (i in 1 until lpCount) {
+            val g = HoldMoveSegmenter.angleBetweenUnitDeg(lpGx[0], lpGy[0], lpGz[0], lpGx[i], lpGy[i], lpGz[i])
+            val h = abs(lpH[i] - lpH[0])
+            if (g > maxG) maxG = g
+            if (h > maxH) maxH = h
+        }
+        return maxG < minDiffDeg && maxH < minDiffH
     }
 
     private fun computeOptionalAngleBonus(mode: TrackingMode, observedSjGravDeg: Float): Float {

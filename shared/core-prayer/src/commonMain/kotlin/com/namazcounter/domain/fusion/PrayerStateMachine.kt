@@ -59,8 +59,10 @@ object UncertainRakatReason {
     const val BRIDGED_OCCLUSION: Int = 1 shl 6
     const val OCCLUDED: Int = 1 shl 7
     const val STAND_UP_NOT_OBSERVED: Int = 1 shl 8
+    const val JALSA_NOT_CLEAR: Int = 1 shl 9
 
     fun describe(bits: Int): String = when {
+        (bits and JALSA_NOT_CLEAR) != 0 -> "Sitting between prostrations not clear — check count"
         (bits and STAND_UP_NOT_OBSERVED) != 0 -> "Standing up not seen — check count"
         (bits and OCCLUDED) != 0 -> "View blocked — check count"
         (bits and BRIDGED_OCCLUSION) != 0 -> "Bridged brief camera occlusion"
@@ -245,6 +247,7 @@ class PrayerStateMachine(
     private var matRiseReleaseMs: Long = 0L
     private var matCleanReleaseConfirmed: Boolean = false
     private var lastMatPhoneCovered: Boolean = false
+    private var hasLinearAccelForStandUp: Boolean = true
 
     // Camera occlusion freeze & single-step bridging tracker
     private var occlusionStartMs: Long = Long.MIN_VALUE
@@ -324,6 +327,7 @@ class PrayerStateMachine(
         output.isMatPhoneCovered = false
         output.occlusionState = occlusionState
         output.tempoUpdated = false
+        hasLinearAccelForStandUp = hasLinearAccel
 
         if (sessionStopped) {
             syncOutput(belief.observedMask)
@@ -1499,8 +1503,19 @@ class PrayerStateMachine(
                     kinematics.heightRelQiyamM >= -0.26f
                 atStandingHeight || bigClimbToStanding
             }
-            TrackingMode.POCKET_TROUSER ->
-                abs(effectiveFlexDeg) <= config.standUpMaxThighFlexDeg
+            TrackingMode.POCKET_TROUSER -> {
+                // Step 10: height is primary for standing return (angle alone caused sitting upright to split rakats).
+                // Tilt helps confirm when height is near standing; angle-only fallback only if linear accel is absent.
+                val atStandingHeight = kinematics.heightRelQiyamM >= -0.22f
+                val bigClimb = kinematics.lastTransitionDeltaM >= config.standUpMinHeightChestM &&
+                    kinematics.heightRelQiyamM >= -0.26f
+                val nearStandingTilt = abs(effectiveFlexDeg) <= config.standUpMaxThighFlexDeg
+                if (hasLinearAccelForStandUp) {
+                    atStandingHeight || bigClimb
+                } else {
+                    nearStandingTilt
+                }
+            }
             TrackingMode.CAMERA -> cameraStandUpConfirmed
             TrackingMode.PRAYER_MAT -> false
         }

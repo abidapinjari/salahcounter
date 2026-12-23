@@ -261,14 +261,19 @@ class HoldMoveSegmenter(
             0f
         }
 
-        // 3. Angular rate (gyroscope or gravity-vector finite difference fallback)
-        val gyroMag = if (frame.hasGyro && frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()) {
-            sqrt(frame.wx * frame.wx + frame.wy * frame.wy + frame.wz * frame.wz)
-        } else if (hasPrevRawG && hasUnitGrav) {
+        // 3. Angular rate (gyroscope, or gravity-vector finite-difference fallback when gyro is missing or stuck)
+        val gravRateRad = if (hasPrevRawG && hasUnitGrav) {
             val dot = (prevRawGx * curGx + prevRawGy * curGy + prevRawGz * curGz).coerceIn(-1f, 1f)
             acos(dot) / dtSec.coerceAtLeast(0.005f)
         } else {
             0f
+        }
+        val gyroMag = if (frame.hasGyro && frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()) {
+            val rawG = sqrt(frame.wx * frame.wx + frame.wy * frame.wy + frame.wz * frame.wz)
+            // Stuck-gyro resilience: if gyro reports ~0 while gravity clearly rotates, use gravity rate
+            if (rawG < 0.01f && gravRateRad > 0.08f) gravRateRad else rawG
+        } else {
+            gravRateRad
         }
         prevRawGx = curGx; prevRawGy = curGy; prevRawGz = curGz
         hasPrevRawG = hasUnitGrav

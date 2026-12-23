@@ -67,6 +67,24 @@ data class FusionStatus(
     val pocketAnchorLockedCount: Int = 0,
     val hasEnclosureSensors: Boolean = true,
     val sessionGeneration: Long = 0L,
+    // Step 10 multi-sensor debug summary
+    val activeSensorCount: Int = 0,
+    val activeGroupCount: Int = 0,
+    val qAccel: Float = 0f,
+    val qLinAccel: Float = 0f,
+    val qGyro: Float = 0f,
+    val qGravity: Float = 0f,
+    val qRotVec: Float = 0f,
+    val qBaro: Float = 0f,
+    val qProx: Float = 0f,
+    val qLight: Float = 0f,
+    val lastMoveKind: String = "",
+    val lastVertScore: Float = 0f,
+    val lastRotScore: Float = 0f,
+    val lastEnvScore: Float = 0f,
+    val lastBaroDeltaM: Float = 0f,
+    val lastStandMatchHeight: Boolean = false,
+    val lastStandMatchTilt: Boolean = false,
 )
 
 /**
@@ -103,6 +121,7 @@ class FusionEngine(
     val tempoModel: TempoModel = TempoModel(config)
     val segmenter: HoldMoveSegmenter = HoldMoveSegmenter(config)
     val bodyModel: PersonalBodyModel = PersonalBodyModel()
+    val groupEvidence: SensorGroupEvidence = SensorGroupEvidence(config)
     val patternRecognizer: MotionPatternRecognizer = MotionPatternRecognizer(config, bodyModel)
     val stateMachine: PrayerStateMachine = PrayerStateMachine(config, tempoModel)
     val trace: FusionTraceRecorder = FusionTraceRecorder(enabled = traceEnabled)
@@ -119,6 +138,11 @@ class FusionEngine(
     private var lastSensorQuality: Float = 0f
     private var hasProcessedLiveFrame: Boolean = false
     private var lastHasEnclosureSensors: Boolean = true
+    private var lastPhoneGyroMagRad: Float = 0f
+    private var lastPhoneLinMagMps2: Float = 0f
+    private var cameraPhoneMovePauseUntilMs: Long = Long.MIN_VALUE
+    private var lastEnclosedForSegment: Boolean = true
+    private var lastAccelOnlyLinAccel: Boolean = false
 
     // Issue 1: pocket standing reference state (auto-locks on enclosed+still ~2 s, re-anchors after removal)
     var pocketAnchorConfirmed: Boolean = !initialMode.isPocket
@@ -163,7 +187,19 @@ class FusionEngine(
         }
 
         override fun onMoveClosed(moveIdx: Int) {
-            val dec = patternRecognizer.onMoveClosed(mode, segmenter, moveIdx, mfFrameMs)
+            val dec = patternRecognizer.onMoveClosed(
+                mode = mode,
+                seg = segmenter,
+                moveIdx = moveIdx,
+                nowMs = mfFrameMs,
+                groupEvidence = groupEvidence,
+                enclosed = lastEnclosedForSegment,
+                baroDeltaM = kinematics.state.baroHoldDeltaM,
+                baroHoldValid = kinematics.state.baroHoldValid,
+                accelOnlyHeightDegraded = lastAccelOnlyLinAccel,
+            )
+            groupEvidence.lastDecision.standMatchHeight = dec.standMatchHeight
+            groupEvidence.lastDecision.standMatchTilt = dec.standMatchTilt
             val trans = if (dec.event == MotionPatternEvent.NONE) "" else dec.event.name
             val rej = if (dec.rejectReasonCode != 0) "R${dec.rejectReasonCode}" else ""
             if (trace.enabled) {
@@ -438,6 +474,14 @@ class FusionEngine(
 
         val angles = orientation.step(frame)
         val kin = kinematics.step(frame, orientation)
+        lastAccelOnlyLinAccel = frame.isAccelOnlyLinAccel
+        groupEvidence.updateSnapshot(frame, kin.baroNoiseStdHpa, kin.baroDriftHpaPerMin)
+        lastPhoneGyroMagRad = if (frame.hasGyro && frame.wx.isFinite() && frame.wy.isFinite() && frame.wz.isFinite()) {
+            sqrt(frame.wx * frame.wx + frame.wy * frame.wy + frame.wz * frame.wz)
+        } else 0f
+        lastPhoneLinMagMps2 = if (frame.hasLinearAccel && frame.linDevX.isFinite() && frame.linDevY.isFinite() && frame.linDevZ.isFinite()) {
+            sqrt(frame.linDevX * frame.linDevX + frame.linDevY * frame.linDevY + frame.linDevZ * frame.linDevZ)
+        } else 0f
 
         val wizard = activeWizard
         if (wizard != null) {
@@ -464,6 +508,7 @@ class FusionEngine(
 
         val inMfLowPhase = mode.isPocket && motionFirstEnabled && patternRecognizer.inLowPhase
         val act = activityGate.step(mode, frame, angles, cameraGuardBlocked, inLowPhase = inMfLowPhase)
+        lastEnclosedForSegment = act.isPocketEnclosed
 
         // Issue 1: pocket modes treat the initial pose as provisional and lock Qiyam only once
         // enclosed + still for ~2 s (or manual confirm when no enclosure sensors exist).
@@ -753,6 +798,8 @@ class FusionEngine(
         gravityZ: Float = 0f,
         cameraGuardBlocked: Boolean = false,
         targetMemoryActive: Boolean = false,
+        phoneGyroMagRad: Float = lastPhoneGyroMagRad,
+        phoneLinMagMps2: Float = lastPhoneLinMagMps2,
     ): StateMachineStepOutput {
         val camDtMs = if (prevCameraPoseMs != Long.MIN_VALUE && poseFrame.timestampMs > prevCameraPoseMs) {
             (poseFrame.timestampMs - prevCameraPoseMs).coerceIn(1L, 500L)
@@ -762,6 +809,15 @@ class FusionEngine(
         prevCameraPoseMs = poseFrame.timestampMs
         lastFrameTimestampMs = poseFrame.timestampMs
         lastGapDetected = false
+
+        // Step 10 Camera motion guard: if the phone itself is moved/bumped, pause counting and re-reference.
+        val phoneMoved = phoneGyroMagRad > config.cameraPhoneMoveGyroRad ||
+            phoneLinMagMps2 > config.cameraPhoneMoveLinMps2
+        if (phoneMoved) {
+            cameraPhoneMovePauseUntilMs = poseFrame.timestampMs + config.cameraPhoneRerefMs
+            cameraEvidence.reset(keepCalibration = false)
+        }
+        val phoneGuardActive = cameraGuardBlocked || poseFrame.timestampMs < cameraPhoneMovePauseUntilMs
 
         val camBelief = cameraEvidence.evaluate(
             frame = poseFrame,
@@ -776,9 +832,9 @@ class FusionEngine(
         // Update ActivityGate for camera guard blocking using actual inter-frame dt.
         // Do NOT mark cycleContaminated purely from guard duration (Issue 5c): pause cleanly while
         // held, and let the state machine emit UNCERTAIN_RAKAT only if a required posture was missed.
-        activityGate.status.state = if (cameraGuardBlocked) ActivityState.NOT_IN_PLACE else ActivityState.STILL
-        activityGate.status.reasonBits = if (cameraGuardBlocked) ActivityGateReason.NOT_IN_PLACE_CAMERA_GUARD else ActivityGateReason.NONE
-        if (cameraGuardBlocked) {
+        activityGate.status.state = if (phoneGuardActive) ActivityState.NOT_IN_PLACE else ActivityState.STILL
+        activityGate.status.reasonBits = if (phoneGuardActive) ActivityGateReason.NOT_IN_PLACE_CAMERA_GUARD else ActivityGateReason.NONE
+        if (phoneGuardActive) {
             activityGate.status.blockingDurationMs += camDtMs
         } else {
             activityGate.status.blockingDurationMs = 0L
@@ -1063,6 +1119,23 @@ class FusionEngine(
             pocketAnchorLockedCount = pocketAnchorLockedCount,
             hasEnclosureSensors = if (mode.isPocket) lastHasEnclosureSensors else true,
             sessionGeneration = sessionGeneration,
+            activeSensorCount = groupEvidence.snapshot.activeSensorCount,
+            activeGroupCount = groupEvidence.snapshot.activeGroupCount,
+            qAccel = groupEvidence.snapshot.qAccel,
+            qLinAccel = groupEvidence.snapshot.qLinAccel,
+            qGyro = groupEvidence.snapshot.qGyro,
+            qGravity = groupEvidence.snapshot.qGravity,
+            qRotVec = groupEvidence.snapshot.qRotVec,
+            qBaro = groupEvidence.snapshot.qBaro,
+            qProx = groupEvidence.snapshot.qProx,
+            qLight = groupEvidence.snapshot.qLight,
+            lastMoveKind = groupEvidence.lastDecision.moveKind.name,
+            lastVertScore = groupEvidence.lastDecision.vertScore,
+            lastRotScore = groupEvidence.lastDecision.rotScore,
+            lastEnvScore = groupEvidence.lastDecision.envScore,
+            lastBaroDeltaM = groupEvidence.lastDecision.baroDeltaM,
+            lastStandMatchHeight = groupEvidence.lastDecision.standMatchHeight,
+            lastStandMatchTilt = groupEvidence.lastDecision.standMatchTilt,
         )
     }
 
@@ -1086,6 +1159,7 @@ class FusionEngine(
         pocketMatEvidence.reset()
         cameraEvidence.reset(keepCalibration = keepCalibration)
         segmenter.reset()
+        groupEvidence.reset()
         patternRecognizer.reset()
         if (!keepTempoModel) {
             bodyModel.reset()
@@ -1100,6 +1174,10 @@ class FusionEngine(
         lastGapDetected = false
         lastSensorQuality = 0f
         hasProcessedLiveFrame = false
+        lastPhoneGyroMagRad = 0f
+        lastPhoneLinMagMps2 = 0f
+        cameraPhoneMovePauseUntilMs = Long.MIN_VALUE
+        lastEnclosedForSegment = true
         pocketAutoAnchorStillMs = 0L
         pocketUnenclosedSinceMs = Long.MIN_VALUE
         pocketRemovedPendingReanchor = false

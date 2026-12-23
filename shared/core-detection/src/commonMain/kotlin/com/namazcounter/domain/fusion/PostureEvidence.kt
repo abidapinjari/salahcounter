@@ -189,19 +189,23 @@ class PostureEvidenceEvaluator(
         // Missing linear accel => skip height feature (do not zero!)
         val useHeight = frame.hasLinearAccel
 
-        // Gaussian likelihood per posture
-        var lQiyam = gaussian(flex, anchors.qiyamFlexDeg, anchors.qiyamFlexSigmaDeg)
-        var lRuku = gaussian(flex, anchors.rukuFlexDeg, anchors.rukuFlexSigmaDeg)
-        var lSajda = gaussian(flex, anchors.sajdaFlexDeg, anchors.sajdaFlexSigmaDeg)
-        var lJalsa = gaussian(flex, anchors.jalsaFlexDeg, anchors.jalsaFlexSigmaDeg)
+        // Bounded additive log-likelihood per posture (prevents any single wrong sensor from vetoing all others)
+        var llQiyam = boundedLogGaussian(flex, anchors.qiyamFlexDeg, anchors.qiyamFlexSigmaDeg)
+        var llRuku = boundedLogGaussian(flex, anchors.rukuFlexDeg, anchors.rukuFlexSigmaDeg)
+        var llSajda = boundedLogGaussian(flex, anchors.sajdaFlexDeg, anchors.sajdaFlexSigmaDeg)
+        var llJalsa = boundedLogGaussian(flex, anchors.jalsaFlexDeg, anchors.jalsaFlexSigmaDeg)
 
         if (useHeight) {
-            lQiyam *= gaussian(h, anchors.qiyamHeightM, hSigma)
-            lRuku *= gaussian(h, anchors.rukuHeightM, hSigma * 1.25f)
-            lSajda *= gaussian(h, anchors.sajdaHeightM, hSigma * 1.35f)
-            lJalsa *= gaussian(h, anchors.jalsaHeightM, hSigma)
+            llQiyam += boundedLogGaussian(h, anchors.qiyamHeightM, hSigma)
+            llRuku += boundedLogGaussian(h, anchors.rukuHeightM, hSigma * 1.25f)
+            llSajda += boundedLogGaussian(h, anchors.sajdaHeightM, hSigma * 1.35f)
+            llJalsa += boundedLogGaussian(h, anchors.jalsaHeightM, hSigma)
             reasons = reasons or EvidenceReason.CHEST_HEIGHT_DISAMBIGUATED
         }
+        var lQiyam = kotlin.math.exp(llQiyam)
+        var lRuku = kotlin.math.exp(llRuku)
+        var lSajda = kotlin.math.exp(llSajda)
+        var lJalsa = kotlin.math.exp(llJalsa)
 
         // Disambiguate Jalsa vs Qiyam by height + path context:
         // Upright torso (flex < 35 deg) after Sajda stays Jalsa until standing height is actually recovered.
@@ -256,15 +260,19 @@ class PostureEvidenceEvaluator(
         val hSigma = (anchors.heightSigmaM * 1.15f).coerceAtLeast(0.20f)
         val useHeight = frame.hasLinearAccel
 
-        var lQiyam = gaussian(flex, anchors.qiyamFlexDeg, anchors.qiyamFlexSigmaDeg)
-        var lSajda = gaussian(flex, anchors.sajdaFlexDeg, anchors.sajdaFlexSigmaDeg)
-        var lJalsa = gaussian(flex, anchors.jalsaFlexDeg, anchors.jalsaFlexSigmaDeg)
+        // Bounded additive log-likelihood per posture (prevents single-signal veto)
+        var llQiyam = boundedLogGaussian(flex, anchors.qiyamFlexDeg, anchors.qiyamFlexSigmaDeg)
+        var llSajda = boundedLogGaussian(flex, anchors.sajdaFlexDeg, anchors.sajdaFlexSigmaDeg)
+        var llJalsa = boundedLogGaussian(flex, anchors.jalsaFlexDeg, anchors.jalsaFlexSigmaDeg)
 
         if (useHeight) {
-            lQiyam *= gaussian(h, anchors.qiyamHeightM, hSigma)
-            lSajda *= gaussian(h, anchors.sajdaHeightM, hSigma * 1.3f)
-            lJalsa *= gaussian(h, anchors.jalsaHeightM, hSigma * 1.3f)
+            llQiyam += boundedLogGaussian(h, anchors.qiyamHeightM, hSigma)
+            llSajda += boundedLogGaussian(h, anchors.sajdaHeightM, hSigma * 1.3f)
+            llJalsa += boundedLogGaussian(h, anchors.jalsaHeightM, hSigma * 1.3f)
         }
+        val lQiyam = kotlin.math.exp(llQiyam)
+        val lSajda = kotlin.math.exp(llSajda)
+        val lJalsa = kotlin.math.exp(llJalsa)
 
         // Trouser Ruku is low-observability: only emit pRuku when flex is 10..30 deg, h ~ 0, and still >= 600 ms
         val inTrouserRukuBand = flex in 10f..30f && (!useHeight || abs(h) <= 0.22f) && kinematics.isStill
@@ -590,6 +598,14 @@ class PostureEvidenceEvaluator(
             OrientationQuality.LOW -> 0.82f
         }
         return (channelAcc * orientFactor).coerceIn(0.25f, 1.0f)
+    }
+
+    private fun boundedLogGaussian(x: Float, mu: Float, sigma: Float): Float {
+        val s = sigma.coerceAtLeast(1e-3f)
+        val z = (x - mu) / s
+        // Clamp per-feature log-likelihood penalty so no single noisy/wrong sensor imposes an unlimited veto
+        val cap = config.mfGroupLogOddsCap.coerceAtLeast(1.0f)
+        return (-0.5f * z * z).coerceIn(-cap, 0f)
     }
 
     private fun gaussian(x: Float, mu: Float, sigma: Float): Float {

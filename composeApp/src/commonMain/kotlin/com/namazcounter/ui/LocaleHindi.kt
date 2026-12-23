@@ -463,6 +463,10 @@ object HindiStrings : AppStrings {
     override val fusionUncertainContaminated = "गति में व्यवधान — गिनती जाँचें"
     override val fusionUncertainLowScore = "अनिश्चित मुद्रा — गिनती जाँचें"
     override val fusionUncertainStandUpNotObserved = "खड़े होना दिखाई नहीं दिया — गिनती जाँचें"
+    override val fusionUncertainJalsaNotClear = "सजदों के बीच बैठना स्पष्ट नहीं — गिनती जाँचें"
+    override val debugEvidenceSection = "मल्टी-सेंसर साक्ष्य"
+    override val debugActiveSensorsLabel = "सक्रिय सेंसर"
+    override val debugLastDecisionLabel = "पिछली चाल"
     override val reviewSahwAddAsRakat = "यदि यह रकात थी तो +1"
 
     override val currentSalahNowBadge = "अभी"

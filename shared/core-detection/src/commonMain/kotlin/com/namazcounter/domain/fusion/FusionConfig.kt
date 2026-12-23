@@ -200,6 +200,40 @@ data class FusionConfig(
     val mfMatBumpNoiseMult: Float = 7.0f,
     /** Minimum floor-bump safety threshold (m/s²) on Prayer Mat even on ultra-quiet sensors. */
     val mfMatBumpAbsMinMps2: Float = 0.06f,
+
+    // Step 10: Multi-sensor fusion, adaptive accel-only gravity, hold-to-hold barometer, & camera phone-move guard
+    /** Time constant (s) for accel-only synthetic gravity LPF while moving (0.85 s avoids absorbing 0.6-1.2 s body accelerations). */
+    val accelOnlyGravLpfTauSec: Float = 0.85f,
+    /** Faster time constant (s) for accel-only synthetic gravity LPF while near 1g/still so new hold tilts settle quickly. */
+    val accelOnlyGravStillTauSec: Float = 0.25f,
+    /** Maximum sensor sample age (ms) considered fresh across all hardware channels (aligned with existing 1.5 s baro guard). */
+    val sensorMaxAgeMs: Long = 1_500L,
+    /** Maximum age (ms) of a standing hold barometer baseline used for hold-to-hold confirmation (2 min limits room HVAC drift). */
+    val baroHoldMaxAgeMs: Long = 120_000L,
+    /** Minimum raw barometer samples inside a still hold before computing a hold mean pressure. */
+    val baroHoldMinSamples: Int = 2,
+    /** Minimum standing-to-floor barometer height delta (m) needed to offer confirmation (~0.034 hPa; below typical HVAC noise). */
+    val baroConfirmDeltaM: Float = 0.28f,
+    /** Bounded confidence adjustment (dimensionless) from confirming/contradicting hold-to-hold barometer (never blocks/counts). */
+    val baroConfidenceBonus: Float = 0.08f,
+    /** Maximum plausible room pressure drift rate (hPa/min) used to flag rapid weather/HVAC shifts as low quality. */
+    val baroMaxDriftHpaPerMin: Float = 0.25f,
+    /** Initial learned standing tilt tolerance (deg) before personal variance is observed (physical sway + loose pocket allowance). */
+    val mfStandTiltDefaultTolDeg: Float = 25f,
+    /** Lower safety clamp (deg) on learned standing tilt tolerance so tiny posture shifts never break standing matching. */
+    val mfStandTiltMinTolDeg: Float = 15f,
+    /** Upper safety clamp (deg) on learned standing tilt tolerance so deep bows never look upright. */
+    val mfStandTiltMaxTolDeg: Float = 65f,
+    /** Multiplier on vertical floor allowing strong vertical-only BODY_MOVE when gravity/gyro are missing or contradicted. */
+    val mfStrongVertSoloMult: Float = 2.0f,
+    /** Bounded log-odds magnitude cap per sensor group (prevents any single sensor/group from imposing an unlimited veto). */
+    val mfGroupLogOddsCap: Float = 3.0f,
+    /** Phone gyro magnitude (rad/s, ~20 deg/s) indicating a camera-mode device itself was bumped or repositioned. */
+    val cameraPhoneMoveGyroRad: Float = 0.35f,
+    /** Phone linear accel magnitude (m/s²) indicating a camera-mode device itself was bumped or moved. */
+    val cameraPhoneMoveLinMps2: Float = 0.80f,
+    /** Pause/re-reference duration (ms) after detecting camera device movement/bump. */
+    val cameraPhoneRerefMs: Long = 1_200L,
 ) {
     /** Uniform sample period in milliseconds derived from [motionRateHz]. */
     val frameStepMs: Long

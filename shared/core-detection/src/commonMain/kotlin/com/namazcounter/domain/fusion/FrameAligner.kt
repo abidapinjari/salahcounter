@@ -52,6 +52,7 @@ class FusedFrame {
 
     // Device-frame linear acceleration (m/s^2)
     var hasLinearAccel: Boolean = false
+    var isAccelOnlyLinAccel: Boolean = false
     var linDevX: Float = 0f
     var linDevY: Float = 0f
     var linDevZ: Float = 0f
@@ -128,6 +129,7 @@ class FusedFrame {
         ax = 0f; ay = 9.80665f; az = 0f
         accelAgeMs = Long.MAX_VALUE
         hasLinearAccel = false
+        isAccelOnlyLinAccel = false
         linDevX = 0f; linDevY = 0f; linDevZ = 0f
         linAccelAgeMs = Long.MAX_VALUE
         linWorldX = 0f; linWorldY = 0f; linWorldZ = 0f
@@ -394,15 +396,49 @@ class FrameAligner(
         when (event.type) {
             RawSensorType.ACCEL -> {
                 if (!event.v0.isFinite() || !event.v1.isFinite() || !event.v2.isFinite()) return
+                val hadPrevAccel = accelCh.hasCurr
+                val prevAccelNs = accelCh.currNs
                 accelCh.push(tsNs, event.v0, event.v1, event.v2)
                 if (!synthGravityInit) {
                     synthGravityInit = true
                     synthGx = event.v0; synthGy = event.v1; synthGz = event.v2
                 } else {
-                    val alpha = 0.85f
-                    synthGx = alpha * synthGx + (1f - alpha) * event.v0
-                    synthGy = alpha * synthGy + (1f - alpha) * event.v1
-                    synthGz = alpha * synthGz + (1f - alpha) * event.v2
+                    val dtSec = if (hadPrevAccel && tsNs > prevAccelNs) {
+                        ((tsNs - prevAccelNs) / 1_000_000_000f).coerceIn(0.002f, 0.25f)
+                    } else {
+                        config.frameStepSec
+                    }
+                    val aMag = sqrt(event.v0 * event.v0 + event.v1 * event.v1 + event.v2 * event.v2)
+                    val devFromG = kotlin.math.abs(aMag - config.gravityEarthMps2)
+                    // When gyro is fresh, propagate synthetic gravity by body angular velocity (-w x g * dt)
+                    // so fast bows do not inject gravity-rotation lag into synthLin = accel - synthG.
+                    var predGx = synthGx
+                    var predGy = synthGy
+                    var predGz = synthGz
+                    if (gyroCh.hasCurr && (tsNs - gyroCh.currNs) in -50_000_000L..200_000_000L) {
+                        val wx = gyroCh.cx
+                        val wy = gyroCh.cy
+                        val wz = gyroCh.cz
+                        if (wx.isFinite() && wy.isFinite() && wz.isFinite()) {
+                            predGx = synthGx - (wy * synthGz - wz * synthGy) * dtSec
+                            predGy = synthGy - (wz * synthGx - wx * synthGz) * dtSec
+                            predGz = synthGz - (wx * synthGy - wy * synthGx) * dtSec
+                            val pMag = sqrt(predGx * predGx + predGy * predGy + predGz * predGz)
+                            if (pMag > 1e-3f && pMag.isFinite()) {
+                                val scale = config.gravityEarthMps2 / pMag
+                                predGx *= scale; predGy *= scale; predGz *= scale
+                            }
+                        }
+                    }
+                    val tau = if (devFromG >= config.stillLin) {
+                        config.accelOnlyGravLpfTauSec
+                    } else {
+                        config.accelOnlyGravStillTauSec
+                    }
+                    val alpha = (tau / (tau + dtSec)).coerceIn(0.50f, 0.995f)
+                    synthGx = alpha * predGx + (1f - alpha) * event.v0
+                    synthGy = alpha * predGy + (1f - alpha) * event.v1
+                    synthGz = alpha * predGz + (1f - alpha) * event.v2
                 }
             }
             RawSensorType.GRAVITY -> {
@@ -605,18 +641,21 @@ class FrameAligner(
         // Linear acceleration (prefer dedicated hardware linear accel; synthesize accel - gravity when absent)
         if (linAccelCh.hasCurr) {
             f.hasLinearAccel = true
+            f.isAccelOnlyLinAccel = false
             f.linDevX = linAccelCh.interpX(tNs)
             f.linDevY = linAccelCh.interpY(tNs)
             f.linDevZ = linAccelCh.interpZ(tNs)
             f.linAccelAgeMs = ((tNs - linAccelCh.currNs) / 1_000_000L).coerceAtLeast(0L)
         } else if (accelCh.hasCurr && f.hasGravity) {
             f.hasLinearAccel = true
+            f.isAccelOnlyLinAccel = !gravityCh.hasCurr && !gyroCh.hasCurr
             f.linDevX = f.ax - f.gx
             f.linDevY = f.ay - f.gy
             f.linDevZ = f.az - f.gz
             f.linAccelAgeMs = f.accelAgeMs
         } else {
             f.hasLinearAccel = false
+            f.isAccelOnlyLinAccel = false
             f.linDevX = 0f; f.linDevY = 0f; f.linDevZ = 0f
             f.linAccelAgeMs = Long.MAX_VALUE
         }

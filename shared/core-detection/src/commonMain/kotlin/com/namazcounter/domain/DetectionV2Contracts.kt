@@ -220,7 +220,7 @@ data class CalibrationTemplates(
                 qiyamHeightM = 0f,
                 rukuHeightM = -0.05f,
                 sajdaHeightM = -0.45f,
-                jalsaHeightM = -0.32f,
+                jalsaHeightM = -0.48f,
                 flexSigmaDeg = 14f,
                 heightSigmaM = 0.20f,
             )

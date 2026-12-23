@@ -58,6 +58,15 @@ class PersonalBodyModel {
         private set
     var linNoiseFloorMps2: Float = 0f
         private set
+    /** Learned standing gravity-tilt tolerance (deg), bounded to [15, 65] deg, default 25 deg. */
+    var standingTiltTolDeg: Float = DEFAULT_STAND_TILT_TOL_DEG
+        private set
+
+    fun recordStandingTiltDiff(tiltDiffDeg: Float, minTolDeg: Float = 15f, maxTolDeg: Float = 65f) {
+        if (!tiltDiffDeg.isFinite() || tiltDiffDeg < 0f) return
+        val observed = (tiltDiffDeg * 1.4f + 8f).coerceIn(minTolDeg, maxTolDeg)
+        standingTiltTolDeg = (standingTiltTolDeg * 0.85f + observed * 0.15f).coerceIn(minTolDeg, maxTolDeg)
+    }
 
     fun recordConfidentRakat(
         descentMagM: Float,
@@ -160,11 +169,12 @@ class PersonalBodyModel {
         sajdaHoldMs = 0L
         jalsaHoldMs = 0L
         moveMs = 0L
+        standingTiltTolDeg = DEFAULT_STAND_TILT_TOL_DEG
     }
 
     fun encodeToString(): String {
         if (learnedRakats <= 0) return ""
-        return "bm1|$learnedRakats|$descentM|$sajdaJalsaGravDeg|$sajdaJalsaHeightAbsM|$sajdaSimGravDeg|$sajdaHoldMs|$jalsaHoldMs|$moveMs|$gyroNoiseFloorRad|$linNoiseFloorMps2"
+        return "bm1|$learnedRakats|$descentM|$sajdaJalsaGravDeg|$sajdaJalsaHeightAbsM|$sajdaSimGravDeg|$sajdaHoldMs|$jalsaHoldMs|$moveMs|$gyroNoiseFloorRad|$linNoiseFloorMps2|$standingTiltTolDeg"
     }
 
     fun loadFromString(raw: String?) {
@@ -182,9 +192,15 @@ class PersonalBodyModel {
         moveMs = p[8].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
         gyroNoiseFloorRad = p[9].toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
         linNoiseFloorMps2 = p[10].toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+        standingTiltTolDeg = if (p.size >= 12) {
+            p[11].toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(15f, 65f) ?: DEFAULT_STAND_TILT_TOL_DEG
+        } else {
+            DEFAULT_STAND_TILT_TOL_DEG
+        }
     }
 
     companion object {
         const val WINDOW: Int = 8
+        const val DEFAULT_STAND_TILT_TOL_DEG: Float = 25f
     }
 }

@@ -480,9 +480,9 @@ actual fun SensorStreamEffect(
                     total
                 } else {
                     Vec3(
-                        synthGravity.x * 0.80f + total.x * 0.20f,
-                        synthGravity.y * 0.80f + total.y * 0.20f,
-                        synthGravity.z * 0.80f + total.z * 0.20f,
+                        synthGravity.x * 0.975f + total.x * 0.025f,
+                        synthGravity.y * 0.975f + total.y * 0.025f,
+                        synthGravity.z * 0.975f + total.z * 0.025f,
                     )
                 }
                 val lin = Vec3(

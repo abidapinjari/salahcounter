@@ -596,10 +596,10 @@ class OrientationEstimator(
             val px = 2f * (qx * qz - qw * qy)
             val py = 2f * (qy * qz + qw * qx)
             val pz = 1f - 2f * (qx * qx + qy * qy)
-            // Error axis in device frame: predicted x measured (aligns world Z toward measured gravity)
-            val ex = py * gzU - pz * gyU
-            val ey = pz * gxU - px * gzU
-            val ez = px * gyU - py * gxU
+            // Error axis in device frame: measured x predicted (rotates predicted gravity toward measured gravity)
+            val ex = gyU * pz - gzU * py
+            val ey = gzU * px - gxU * pz
+            val ez = gxU * py - gyU * px
             val corrGain = 1f - config.complementaryGyroAlpha
             val cx = ex * corrGain
             val cy = ey * corrGain

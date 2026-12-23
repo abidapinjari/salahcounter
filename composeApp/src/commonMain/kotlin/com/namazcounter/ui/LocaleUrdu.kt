@@ -463,6 +463,10 @@ object UrduStrings : AppStrings {
     override val fusionUncertainContaminated = "حرکت میں خلل — گنتی چیک کریں"
     override val fusionUncertainLowScore = "غیر یقینی حالت — گنتی چیک کریں"
     override val fusionUncertainStandUpNotObserved = "کھڑا ہونا نظر نہیں آیا — گنتی چیک کریں"
+    override val fusionUncertainJalsaNotClear = "سجدوں کے درمیان بیٹھنا واضح نہیں — گنتی چیک کریں"
+    override val debugEvidenceSection = "کثیر سینسر ثبوت"
+    override val debugActiveSensorsLabel = "فعال سینسرز"
+    override val debugLastDecisionLabel = "آخری حرکت"
     override val reviewSahwAddAsRakat = "اگر یہ رکعت تھی تو +1"
 
     override val currentSalahNowBadge = "ابھی"

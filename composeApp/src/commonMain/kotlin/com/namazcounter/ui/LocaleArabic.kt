@@ -463,6 +463,10 @@ object ArabicStrings : AppStrings {
     override val fusionUncertainContaminated = "اضطراب في الحركة — راجع العدد"
     override val fusionUncertainLowScore = "وضعية غير مؤكدة — راجع العدد"
     override val fusionUncertainStandUpNotObserved = "لم يُرصد القيام — راجع العدد"
+    override val fusionUncertainJalsaNotClear = "الجلوس بين السجدتين غير واضح — راجع العدد"
+    override val debugEvidenceSection = "أدلة الحساسات المتعددة"
+    override val debugActiveSensorsLabel = "الحساسات النشطة"
+    override val debugLastDecisionLabel = "آخر حركة"
     override val reviewSahwAddAsRakat = "+1 إذا كانت هذه ركعة"
 
     override val currentSalahNowBadge = "الآن"

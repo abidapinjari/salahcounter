@@ -555,6 +555,35 @@ fun SensorDebugOverlay(
                                 fraction = fusionStatus.pUnknown,
                                 accent = Color(0xFF94A3B8),
                             )
+
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = strings.debugEvidenceSection,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AppTheme.ElectricBlueTop,
+                                letterSpacing = 0.8.sp,
+                            )
+                            Text(
+                                text = "${strings.debugActiveSensorsLabel}: ${fusionStatus.activeSensorCount} (${fusionStatus.activeGroupCount}/3) • " +
+                                    "Acc=${fmtQ(fusionStatus.qAccel)} Lin=${fmtQ(fusionStatus.qLinAccel)} Gyr=${fmtQ(fusionStatus.qGyro)} " +
+                                    "Grv=${fmtQ(fusionStatus.qGravity)} Rot=${fmtQ(fusionStatus.qRotVec)} Bar=${fmtQ(fusionStatus.qBaro)} " +
+                                    "Prx=${fmtQ(fusionStatus.qProx)} Lux=${fmtQ(fusionStatus.qLight)}",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFCBD5E1),
+                            )
+                            if (fusionStatus.lastMoveKind.isNotEmpty() && fusionStatus.lastMoveKind != "NONE") {
+                                Text(
+                                    text = "${strings.debugLastDecisionLabel}: ${fusionStatus.lastMoveKind} • " +
+                                        "V=${fmtQ(fusionStatus.lastVertScore)} R=${fmtQ(fusionStatus.lastRotScore)} E=${fmtQ(fusionStatus.lastEnvScore)} • " +
+                                        "ΔBaro=${((fusionStatus.lastBaroDeltaM * 100f).roundToInt() / 100f)}m • " +
+                                        "Stand[H=${if (fusionStatus.lastStandMatchHeight) "Y" else "N"},T=${if (fusionStatus.lastStandMatchTilt) "Y" else "N"}]",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AppTheme.AccentEmerald,
+                                )
+                            }
                         }
                     }
                 }
@@ -1091,3 +1120,6 @@ private fun formatTimeSeconds(timestampMs: Long): String {
     val sStr = if (secs < 10) "0$secs" else "$secs"
     return "$mStr:$sStr"
 }
+
+private fun fmtQ(v: Float): String = fmt2(v.coerceIn(0f, 1f))
+

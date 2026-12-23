@@ -261,11 +261,20 @@ class ActivityGate(
         }
 
         // 4. NOT_IN_PLACE evaluation
+        // Never allow a single stuck-far proximity or flickering light sensor alone to block prayer
+        // counting while the phone is sitting still in a pocket.
         var isNotInPlace = false
         when (mode) {
             TrackingMode.POCKET_CHEST, TrackingMode.POCKET_TROUSER -> {
+                val bothEnvPresent = frame.hasProximity && frame.hasLight
+                val envStronglyOut = if (bothEnvPresent) {
+                    !frame.proximityNear && frame.lightLux > (pocketBaselineLux * config.handlingLuxRatio).coerceAtLeast(30f)
+                } else {
+                    !isEnclosed && (gyroMag > config.stillGyro || linMag > config.stillLin)
+                }
                 if (notEnclosedSinceMs != Long.MIN_VALUE &&
-                    (nowMs - notEnclosedSinceMs) > config.notInPlaceTimeoutMs
+                    (nowMs - notEnclosedSinceMs) > config.notInPlaceTimeoutMs &&
+                    envStronglyOut
                 ) {
                     isNotInPlace = true
                     reasons = reasons or ActivityGateReason.NOT_IN_PLACE_POCKET

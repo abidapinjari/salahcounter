@@ -463,6 +463,10 @@ object EnglishStrings : AppStrings {
     override val fusionUncertainContaminated = "Movement disturbed — check count"
     override val fusionUncertainLowScore = "Uncertain posture — check count"
     override val fusionUncertainStandUpNotObserved = "Standing up not seen — check count"
+    override val fusionUncertainJalsaNotClear = "Sitting between prostrations not clear — check count"
+    override val debugEvidenceSection = "MULTI-SENSOR EVIDENCE"
+    override val debugActiveSensorsLabel = "Active sensors"
+    override val debugLastDecisionLabel = "Last move"
     override val reviewSahwAddAsRakat = "+1 if this was a rakat"
 
     override val currentSalahNowBadge = "NOW"

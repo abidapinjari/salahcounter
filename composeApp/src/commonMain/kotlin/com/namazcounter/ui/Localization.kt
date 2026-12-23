@@ -546,6 +546,10 @@ interface AppStrings {
     val fusionUncertainContaminated: String
     val fusionUncertainLowScore: String
     val fusionUncertainStandUpNotObserved: String
+    val fusionUncertainJalsaNotClear: String
+    val debugEvidenceSection: String
+    val debugActiveSensorsLabel: String
+    val debugLastDecisionLabel: String
     val reviewSahwAddAsRakat: String
 
     // Current Salah (Timezone), Uncluttered Home & Continuous Multi-Namaz Queue

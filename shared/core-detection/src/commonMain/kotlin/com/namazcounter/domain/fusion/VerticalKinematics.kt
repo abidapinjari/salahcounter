@@ -26,6 +26,12 @@ class VerticalKinematicsState {
     var baroValid: Boolean = false
     var baroHeightM: Float = 0f
     var baroNoiseStdHpa: Float = 0f
+    var baroDriftHpaPerMin: Float = 0f
+    var baroStandRefHpa: Float = 0f
+    var baroHoldMeanHpa: Float = 0f
+    var baroHoldSampleCount: Int = 0
+    var baroHoldDeltaM: Float = 0f
+    var baroHoldValid: Boolean = false
 
     fun reset() {
         worldAzMps2 = 0f
@@ -39,6 +45,12 @@ class VerticalKinematicsState {
         baroValid = false
         baroHeightM = 0f
         baroNoiseStdHpa = 0f
+        baroDriftHpaPerMin = 0f
+        baroStandRefHpa = 0f
+        baroHoldMeanHpa = 0f
+        baroHoldSampleCount = 0
+        baroHoldDeltaM = 0f
+        baroHoldValid = false
     }
 }
 
@@ -79,6 +91,13 @@ class VerticalKinematics(
     private var baroRefHpa: Float = 0f
     private var lastBaroAgeMs: Long = Long.MAX_VALUE
     private var lastBaroSampleTsMs: Long = Long.MIN_VALUE
+    // Hold-to-hold raw barometer baseline & accumulator (no 2 s LPF smoothing on hold comparison)
+    private var holdBaroSum: Double = 0.0
+    private var holdBaroCount: Int = 0
+    private var wasStillForBaro: Boolean = true
+    private var standBaroRefHpa: Float = 0f
+    private var standBaroRefTsMs: Long = Long.MIN_VALUE
+    private var hasStandBaroRef: Boolean = false
 
     // Transition segmentation state
     private var inWindow: Boolean = false
@@ -269,8 +288,26 @@ class VerticalKinematics(
         state.inTransitionWindow = false
         state.heightRelQiyamM = 0f
         if (baroInitialized) {
-            baroRefHpa = baroFilteredHpa
+            // Use raw hold mean when available so 2 s LPF lag never biases standing reference
+            val rawRef = if (holdBaroCount >= config.baroHoldMinSamples) {
+                (holdBaroSum / holdBaroCount.toDouble()).toFloat()
+            } else {
+                baroFilteredHpa
+            }
+            if (hasStandBaroRef && prevTimestampMs > standBaroRefTsMs && (prevTimestampMs - standBaroRefTsMs) >= 10_000L) {
+                val mins = (prevTimestampMs - standBaroRefTsMs).toFloat() / 60_000f
+                if (mins > 0.1f) {
+                    val drift = (rawRef - standBaroRefHpa) / mins
+                    if (drift.isFinite()) state.baroDriftHpaPerMin = drift
+                }
+            }
+            standBaroRefHpa = rawRef
+            standBaroRefTsMs = prevTimestampMs
+            hasStandBaroRef = true
+            state.baroStandRefHpa = rawRef
+            baroRefHpa = rawRef
             state.baroHeightM = 0f
+            state.baroHoldDeltaM = 0f
         }
     }
 
@@ -320,8 +357,9 @@ class VerticalKinematics(
     }
 
     private fun updateBarometer(frame: FusedFrame, dtSec: Float) {
-        if (!frame.hasPressure || frame.pressureAgeMs > 1_500L || !frame.pressureHpa.isFinite()) {
+        if (!frame.hasPressure || frame.pressureAgeMs > config.sensorMaxAgeMs || !frame.pressureHpa.isFinite()) {
             state.baroValid = false
+            state.baroHoldValid = false
             return
         }
         val p = frame.pressureHpa
@@ -334,22 +372,33 @@ class VerticalKinematics(
             baroFilteredHpa += alpha * (p - baroFilteredHpa)
         }
 
-        // Push into rolling 2 s noise ring ONLY when a fresh hardware sample arrives so held
-        // 1-5 Hz samples repeated at 50 Hz never artificially dilute noise std.
+        // Reset raw hold accumulator when entering a new still hold
+        if (state.isStill && !wasStillForBaro) {
+            holdBaroSum = 0.0
+            holdBaroCount = 0
+        }
+        wasStillForBaro = state.isStill
+
+        // Record noise ring AND raw hold accumulator STRICTLY during still holds so active descents
+        // are NEVER misclassified as barometer noise.
         val sampleTsMs = frame.timestampMs - frame.pressureAgeMs
         val isFreshSample = baroCount == 0 ||
             sampleTsMs > lastBaroSampleTsMs ||
             frame.pressureAgeMs < lastBaroAgeMs
-        if (isFreshSample) {
+        if (isFreshSample && state.isStill) {
             baroRing[baroHead] = p
             baroTsRing[baroHead] = sampleTsMs
             baroHead = (baroHead + 1) % baroBufSize
             if (baroCount < baroBufSize) baroCount += 1
+            holdBaroSum += p.toDouble()
+            holdBaroCount += 1
+            lastBaroSampleTsMs = sampleTsMs
+        } else if (isFreshSample) {
             lastBaroSampleTsMs = sampleTsMs
         }
         lastBaroAgeMs = frame.pressureAgeMs
 
-        // Compute rolling std strictly over samples within config.baroWindowMs without allocation
+        // Compute rolling std strictly over still-hold samples within config.baroWindowMs (zero alloc)
         val cutoffTsMs = frame.timestampMs - config.baroWindowMs
         var sum = 0.0
         var activeCount = 0
@@ -359,21 +408,42 @@ class VerticalKinematics(
                 activeCount += 1
             }
         }
-        val denom = activeCount.coerceAtLeast(1)
-        val mean = sum / denom
-        var varSum = 0.0
-        for (i in 0 until baroCount) {
-            if (baroTsRing[i] >= cutoffTsMs) {
-                val d = baroRing[i] - mean
-                varSum += d * d
+        val std = if (activeCount >= 2) {
+            val mean = sum / activeCount
+            var varSum = 0.0
+            for (i in 0 until baroCount) {
+                if (baroTsRing[i] >= cutoffTsMs) {
+                    val d = baroRing[i] - mean
+                    varSum += d * d
+                }
             }
+            sqrt(varSum / activeCount).toFloat()
+        } else {
+            state.baroNoiseStdHpa
         }
-        val std = sqrt(varSum / denom).toFloat()
         if (!std.isFinite() || !baroFilteredHpa.isFinite()) {
             state.baroValid = false
+            state.baroHoldValid = false
             return
         }
         state.baroNoiseStdHpa = std
+
+        // Update raw hold-to-hold comparison (no LPF lag!)
+        state.baroHoldSampleCount = holdBaroCount
+        if (holdBaroCount >= config.baroHoldMinSamples) {
+            val holdMean = (holdBaroSum / holdBaroCount.toDouble()).toFloat()
+            state.baroHoldMeanHpa = holdMean
+            val refFresh = hasStandBaroRef &&
+                (standBaroRefTsMs == Long.MIN_VALUE || (frame.timestampMs - standBaroRefTsMs) <= config.baroHoldMaxAgeMs)
+            val noiseOk = std <= config.baroNoiseMaxHpa
+            val driftOk = kotlin.math.abs(state.baroDriftHpaPerMin) <= config.baroMaxDriftHpaPerMin
+            state.baroHoldValid = refFresh && noiseOk && driftOk
+            if (refFresh) {
+                state.baroHoldDeltaM = ((standBaroRefHpa - holdMean) * config.baroMetersPerHpa).coerceIn(-2.0f, 2.0f)
+            }
+        } else {
+            state.baroHoldValid = false
+        }
 
         if (std <= config.baroNoiseMaxHpa) {
             state.baroValid = true
@@ -383,6 +453,10 @@ class VerticalKinematics(
             state.baroValid = false
         }
     }
+
+    /** Returns true if hold-to-hold barometer confirms a significant standing<->floor height change (never Sajda<->Jalsa). */
+    fun baroConfirmsStandingToFloor(): Boolean =
+        state.baroHoldValid && state.baroHoldDeltaM <= -config.baroConfirmDeltaM
 
     fun reset() {
         inWindow = false
@@ -406,6 +480,12 @@ class VerticalKinematics(
         baroRefHpa = 0f
         lastBaroAgeMs = Long.MAX_VALUE
         lastBaroSampleTsMs = Long.MIN_VALUE
+        holdBaroSum = 0.0
+        holdBaroCount = 0
+        wasStillForBaro = true
+        standBaroRefHpa = 0f
+        standBaroRefTsMs = Long.MIN_VALUE
+        hasStandBaroRef = false
         state.reset()
     }
 
