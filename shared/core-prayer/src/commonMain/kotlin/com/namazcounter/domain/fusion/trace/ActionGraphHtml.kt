@@ -422,6 +422,11 @@ object ActionGraphHtml {
         }
         is TraceEvent.CalibrationApplied ->
             "CALIBRATION_APPLIED" to "${if (ev.isUserCalibrated) "User" else "Default"}: ${ev.summary}"
+        is TraceEvent.MoveSegment -> {
+            val slipTag = if (ev.slip) " SLIP" else ""
+            val rejTag = if (ev.rejectReason.isNotEmpty()) " rej=${ev.rejectReason}" else ""
+            "MOVE_SEGMENT" to "${ev.transition} dH=${ActionGraphLayout.format2(ev.deltaHM)}m g=${format1(ev.gravAngleDeg)}° ${ev.durMs}ms$slipTag S=[${ActionGraphLayout.format2(ev.s1)},${ActionGraphLayout.format2(ev.s2)},${ActionGraphLayout.format2(ev.s3)},${ActionGraphLayout.format2(ev.s4)},${ActionGraphLayout.format2(ev.s5)}]$rejTag"
+        }
     }
 
     fun escapeHtml(raw: String): String {

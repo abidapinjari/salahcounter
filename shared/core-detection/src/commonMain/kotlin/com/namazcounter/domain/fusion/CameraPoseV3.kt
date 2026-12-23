@@ -455,16 +455,17 @@ class CameraPoseEvidenceEvaluator(
             gaussian(hipDropNorm, 0.90f, 0.40f)
 
         if (!isLowerOccluded && hasKnee) {
-            lQiyam *= gaussian(hipFlexDeg, 10f, 24f)
-            lRuku *= gaussian(hipFlexDeg, 85f, 24f)
-            lSajda *= gaussian(hipFlexDeg, 125f, 30f)
-            lJalsa *= gaussian(hipFlexDeg, 95f, 28f)
+            // Fixed joint angles only add soft confidence so varied body proportions never get blocked.
+            lQiyam *= (0.65f + 0.35f * gaussian(hipFlexDeg, 10f, 34f))
+            lRuku *= (0.65f + 0.35f * gaussian(hipFlexDeg, 85f, 34f))
+            lSajda *= (0.65f + 0.35f * gaussian(hipFlexDeg, 125f, 40f))
+            lJalsa *= (0.65f + 0.35f * gaussian(hipFlexDeg, 95f, 38f))
         }
         if (!isLowerOccluded && hasAnkle) {
-            lQiyam *= gaussian(kneeAngleDeg, 172f, 22f)
-            lRuku *= gaussian(kneeAngleDeg, 165f, 25f)
-            lSajda *= gaussian(kneeAngleDeg, 55f, 35f)
-            lJalsa *= gaussian(kneeAngleDeg, 55f, 35f)
+            lQiyam *= (0.70f + 0.30f * gaussian(kneeAngleDeg, 172f, 32f))
+            lRuku *= (0.70f + 0.30f * gaussian(kneeAngleDeg, 165f, 35f))
+            lSajda *= (0.70f + 0.30f * gaussian(kneeAngleDeg, 55f, 45f))
+            lJalsa *= (0.70f + 0.30f * gaussian(kneeAngleDeg, 55f, 45f))
         }
         if (isLowerOccluded && hasStandingCalibration) {
             // Reinforce with shoulder height relative to calibrated standing shoulder when lower body is occluded

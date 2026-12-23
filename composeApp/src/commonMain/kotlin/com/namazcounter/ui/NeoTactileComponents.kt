@@ -1181,9 +1181,13 @@ fun PrayerActionCarousel(
         !counter.rukuSeenInCurrent &&
         counter.sajdasInCurrent == 0 &&
         !counter.jalsaSeenInCurrent
+    val cycleRestarted = rawStepCount <= 1 && maxStepReached >= 3
     val effectiveStepCount = if (cycleIsEmpty) {
         maxStepReached = 0
         0
+    } else if (cycleRestarted) {
+        maxStepReached = rawStepCount
+        rawStepCount
     } else {
         if (rawStepCount > maxStepReached) maxStepReached = rawStepCount
         maxStepReached

@@ -123,6 +123,21 @@ sealed interface TraceEvent {
         val isUserCalibrated: Boolean,
         val summary: String,
     ) : TraceEvent
+
+    data class MoveSegment(
+        override val tMs: Long,
+        val deltaHM: Float,
+        val gravAngleDeg: Float,
+        val durMs: Long,
+        val slip: Boolean,
+        val transition: String,
+        val s1: Float,
+        val s2: Float,
+        val s3: Float,
+        val s4: Float,
+        val s5: Float,
+        val rejectReason: String,
+    ) : TraceEvent
 }
 
 /** Bit flags packed into each sample's [FusionTraceSnapshot.flags] byte. */
@@ -461,6 +476,37 @@ class FusionTraceRecorder(
         pushEvent(tMs, KIND_CALIBRATION_APPLIED, if (isUserCalibrated) 1 else 0, 0, 0, 0f, 0L, summary)
     }
 
+    /** Records a closed motion-first MOVE segment with relative displacement, angle change, slip, and 5-signal scores. */
+    fun recordMoveSegment(
+        tMs: Long,
+        deltaHM: Float,
+        gravAngleDeg: Float,
+        durMs: Long,
+        slip: Boolean,
+        transition: String,
+        s1: Float,
+        s2: Float,
+        s3: Float,
+        s4: Float,
+        s5: Float,
+        rejectReason: String = "",
+    ) {
+        if (!enabled) return
+        val packedS = packSignals(s1, s2, s3, s4, s5)
+        val grav10 = (gravAngleDeg.coerceIn(0f, 360f) * 10f).toInt()
+        val text = if (rejectReason.isEmpty()) transition else "$transition|$rejectReason"
+        pushEvent(
+            tMs = tMs,
+            kind = KIND_MOVE_SEGMENT,
+            a = if (slip) 1 else 0,
+            b = grav10,
+            c = packedS,
+            f = deltaHM,
+            l = durMs,
+            text = text,
+        )
+    }
+
     private fun pushEvent(
         tMs: Long,
         kind: Byte,
@@ -769,6 +815,26 @@ class FusionTraceRecorder(
             isUserCalibrated = a != 0,
             summary = text ?: "",
         )
+        KIND_MOVE_SEGMENT -> {
+            val rawText = text ?: ""
+            val sep = rawText.indexOf('|')
+            val trans = if (sep >= 0) rawText.substring(0, sep) else rawText
+            val rej = if (sep >= 0) rawText.substring(sep + 1) else ""
+            TraceEvent.MoveSegment(
+                tMs = tMs,
+                deltaHM = f,
+                gravAngleDeg = b / 10f,
+                durMs = l,
+                slip = a != 0,
+                transition = trans,
+                s1 = unpackSignal(c, 0),
+                s2 = unpackSignal(c, 1),
+                s3 = unpackSignal(c, 2),
+                s4 = unpackSignal(c, 3),
+                s5 = unpackSignal(c, 4),
+                rejectReason = rej,
+            )
+        }
         else -> null
     }
 
@@ -815,6 +881,19 @@ class FusionTraceRecorder(
         private const val KIND_OCCLUSION_CHANGE: Byte = 8
         private const val KIND_MANUAL_ADJUST: Byte = 9
         private const val KIND_CALIBRATION_APPLIED: Byte = 10
+        private const val KIND_MOVE_SEGMENT: Byte = 11
+
+        internal fun packSignals(s1: Float, s2: Float, s3: Float, s4: Float, s5: Float): Int {
+            val q1 = (s1.coerceIn(0f, 1f) * 63f + 0.5f).toInt() and 0x3F
+            val q2 = (s2.coerceIn(0f, 1f) * 63f + 0.5f).toInt() and 0x3F
+            val q3 = (s3.coerceIn(0f, 1f) * 63f + 0.5f).toInt() and 0x3F
+            val q4 = (s4.coerceIn(0f, 1f) * 63f + 0.5f).toInt() and 0x3F
+            val q5 = (s5.coerceIn(0f, 1f) * 63f + 0.5f).toInt() and 0x3F
+            return q1 or (q2 shl 6) or (q3 shl 12) or (q4 shl 18) or (q5 shl 24)
+        }
+
+        internal fun unpackSignal(packed: Int, slot: Int): Float =
+            ((packed ushr (slot * 6)) and 0x3F) / 63f
 
         internal fun phaseFromOrd(ord: Int): PrayerPhaseState =
             PrayerPhaseState.entries.getOrElse(ord) { PrayerPhaseState.IDLE }
@@ -1029,6 +1108,17 @@ class FusionTraceSnapshot(
                 is TraceEvent.CalibrationApplied ->
                     sb.append("CALIB,").append(if (ev.isUserCalibrated) "1" else "0").append(",0,0,0,0,")
                         .append(escapeField(ev.summary))
+                is TraceEvent.MoveSegment -> {
+                    val packedS = FusionTraceRecorder.packSignals(ev.s1, ev.s2, ev.s3, ev.s4, ev.s5)
+                    val grav10 = (ev.gravAngleDeg.coerceIn(0f, 360f) * 10f).toInt()
+                    val payload = if (ev.rejectReason.isEmpty()) ev.transition else "${ev.transition}|${ev.rejectReason}"
+                    sb.append("MOVE,").append(if (ev.slip) "1" else "0").append(',')
+                        .append(grav10).append(',')
+                        .append(packedS).append(',')
+                        .append(ev.deltaHM).append(',')
+                        .append(ev.durMs).append(',')
+                        .append(escapeField(payload))
+                }
             }
             sb.append('\n')
         }
@@ -1364,6 +1454,27 @@ class FusionTraceSnapshot(
                     isUserCalibrated = a == "1",
                     summary = text,
                 )
+                "MOVE" -> {
+                    val packedS = c.toIntOrNull() ?: 0
+                    val grav10 = b.toIntOrNull() ?: 0
+                    val sep = text.indexOf('|')
+                    val trans = if (sep >= 0) text.substring(0, sep) else text
+                    val rej = if (sep >= 0) text.substring(sep + 1) else ""
+                    TraceEvent.MoveSegment(
+                        tMs = tMs,
+                        deltaHM = f,
+                        gravAngleDeg = grav10 / 10f,
+                        durMs = l,
+                        slip = a == "1",
+                        transition = trans,
+                        s1 = FusionTraceRecorder.unpackSignal(packedS, 0),
+                        s2 = FusionTraceRecorder.unpackSignal(packedS, 1),
+                        s3 = FusionTraceRecorder.unpackSignal(packedS, 2),
+                        s4 = FusionTraceRecorder.unpackSignal(packedS, 3),
+                        s5 = FusionTraceRecorder.unpackSignal(packedS, 4),
+                        rejectReason = rej,
+                    )
+                }
                 else -> null
             }
         }

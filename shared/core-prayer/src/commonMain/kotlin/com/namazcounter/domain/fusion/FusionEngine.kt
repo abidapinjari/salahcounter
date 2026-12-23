@@ -101,8 +101,14 @@ class FusionEngine(
     val cameraEvidence: CameraPoseEvidenceEvaluator = CameraPoseEvidenceEvaluator(config)
     val anchors: OnlineAnchorAdapter = OnlineAnchorAdapter(config)
     val tempoModel: TempoModel = TempoModel(config)
+    val segmenter: HoldMoveSegmenter = HoldMoveSegmenter(config)
+    val bodyModel: PersonalBodyModel = PersonalBodyModel()
+    val patternRecognizer: MotionPatternRecognizer = MotionPatternRecognizer(config, bodyModel)
     val stateMachine: PrayerStateMachine = PrayerStateMachine(config, tempoModel)
     val trace: FusionTraceRecorder = FusionTraceRecorder(enabled = traceEnabled)
+
+    /** Enables motion-first HOLD/MOVE detection in pocket modes (default true). Legacy fixed-angle path is debug-only. */
+    var motionFirstEnabled: Boolean = true
 
     private var activeProfile: CalibrationProfile = CalibrationProfile.defaultFor(initialMode)
     var lastFrameTimestampMs: Long = 0L
@@ -144,6 +150,77 @@ class FusionEngine(
         externalStepCallback?.onStep(out)
     }
 
+    // Reusable zero-allocation listener + frame scratch for motion-first pocket mode
+    private var mfFrameMs: Long = 0L
+    private var mfObservedMask: Int = PostureObservedMask.ALL
+    private var mfGateActive: Boolean = false
+    private var mfActState: ActivityState = ActivityState.STILL
+    private var mfActBits: Int = ActivityGateReason.NONE
+    private var mfAnyDecision: Boolean = false
+    private val segmentListener = object : HoldMoveSegmenter.SegmentListener {
+        override fun onHoldClosed(holdIdx: Int) {
+            patternRecognizer.onHoldClosed(mode, segmenter, holdIdx, mfFrameMs)
+        }
+
+        override fun onMoveClosed(moveIdx: Int) {
+            val dec = patternRecognizer.onMoveClosed(mode, segmenter, moveIdx, mfFrameMs)
+            val trans = if (dec.event == MotionPatternEvent.NONE) "" else dec.event.name
+            val rej = if (dec.rejectReasonCode != 0) "R${dec.rejectReasonCode}" else ""
+            if (trace.enabled) {
+                trace.recordMoveSegment(
+                    tMs = mfFrameMs,
+                    deltaHM = dec.moveDeltaHM,
+                    gravAngleDeg = dec.moveGravAngleDeg,
+                    durMs = dec.moveDurMs,
+                    slip = dec.moveIsSlip,
+                    transition = trans,
+                    s1 = dec.s1Vert,
+                    s2 = dec.s2Grav,
+                    s3 = dec.s3MotionStill,
+                    s4 = dec.s4HoldPattern,
+                    s5 = dec.s5AnglePrior,
+                    rejectReason = rej,
+                )
+            }
+            if (dec.event != MotionPatternEvent.NONE) {
+                mfAnyDecision = true
+                val out = stateMachine.applyMotionPatternDecision(
+                    mode = mode,
+                    nowMs = mfFrameMs,
+                    dec = dec,
+                    observedMask = mfObservedMask,
+                    gateActive = mfGateActive,
+                    activityState = mfActState,
+                    activityReasonBits = mfActBits,
+                )
+                if (dec.event == MotionPatternEvent.STANDING_CONFIRMED ||
+                    dec.event == MotionPatternEvent.STANDING_TURN_UPDATED
+                ) {
+                    segmenter.resetHeightToStanding()
+                    kinematics.resetHeightToQiyam()
+                    activityGate.clearCycleContamination()
+                }
+                if (dec.event == MotionPatternEvent.PATTERN_COMPLETE_COUNT &&
+                    !dec.slipInCycle &&
+                    out.eventType == FusionEventType.RAKAT_COUNTED &&
+                    out.rakatConfidence == CounterConfidence.HIGH
+                ) {
+                    bodyModel.recordConfidentRakat(
+                        descentMagM = dec.descentMagM,
+                        sajdaJalsaGravChangeDeg = dec.sjGravChangeDeg,
+                        sajdaJalsaSignedDeltaHM = dec.sjSignedDeltaHM,
+                        sajda12GravDiffDeg = dec.s12GravDiffDeg,
+                        holdSajdaMs = minOf(dec.sajda1DurMs, dec.sajda2DurMs).coerceAtLeast(200L),
+                        holdJalsaMs = dec.jalsaDurMs.coerceAtLeast(150L),
+                        typicalMoveMs = dec.moveDurMs.coerceAtLeast(150L),
+                        gyroNoiseRad = segmenter.gyroNoiseFloorRad,
+                        linNoiseMps2 = segmenter.linNoiseFloorMps2,
+                    )
+                }
+            }
+        }
+    }
+
     /** Allocation-free callback invoked for each aligned 50 Hz frame processed by [onRawEvent]. */
     fun interface StepListener {
         fun onStep(output: StateMachineStepOutput)
@@ -178,6 +255,17 @@ class FusionEngine(
 
     /** Encodes the current personal [TempoModel] for per-mode persistence. */
     fun encodeTempoModel(): String = tempoModel.encodeToString()
+
+    /** Loads a persisted per-mode relative [PersonalBodyModel] (no absolute orientation/heading). */
+    fun loadBodyModel(encoded: String?) {
+        bodyModel.loadFromString(encoded)
+        if (bodyModel.hasHistory) {
+            segmenter.seedNoiseFloors(bodyModel.gyroNoiseFloorRad, bodyModel.linNoiseFloorMps2)
+        }
+    }
+
+    /** Encodes the current personal relative [PersonalBodyModel] for per-mode persistence. */
+    fun encodeBodyModel(): String = bodyModel.encodeToString()
 
     /** Starts a guided calibration wizard or 2-second quick Qiyam re-anchor. */
     fun startCalibrationWizard(quickReanchorOnly: Boolean = false) {
@@ -238,6 +326,13 @@ class FusionEngine(
         if (profile.mode.isPocket && profile.roomLux > 1f) {
             activityGate.setPocketBaselineLux((profile.roomLux * 0.08f).coerceIn(3f, 20f))
         }
+        // Optional angle priors feed Signal 5 (bonus ONLY — never blocks a transition!)
+        patternRecognizer.setOptionalAnglePriors(
+            rukuDeg = profile.rukuFlexDeg,
+            sajdaDeg = profile.sajdaFlexDeg,
+            jalsaDeg = profile.jalsaFlexDeg,
+            enabled = profile.mode.isPocket && profile.isUserCalibrated,
+        )
         trace.recordCalibrationApplied(
             tMs = lastFrameTimestampMs,
             isUserCalibrated = profile.isUserCalibrated,
@@ -273,6 +368,15 @@ class FusionEngine(
         }
         orientation.setQiyamAnchor(currentQuat, resetHinge = true)
         kinematics.resetHeightToQiyam()
+        segmenter.resetHeightToStanding()
+        if (hasProcessedLiveFrame) {
+            patternRecognizer.setStandingReference(
+                segmenter.currentUnitGravX(),
+                segmenter.currentUnitGravY(),
+                segmenter.currentUnitGravZ(),
+                0f,
+            )
+        }
         pocketAnchorConfirmed = true
         pocketAutoAnchorStillMs = 0L
         pocketUnenclosedSinceMs = Long.MIN_VALUE
@@ -358,13 +462,19 @@ class FusionEngine(
             trace.beginFrame(frame.stepEventsSinceLastFrame)
         }
 
-        val act = activityGate.step(mode, frame, angles, cameraGuardBlocked)
+        val inMfLowPhase = mode.isPocket && motionFirstEnabled && patternRecognizer.inLowPhase
+        val act = activityGate.step(mode, frame, angles, cameraGuardBlocked, inLowPhase = inMfLowPhase)
 
         // Issue 1: pocket modes treat the initial pose as provisional and lock Qiyam only once
         // enclosed + still for ~2 s (or manual confirm when no enclosure sensors exist).
         if (mode.isPocket) {
             val hasEnclosure = frame.hasProximity || frame.hasLight
             lastHasEnclosureSensors = hasEnclosure
+
+            // Keep segmenter gravity & noise floor warm before anchor lock when motion-first is active
+            if (motionFirstEnabled && !pocketAnchorConfirmed && !frame.gapDetected) {
+                segmenter.step(frame, null)
+            }
 
             if (pendingManualStandingAnchor && orientation.hasQuaternion) {
                 quickReanchorQiyam(orientation.currentQuaternion())
@@ -396,6 +506,13 @@ class FusionEngine(
                             quickReanchorQiyam(orientation.currentQuaternion())
                             pocketAnchorLockedCount += 1
                             if (wasRemoved) {
+                                patternRecognizer.reset()
+                                patternRecognizer.setStandingReference(
+                                    segmenter.currentUnitGravX(),
+                                    segmenter.currentUnitGravY(),
+                                    segmenter.currentUnitGravZ(),
+                                    0f,
+                                )
                                 stateMachine.resetCycleForNewStart(savedCompleted)
                             }
                         }
@@ -426,42 +543,99 @@ class FusionEngine(
             }
         }
 
-        val belief = pocketMatEvidence.evaluate(
-            mode = mode,
-            frame = frame,
-            angles = angles,
-            kinematics = kin,
-            anchors = anchors,
-            comingFromSajda = stateMachine.isInPostSajdaPhase,
-            matCoverTimeoutMs = tempoModel.matCoverTimeoutMs(),
-        )
+        val useMotionFirst = mode.isPocket && motionFirstEnabled
+        val out: StateMachineStepOutput
+        val belief: PostureBelief
+        if (useMotionFirst) {
+            mfFrameMs = frame.timestampMs
+            mfObservedMask = if (mode == TrackingMode.POCKET_TROUSER) {
+                PostureObservedMask.QIYAM or PostureObservedMask.SAJDA or PostureObservedMask.JALSA
+            } else {
+                PostureObservedMask.ALL
+            }
+            mfGateActive = !act.state.allowsStateAdvance
+            mfActState = act.state
+            mfActBits = act.reasonBits
+            mfAnyDecision = false
 
-        lastSensorQuality = computeSensorQuality(frame, angles)
+            stateMachine.output.eventType = FusionEventType.NONE
+            if (frame.gapDetected) {
+                segmenter.step(frame, null)
+                patternRecognizer.onSensorGap()
+            } else {
+                val allowSegmenter = act.state != ActivityState.NOT_IN_PLACE &&
+                    (act.state != ActivityState.WALKING || patternRecognizer.inLowPhase)
+                if (allowSegmenter) {
+                    if (!patternRecognizer.hasStandingRef && orientation.hasQuaternion) {
+                        segmenter.step(frame, null)
+                        patternRecognizer.setStandingReference(
+                            segmenter.currentUnitGravX(),
+                            segmenter.currentUnitGravY(),
+                            segmenter.currentUnitGravZ(),
+                            0f,
+                        )
+                    } else {
+                        segmenter.step(frame, segmentListener)
+                    }
+                }
+            }
+            if (!mfAnyDecision) {
+                patternRecognizer.decision.clear()
+                stateMachine.applyMotionPatternDecision(
+                    mode = mode,
+                    nowMs = frame.timestampMs,
+                    dec = patternRecognizer.decision,
+                    observedMask = mfObservedMask,
+                    gateActive = mfGateActive && !patternRecognizer.inLowPhase,
+                    activityState = mfActState,
+                    activityReasonBits = mfActBits,
+                    gapDetected = frame.gapDetected,
+                    gapDurationMs = frame.gapDurationMs,
+                )
+            }
+            belief = pocketMatEvidence.belief
+            belief.observedMask = mfObservedMask
+            belief.confidence = if (segmenter.inHold) 0.9f else 0.4f
+            out = stateMachine.output
+            lastSensorQuality = computeSensorQuality(frame, angles)
+        } else {
+            belief = pocketMatEvidence.evaluate(
+                mode = mode,
+                frame = frame,
+                angles = angles,
+                kinematics = kin,
+                anchors = anchors,
+                comingFromSajda = stateMachine.isInPostSajdaPhase,
+                matCoverTimeoutMs = tempoModel.matCoverTimeoutMs(),
+            )
 
-        val out = stateMachine.step(
-            mode = mode,
-            nowMs = frame.timestampMs,
-            gapDetected = frame.gapDetected,
-            activity = act,
-            belief = belief,
-            effectiveFlexDeg = angles.flexionDeg,
-            kinematics = kin,
-            hasLinearAccel = frame.hasLinearAccel,
-            gapDurationMs = frame.gapDurationMs,
-        )
+            lastSensorQuality = computeSensorQuality(frame, angles)
 
-        if (out.confirmedQiyamHold) {
-            kinematics.resetHeightToQiyam()
-        }
-        if (out.clearCycleContamination) {
-            activityGate.clearCycleContamination()
-        }
+            out = stateMachine.step(
+                mode = mode,
+                nowMs = frame.timestampMs,
+                gapDetected = frame.gapDetected,
+                activity = act,
+                belief = belief,
+                effectiveFlexDeg = angles.flexionDeg,
+                kinematics = kin,
+                hasLinearAccel = frame.hasLinearAccel,
+                gapDurationMs = frame.gapDurationMs,
+            )
 
-        // Bounded online anchor adaptation during high-confidence still holds
-        if (mode.isPocket && kin.isStill && act.state == ActivityState.STILL && !frame.gapDetected) {
-            val holdPosture = out.state.toObservedUiPosture(belief.observedMask)
-            if (holdPosture != Posture.UNKNOWN && belief.confidence >= config.adaptMinConfidence) {
-                anchors.adapt(holdPosture, angles.flexionDeg, kin.heightRelQiyamM, belief.confidence)
+            if (out.confirmedQiyamHold) {
+                kinematics.resetHeightToQiyam()
+            }
+            if (out.clearCycleContamination) {
+                activityGate.clearCycleContamination()
+            }
+
+            // Bounded online anchor adaptation during high-confidence still holds
+            if (mode.isPocket && kin.isStill && act.state == ActivityState.STILL && !frame.gapDetected) {
+                val holdPosture = out.state.toObservedUiPosture(belief.observedMask)
+                if (holdPosture != Posture.UNKNOWN && belief.confidence >= config.adaptMinConfidence) {
+                    anchors.adapt(holdPosture, angles.flexionDeg, kin.heightRelQiyamM, belief.confidence)
+                }
             }
         }
 
@@ -780,6 +954,8 @@ class FusionEngine(
 
     fun resetCycleForNewStart(completedCount: Int = 0) {
         bumpSessionGeneration()
+        segmenter.reset()
+        patternRecognizer.reset()
         stateMachine.resetCycleForNewStart(completedCount)
         if (completedCount == 0) {
             resetTraceForNewSession()
@@ -909,6 +1085,13 @@ class FusionEngine(
         activityGate.reset()
         pocketMatEvidence.reset()
         cameraEvidence.reset(keepCalibration = keepCalibration)
+        segmenter.reset()
+        patternRecognizer.reset()
+        if (!keepTempoModel) {
+            bodyModel.reset()
+        } else if (bodyModel.hasHistory) {
+            segmenter.seedNoiseFloors(bodyModel.gyroNoiseFloorRad, bodyModel.linNoiseFloorMps2)
+        }
         stateMachine.reset(keepTempoModel = keepTempoModel)
         trace.reset()
         lastFrameTimestampMs = 0L

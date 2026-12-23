@@ -1508,6 +1508,7 @@ class PrayerStateMachine(
 
     private fun handleSingleSajdaAbort(nowMs: Long, qiyamConf: Float) {
         val hadRuku = rukuObserved
+        manualRakatCreditPending = 0
         enterState(PrayerPhaseState.QIYAM, nowMs)
         startCleanCycle(nowMs, qiyamConf)
         if (hadRuku) {
@@ -1763,7 +1764,10 @@ class PrayerStateMachine(
         sajda2PeakConf = 0f
     }
 
-    private fun startCleanCycle(nowMs: Long, qiyamConf: Float) {
+    private fun startCleanCycle(nowMs: Long, qiyamConf: Float, clearManualCredit: Boolean = true) {
+        if (clearManualCredit) {
+            manualRakatCreditPending = 0
+        }
         cycleStartMs = nowMs
         cycleQiyamMs = 0L
         cycleRukuMs = 0L
@@ -1963,6 +1967,316 @@ class PrayerStateMachine(
         rukuCandMs = 0L
         sajdaCandMs = 0L
         jalsaCandMs = 0L
+    }
+
+    /**
+     * Applies a discrete decision from [MotionPatternRecognizer] while keeping [PrayerStateMachine]
+     * as the single owner of phases, counts, Sajda Sahw, TempoModel, and Action Graph trace events.
+     */
+    fun applyMotionPatternDecision(
+        mode: TrackingMode,
+        nowMs: Long,
+        dec: MotionPatternDecision,
+        observedMask: Int,
+        gateActive: Boolean = false,
+        activityState: ActivityState = ActivityState.STILL,
+        activityReasonBits: Int = ActivityGateReason.NONE,
+        gapDetected: Boolean = false,
+        gapDurationMs: Long = 0L,
+    ): StateMachineStepOutput {
+        output.eventType = FusionEventType.NONE
+        output.confirmedQiyamHold = false
+        output.clearCycleContamination = false
+        output.rakatWithoutRuku = false
+        output.isBridgedOcclusion = false
+        output.uncertainReasonBits = UncertainRakatReason.NONE
+        output.tempoUpdated = false
+        output.isMatPhoneCovered = false
+        output.occlusionState = OcclusionState.FULL
+
+        if (sessionStopped) {
+            syncOutput(observedMask)
+            return output
+        }
+
+        if (gapDetected) {
+            val prevBeforeGap = currentState
+            if (currentState != PrayerPhaseState.IDLE && currentState != PrayerPhaseState.TASHAHHUD) {
+                currentState = PrayerPhaseState.IDLE
+                traceRecorder?.recordPhaseChange(nowMs, prevBeforeGap, PrayerPhaseState.IDLE)
+            }
+            inTransition = false
+            resetCycleFlags()
+            resetCandidateTimers()
+            if (gateHoldActive) {
+                val holdDur = if (gateHoldStartMs != Long.MIN_VALUE) (nowMs - gateHoldStartMs).coerceAtLeast(0L) else 0L
+                traceRecorder?.recordGateHoldEnd(nowMs, activityState, holdDur)
+                gateHoldActive = false
+                gateHoldStartMs = Long.MIN_VALUE
+            }
+            clearOcclusionTracking()
+            lastConfidence = CounterConfidence.UNCERTAIN
+            output.eventType = FusionEventType.GAP_FROZEN
+            output.rakatConfidence = CounterConfidence.UNCERTAIN
+            traceRecorder?.recordGapFrozen(nowMs, gapDurationMs)
+            syncOutput(observedMask)
+            return output
+        }
+
+        if (gateActive) {
+            if (!gateHoldActive) {
+                gateHoldActive = true
+                gateHoldStartMs = nowMs
+                traceRecorder?.recordGateHoldStart(nowMs, activityState, activityReasonBits)
+            }
+        } else if (gateHoldActive) {
+            val dur = if (gateHoldStartMs != Long.MIN_VALUE) (nowMs - gateHoldStartMs).coerceAtLeast(0L) else 0L
+            traceRecorder?.recordGateHoldEnd(nowMs, activityState, dur)
+            gateHoldActive = false
+            gateHoldStartMs = Long.MIN_VALUE
+        }
+
+        prevTimestampMs = nowMs
+        when (dec.event) {
+            MotionPatternEvent.NONE,
+            MotionPatternEvent.SLIP_RECOVERED,
+            -> Unit
+
+            MotionPatternEvent.STANDING_CONFIRMED,
+            MotionPatternEvent.STANDING_TURN_UPDATED,
+            -> {
+                if (currentState != PrayerPhaseState.QIYAM) {
+                    enterState(PrayerPhaseState.QIYAM, nowMs, recordPrevDwell = false)
+                }
+                qiyamObserved = true
+                if (cycleStartMs == Long.MIN_VALUE) {
+                    cycleStartMs = nowMs
+                }
+                if (dec.event == MotionPatternEvent.STANDING_CONFIRMED) {
+                    manualRakatCreditPending = 0
+                }
+                output.confirmedQiyamHold = true
+                output.clearCycleContamination = true
+            }
+
+            MotionPatternEvent.RUKU_SEEN -> {
+                if (currentState != PrayerPhaseState.RUKU) {
+                    enterState(PrayerPhaseState.RUKU, nowMs, recordPrevDwell = false)
+                }
+                rukuObserved = true
+                rukuPeakConf = maxOf(rukuPeakConf, dec.rukuConf.coerceIn(0f, 1f))
+                if (cycleStartMs == Long.MIN_VALUE) {
+                    cycleStartMs = nowMs
+                }
+            }
+
+            MotionPatternEvent.LOW_PHASE_ENTERED -> {
+                qiyamObserved = true
+                cycleStartMs = if (dec.lowPhaseStartMs != Long.MIN_VALUE) dec.lowPhaseStartMs else nowMs
+                if (dec.hadRuku) {
+                    rukuObserved = true
+                    rukuPeakConf = maxOf(rukuPeakConf, dec.rukuConf.coerceIn(0f, 1f))
+                }
+                if (currentState != PrayerPhaseState.SAJDA_1) {
+                    enterState(PrayerPhaseState.SAJDA_1, nowMs, recordPrevDwell = false)
+                }
+                sajda1Observed = true
+                sajda1PeakConf = maxOf(sajda1PeakConf, dec.confidence.coerceIn(0f, 1f))
+            }
+
+            MotionPatternEvent.SAJDA_1_ENTERED -> {
+                if (currentState != PrayerPhaseState.SAJDA_1) {
+                    enterState(PrayerPhaseState.SAJDA_1, nowMs, recordPrevDwell = false)
+                }
+                sajda1Observed = true
+                sajda1PeakConf = maxOf(sajda1PeakConf, dec.confidence.coerceIn(0f, 1f))
+                if (dec.hadRuku) {
+                    rukuObserved = true
+                    rukuPeakConf = maxOf(rukuPeakConf, dec.rukuConf.coerceIn(0f, 1f))
+                }
+            }
+
+            MotionPatternEvent.JALSA_ENTERED -> {
+                if (currentState != PrayerPhaseState.JALSA) {
+                    enterState(PrayerPhaseState.JALSA, nowMs, recordPrevDwell = false)
+                }
+                sajda1Observed = true
+                riseObserved = true
+                riseConf = maxOf(riseConf, dec.confidence.coerceIn(0f, 1f))
+            }
+
+            MotionPatternEvent.SAJDA_2_ENTERED -> {
+                if (currentState != PrayerPhaseState.SAJDA_2) {
+                    enterState(PrayerPhaseState.SAJDA_2, nowMs, recordPrevDwell = false)
+                }
+                sajda1Observed = true
+                riseObserved = true
+                sajda2Observed = true
+                sajda2PeakConf = maxOf(sajda2PeakConf, dec.confidence.coerceIn(0f, 1f))
+                if (dec.hadRuku) {
+                    rukuObserved = true
+                    rukuPeakConf = maxOf(rukuPeakConf, dec.rukuConf.coerceIn(0f, 1f))
+                }
+            }
+
+            MotionPatternEvent.PATTERN_COMPLETE_COUNT -> {
+                val spanMs = if (dec.lowPhaseStartMs != Long.MIN_VALUE) {
+                    (nowMs - dec.lowPhaseStartMs).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val roseToStanding = dec.returnedToStanding
+                if (spanMs in 1L until TempoModel.MIN_RAKAT_FLOOR_MS) {
+                    lastConfidence = CounterConfidence.UNCERTAIN
+                    output.eventType = FusionEventType.UNCERTAIN_RAKAT
+                    output.rakatScore = dec.confidence.coerceIn(0f, 1f)
+                    output.rakatConfidence = CounterConfidence.UNCERTAIN
+                    output.uncertainReasonBits = UncertainRakatReason.TOO_FAST
+                    traceRecorder?.recordRakatUncertain(nowMs, output.rakatScore, UncertainRakatReason.TOO_FAST)
+                    manualRakatCreditPending = 0
+                } else if (manualRakatCreditPending > 0) {
+                    manualRakatCreditPending -= 1
+                    lastRakatCountedMs = nowMs
+                    val conf = if (dec.slipInCycle || dec.confidence < config.rakatScoreHigh) {
+                        CounterConfidence.MEDIUM
+                    } else {
+                        CounterConfidence.HIGH
+                    }
+                    lastConfidence = conf
+                    output.eventType = FusionEventType.NONE
+                    output.rakatScore = dec.confidence.coerceIn(0f, 1f)
+                    output.rakatConfidence = conf
+                    output.rakatWithoutRuku = !dec.hadRuku
+                } else {
+                    val conf = if (dec.slipInCycle || dec.confidence < config.rakatScoreHigh) {
+                        CounterConfidence.MEDIUM
+                    } else {
+                        CounterConfidence.HIGH
+                    }
+                    completedRakats += 1
+                    lastRakatCountedMs = nowMs
+                    lastConfidence = conf
+                    val score = dec.confidence.coerceIn(0f, 1f)
+                    if (conf == CounterConfidence.HIGH && !dec.slipInCycle) {
+                        tempoModel.recordHighConfidenceRakat(
+                            qiyamMs = 0L,
+                            rukuMs = 0L,
+                            itidalMs = 0L,
+                            sajda1Ms = dec.sajda1DurMs,
+                            jalsaMs = dec.jalsaDurMs,
+                            sajda2Ms = dec.sajda2DurMs,
+                            rakatMs = if (spanMs >= TempoModel.MIN_RAKAT_FLOOR_MS) spanMs else 0L,
+                            sajdaPairSpanMs = 0L,
+                        )
+                        learnedTempoMs = tempoModel.expected(TempoSlot.RAKAT)
+                        output.tempoUpdated = true
+                    }
+                    output.eventType = FusionEventType.RAKAT_COUNTED
+                    output.rakatScore = score
+                    output.rakatConfidence = conf
+                    output.rakatWithoutRuku = !dec.hadRuku
+                    traceRecorder?.recordRakatCounted(
+                        tMs = nowMs,
+                        rakatNumber = completedRakats,
+                        score = score,
+                        confidence = conf,
+                        bridged = false,
+                        withoutRuku = !dec.hadRuku,
+                    )
+                }
+                resetCycleFlags()
+                resetSahwTracker()
+                if (roseToStanding) {
+                    enterState(PrayerPhaseState.QIYAM, nowMs, recordPrevDwell = false)
+                    startCleanCycle(nowMs, dec.confidence, clearManualCredit = true)
+                } else {
+                    enterState(PrayerPhaseState.TASHAHHUD, nowMs, recordPrevDwell = false)
+                    manualRakatCreditPending = 0
+                }
+            }
+
+            MotionPatternEvent.PATTERN_COMPLETE_UNCERTAIN -> {
+                val roseToStanding = dec.returnedToStanding
+                val score = dec.confidence.coerceIn(0f, 1f)
+                val bits = if (dec.uncertainReasonBits != UncertainRakatReason.NONE) {
+                    dec.uncertainReasonBits
+                } else {
+                    UncertainRakatReason.LOW_SCORE
+                }
+                lastConfidence = CounterConfidence.UNCERTAIN
+                output.eventType = FusionEventType.UNCERTAIN_RAKAT
+                output.rakatScore = score
+                output.rakatConfidence = CounterConfidence.UNCERTAIN
+                output.uncertainReasonBits = bits
+                traceRecorder?.recordRakatUncertain(nowMs, score, bits)
+                resetCycleFlags()
+                resetSahwTracker()
+                manualRakatCreditPending = 0
+                if (roseToStanding) {
+                    enterState(PrayerPhaseState.QIYAM, nowMs, recordPrevDwell = false)
+                    startCleanCycle(nowMs, score, clearManualCredit = true)
+                } else {
+                    enterState(PrayerPhaseState.TASHAHHUD, nowMs, recordPrevDwell = false)
+                }
+            }
+
+            MotionPatternEvent.LOW_PHASE_ENDED_UNCERTAIN -> {
+                val bits = if (dec.uncertainReasonBits != UncertainRakatReason.NONE) {
+                    dec.uncertainReasonBits
+                } else {
+                    UncertainRakatReason.LOW_SCORE
+                }
+                lastConfidence = CounterConfidence.UNCERTAIN
+                output.eventType = FusionEventType.UNCERTAIN_RAKAT
+                output.rakatScore = dec.confidence.coerceIn(0f, 1f)
+                output.rakatConfidence = CounterConfidence.UNCERTAIN
+                output.uncertainReasonBits = bits
+                traceRecorder?.recordRakatUncertain(nowMs, output.rakatScore, bits)
+                resetCycleFlags()
+                resetSahwTracker()
+                enterState(PrayerPhaseState.QIYAM, nowMs, recordPrevDwell = false)
+                startCleanCycle(nowMs, dec.confidence, clearManualCredit = true)
+            }
+
+            MotionPatternEvent.SINGLE_SAJDA_ABORT -> {
+                manualRakatCreditPending = 0
+                enterState(PrayerPhaseState.QIYAM, nowMs, recordPrevDwell = false)
+                startCleanCycle(nowMs, dec.confidence, clearManualCredit = true)
+                if (dec.hadRuku) {
+                    lastConfidence = CounterConfidence.UNCERTAIN
+                    output.eventType = FusionEventType.MISSED_SUJOOD_WARNING
+                    output.rakatConfidence = CounterConfidence.UNCERTAIN
+                }
+            }
+
+            MotionPatternEvent.SAJDA_SAHW_IN_LOW_PHASE -> {
+                if (targetRakats > 0 && completedRakats < targetRakats) {
+                    lastConfidence = CounterConfidence.UNCERTAIN
+                    output.eventType = FusionEventType.UNCERTAIN_RAKAT
+                    output.rakatScore = 0f
+                    output.rakatConfidence = CounterConfidence.UNCERTAIN
+                    output.uncertainReasonBits = UncertainRakatReason.STAND_UP_NOT_OBSERVED
+                    traceRecorder?.recordTransitionRejected(
+                        tMs = nowMs,
+                        from = PrayerPhaseState.TASHAHHUD,
+                        wanted = PrayerPhaseState.QIYAM,
+                        reason = RejectReason.STAND_UP_NOT_CONFIRMED,
+                        detailValue = dec.moveGravAngleDeg,
+                        detailBits = RejectDetailUnit.DEGREES,
+                    )
+                    traceRecorder?.recordRakatUncertain(nowMs, 0f, UncertainRakatReason.STAND_UP_NOT_OBSERVED)
+                } else {
+                    sajdaSahwCount += 1
+                    lastRakatCountedMs = nowMs
+                    output.eventType = FusionEventType.SAJDA_SAHW_DETECTED
+                    output.rakatConfidence = lastConfidence
+                    traceRecorder?.recordSajdaSahw(nowMs, sajdaSahwCount)
+                }
+            }
+        }
+
+        syncOutput(observedMask)
+        return output
     }
 
     private fun syncOutput(observedMask: Int) {

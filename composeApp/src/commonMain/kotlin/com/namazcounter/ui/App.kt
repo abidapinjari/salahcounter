@@ -1742,14 +1742,17 @@ private fun SessionScreen(
     }
     val isV3 = engineVersion == DetectionEngineVersion.V3
     val walkingGuardEnabled = remember { FusionPreferences.loadWalkingGuardEnabled() }
+    var motionFirstEnabled by remember { mutableStateOf(FusionPreferences.loadMotionFirstEnabled()) }
     var savedProfile by remember(trackingMode) {
         mutableStateOf(FusionPreferences.loadCalibrationProfile(trackingMode))
     }
     val fusionHost = remember(session, trackingMode) {
         val loaded = FusionPreferences.loadCalibrationProfile(trackingMode)
         val loadedTempo = FusionPreferences.loadTempoModelEncoded(trackingMode)
+        val loadedBodyModel = FusionPreferences.loadBodyModelEncoded(trackingMode)
         FusionPipelineHost(
             FusionEngine(initialMode = trackingMode).apply {
+                this.motionFirstEnabled = motionFirstEnabled
                 applyCalibrationProfile(loaded)
                 setRequireManualStandingAnchor(
                     trackingMode.isPocket &&
@@ -1758,6 +1761,9 @@ private fun SessionScreen(
                 )
                 if (loadedTempo.isNotBlank()) {
                     loadTempoModel(loadedTempo)
+                }
+                if (loadedBodyModel.isNotBlank()) {
+                    loadBodyModel(loadedBodyModel)
                 }
                 setTargetRakats(session.state.value.counter.target)
                 val currentCompleted = session.state.value.counter.completed
@@ -1958,6 +1964,18 @@ private fun SessionScreen(
                 taraweehCumulativeRakats = if (taraweehNow) taraweehCumulativeRakats + completedRakats else 0,
             ),
         )
+        val traceSnap = fusionHost.withEngine { it.snapshotTrace(appVersion, targetRakats) }
+        val traceSessionId = activeSessionId
+        if (traceSnap.sampleCount > 0 || traceSnap.events.isNotEmpty()) {
+            launchActionGraphIo {
+                ActionGraphStorage.saveTrace(traceSessionId, traceSnap)
+            }
+        }
+    }
+
+    /** Saves Action Graph diagnostics for any session >= 30 s, even with 0 counted rakats, without adding to history. */
+    fun saveActionGraphIfLongSession(targetRakats: Int) {
+        if ((currentTimeMillis() - activeSessionTimestamp) < 30_000L) return
         val traceSnap = fusionHost.withEngine { it.snapshotTrace(appVersion, targetRakats) }
         val traceSessionId = activeSessionId
         if (traceSnap.sampleCount > 0 || traceSnap.events.isNotEmpty()) {
@@ -2218,11 +2236,13 @@ private fun SessionScreen(
         if (latest.completed <= 0) {
             PrayerHistoryRepository.deleteSession(activeSessionId)
             SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
+            saveActionGraphIfLongSession(latest.target)
             return@LaunchedEffect
         }
         if (latest.completed <= activeMasbuqOffset && !hasPerformedProgress) {
             PrayerHistoryRepository.deleteSession(activeSessionId)
             SessionAuditRepository.deleteAudit(activeSessionId, recordTombstone = false)
+            saveActionGraphIfLongSession(latest.target)
             return@LaunchedEffect
         }
         persistCurrentSessionSnapshot(
@@ -2250,6 +2270,8 @@ private fun SessionScreen(
                     missedRukuCount = latest.rakatsWithoutRuku,
                     confidenceName = latest.confidence.name,
                 )
+            } else {
+                saveActionGraphIfLongSession(latest.target)
             }
         }
     }
@@ -2374,6 +2396,10 @@ private fun SessionScreen(
             if (fs.tempoUpdated) {
                 val encodedTempo = fusionHost.withEngine { it.encodeTempoModel() }
                 FusionPreferences.saveTempoModelEncoded(fs.mode, encodedTempo)
+                if (fs.mode.isPocket) {
+                    val encodedBody = fusionHost.withEngine { it.encodeBodyModel() }
+                    FusionPreferences.saveBodyModelEncoded(fs.mode, encodedBody)
+                }
             }
             val projected = projectFusionToSensorStatus(fs)
             if (shouldEmitSensorStatus(sensorStatus, projected, showSensorDebug, pocketShieldActive)) {
@@ -4389,6 +4415,26 @@ private fun SessionScreen(
                         }
                         sensorClassifier.reset()
                         debugLogs = debugLogBuffer.add("ENGINE", "Switched to ${next.name}", currentTimeMillis())
+                    }
+                } else {
+                    null
+                },
+                motionFirstEnabled = motionFirstEnabled,
+                onMotionFirstEnabledChange = if (PhoneDebugRecorder.isDebugBuild && trackingMode.isPocket) {
+                    { enabled ->
+                        motionFirstEnabled = enabled
+                        FusionPreferences.saveMotionFirstEnabled(enabled)
+                        fusionHost.withEngine {
+                            it.motionFirstEnabled = enabled
+                            it.reset(keepCalibration = true)
+                            it.setTargetRakats(session.state.value.counter.target)
+                            it.resetCycleForNewStart(session.state.value.counter.completed)
+                        }
+                        debugLogs = debugLogBuffer.add(
+                            "ENGINE",
+                            if (enabled) "Pocket: Motion-first" else "Pocket: Legacy angles",
+                            currentTimeMillis(),
+                        )
                     }
                 } else {
                     null

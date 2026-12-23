@@ -70,17 +70,21 @@ data class FusionConfig(
     val physioFloorJalsaMs: Long = 200L,
     val cameraSettleSpeedNormPerSec: Float = 0.28f,
 
-    // B9: State machine hysteresis & dwell guards (legacy hold fields retained for backwards config compatibility)
+    // B9: State machine hysteresis & dwell guards
     val enterP: Float = 0.70f,
     val exitP: Float = 0.40f,
     val exitHoldMs: Long = 250L,
+    @Deprecated("Unused in motion-first and event-driven V3; kept for binary/config compatibility.")
     val holdQiyamMs: Long = 500L,
+    @Deprecated("Unused in motion-first and event-driven V3; kept for binary/config compatibility.")
     val holdRukuMs: Long = 600L,
+    @Deprecated("Unused in motion-first and event-driven V3; kept for binary/config compatibility.")
     val holdSajdaMs: Long = 700L,
+    @Deprecated("Unused in motion-first and event-driven V3; kept for binary/config compatibility.")
     val holdJalsaMs: Long = 400L,
     val maxDwellGuardMs: Long = 180_000L,
 
-    // B9: Observed rise (SAJDA_1 -> JALSA) & stand-up rules
+    // B9: Observed rise (SAJDA_1 -> JALSA) & stand-up rules (legacy fixed-angle path only)
     val riseMinFlexDeg: Float = 40f,
     val riseMinHeightM: Float = 0.25f,
     val riseMinMs: Long = 200L,
@@ -122,6 +126,7 @@ data class FusionConfig(
     val rakatScoreHigh: Float = 0.80f,
 
     // B7/B9: Prayer mat sajda pair timing, optical shadow hysteresis, floor impulse, object cover guard
+    @Deprecated("Unused in event-driven V3; kept for binary/config compatibility.")
     val matHoldSajdaMs: Long = 1_500L,
     val matMinPairSpanMs: Long = 1_800L,
     val matPairGapMinMs: Long = 500L,
@@ -139,6 +144,7 @@ data class FusionConfig(
 
     // B7/B9: Trouser Ruku low-observability hold & Sajda stillness/height-drop guards
     val trouserRukuMinHoldMs: Long = 600L,
+    @Deprecated("Unused in motion-first and event-driven V3; kept for binary/config compatibility.")
     val trouserHoldSajdaStillMs: Long = 1_200L,
     val trouserSajdaMinDropM: Float = 0.30f,
 
@@ -158,6 +164,42 @@ data class FusionConfig(
 
     // Physical constants
     val gravityEarthMps2: Float = 9.80665f,
+
+    // Motion-first HOLD/MOVE segmenter limits (noise floors, hysteresis, & safety limits ONLY — NO posture angles!)
+    /** Minimum gyro noise floor (rad/s) derived from typical stationary MEMS gyro RMS (~0.015 rad/s × ~2.5). */
+    val mfGyroNoiseMinRad: Float = 0.04f,
+    /** Upper safety clamp on learned gyro noise floor (rad/s) so real moves never look still. */
+    val mfGyroNoiseMaxRad: Float = 0.35f,
+    /** Minimum smoothed linear-accel noise floor (m/s²) derived from stationary MEMS lin-accel residual (~0.03 m/s² × ~2.5). */
+    val mfLinNoiseMinMps2: Float = 0.08f,
+    /** Upper safety clamp on learned smoothed linear-accel noise floor (m/s²). */
+    val mfLinNoiseMaxMps2: Float = 0.45f,
+    /** Hysteresis multiplier to ENTER a HOLD (below noiseFloor * mult). */
+    val mfHoldEnterMult: Float = 2.8f,
+    /** Hysteresis multiplier to EXIT a HOLD (above noiseFloor * mult). */
+    val mfHoldExitMult: Float = 4.2f,
+    /** Minimum duration (ms) for a stable stillness HOLD (~200 ms prevents intra-move zero crossings from splitting). */
+    val mfMinHoldMs: Long = 200L,
+    /** Maximum brief blip (ms) bridged inside an active HOLD so small body fidgets do not split a Sajda. */
+    val mfJitterBridgeMs: Long = 160L,
+    /** Maximum duration (ms) for a single integrated MOVE buffer before safety split (8 s covers slow transitions). */
+    val mfMaxMoveMs: Long = 8_000L,
+    /** Minimum physical vertical descent (m) to start a LOW_PHASE before personal descent is learned (safety floor only). */
+    val mfMinDescentFloorM: Float = 0.14f,
+    /** Minimum physical gravity-direction change (deg) between two holds to count as a real body-pose change before learning (sensor noise floor only). */
+    val mfMinGravChangeFloorDeg: Float = 12f,
+    /** Minimum vertical displacement (m) for a move to provide vertical-signal support (integrator noise floor). */
+    val mfMinVertMoveFloorM: Float = 0.06f,
+    /** Turning-point detection minimum duration (ms) so fast reversals inside a continuous move synthesize a short hold. */
+    val mfTurningPointMinMs: Long = 140L,
+    /** Maximum duration (ms) of a move with abrupt rotation spike or tiny height change to flag as a phone slip. */
+    val mfSlipMaxVertM: Float = 0.09f,
+    /** Peak gyro rate (rad/s) above which an abrupt intra-move twist is flagged as a likely loose-pocket slip (~487 deg/s; brisk 113 deg chest bow in 0.5 s peaks near 7.4 rad/s). */
+    val mfSlipPeakGyroRad: Float = 8.5f,
+    /** Minimum ambient vibration noise-floor multiplier on Prayer Mat (7.0 * E[|noise|] ~= 5.6 sigma) to reject single-sample noise spikes while passing real floor bumps. */
+    val mfMatBumpNoiseMult: Float = 7.0f,
+    /** Minimum floor-bump safety threshold (m/s²) on Prayer Mat even on ultra-quiet sensors. */
+    val mfMatBumpAbsMinMps2: Float = 0.06f,
 ) {
     /** Uniform sample period in milliseconds derived from [motionRateHz]. */
     val frameStepMs: Long

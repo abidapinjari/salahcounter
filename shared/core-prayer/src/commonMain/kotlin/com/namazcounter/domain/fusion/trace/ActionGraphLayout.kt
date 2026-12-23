@@ -837,6 +837,20 @@ object ActionGraphLayout {
                         ),
                     )
                 }
+                is TraceEvent.MoveSegment -> {
+                    val slipTag = if (ev.slip) " [SLIP]" else ""
+                    val rejTag = if (ev.rejectReason.isNotEmpty()) " rej=${ev.rejectReason}" else ""
+                    markers.add(
+                        GraphMarker(
+                            tMs = ev.tMs,
+                            yNorm = 0.56f,
+                            argb = if (ev.slip) COL_UNCERTAIN else COL_CALIB,
+                            style = MarkerStyle.CIRCLE,
+                            label = if (ev.transition.isNotEmpty()) ev.transition else "Move",
+                            detail = "dH=${ActionGraphLayout.format2(ev.deltaHM)}m g=${ActionGraphLayout.format2(ev.gravAngleDeg)}° ${ev.durMs}ms$slipTag S=[${ActionGraphLayout.format2(ev.s1)},${ActionGraphLayout.format2(ev.s2)},${ActionGraphLayout.format2(ev.s3)},${ActionGraphLayout.format2(ev.s4)},${ActionGraphLayout.format2(ev.s5)}]$rejTag",
+                        ),
+                    )
+                }
                 is TraceEvent.PhaseChange,
                 is TraceEvent.GateHoldStart,
                 is TraceEvent.GateHoldEnd,

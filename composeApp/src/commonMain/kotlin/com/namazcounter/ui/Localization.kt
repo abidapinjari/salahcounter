@@ -495,6 +495,9 @@ interface AppStrings {
     val fusionUncertainRukuNotObserved: String
     val walkingGuardTitle: String
     val walkingGuardSubtitle: String
+    val motionFirstModeLabel: String
+    val motionFirstModeOn: String
+    val motionFirstModeOff: String
     val calibWizardTitle: String
     val calibWizardQuickTitle: String
     val calibStepStand: String

@@ -66,6 +66,8 @@ object FusionPreferences {
     private const val PREF_WALKING_GUARD = "pocket_walking_guard_enabled"
     private const val PREF_CALIB_PREFIX = "fusion_calib_v1_"
     private const val PREF_TEMPO_PREFIX = "fusion_tempo_v1_"
+    private const val PREF_BODY_MODEL_PREFIX = "fusion_body_model_v1_"
+    private const val PREF_MOTION_FIRST = "detection_motion_first_enabled"
 
     /** Defaults to [DetectionEngineVersion.V3] for both new installs and existing users. */
     fun loadEngineVersion(): DetectionEngineVersion =
@@ -99,6 +101,21 @@ object FusionPreferences {
 
     fun saveTempoModelEncoded(mode: TrackingMode, encoded: String) {
         AppPreferences.setString(PREF_TEMPO_PREFIX + mode.storageKey, encoded)
+    }
+
+    /** Defaults to `true` (motion-first HOLD/MOVE detection); false is debug-only legacy fixed-angle comparison. */
+    fun loadMotionFirstEnabled(): Boolean =
+        AppPreferences.getBoolean(PREF_MOTION_FIRST, true)
+
+    fun saveMotionFirstEnabled(enabled: Boolean) {
+        AppPreferences.setBoolean(PREF_MOTION_FIRST, enabled)
+    }
+
+    fun loadBodyModelEncoded(mode: TrackingMode): String =
+        AppPreferences.getString(PREF_BODY_MODEL_PREFIX + mode.storageKey, "")
+
+    fun saveBodyModelEncoded(mode: TrackingMode, encoded: String) {
+        AppPreferences.setString(PREF_BODY_MODEL_PREFIX + mode.storageKey, encoded)
     }
 }
 

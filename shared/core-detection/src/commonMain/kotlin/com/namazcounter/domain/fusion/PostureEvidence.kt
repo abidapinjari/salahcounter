@@ -134,6 +134,9 @@ class PostureEvidenceEvaluator(
     private var matDeepDarkHoldMs: Long = 0L
     private var matPhoneCoveredLatched: Boolean = false
     private var prevTimestampMs: Long = Long.MIN_VALUE
+    private var matNoiseFloorMps2: Float = 0.03f
+    private var matLiveRoomLux: Float = 0f
+    private var matLiveRoomLuxSamples: Int = 0
 
     /**
      * Evaluates posture evidence for one uniform-rate [FusedFrame].
@@ -315,8 +318,15 @@ class PostureEvidenceEvaluator(
         } else {
             0f
         }
-        // Require impulse clearly above quiescent sensor noise (> 5-sigma of ~0.03 m/s^2 lin-accel noise)
-        val impulseFloor = maxOf(config.matFloorImpulseMin, 0.16f)
+        val flatOk = !frame.hasGravity || frame.gz >= config.matFlatMinGravityZ
+        val proxNear = frame.hasProximity && frame.proximityNear
+        val proxFar = !frame.hasProximity || !frame.proximityNear
+
+        // Learn ambient mat vibration noise floor live while calm & uncovered (never assumes one surface)
+        if (flatOk && proxFar && vibMag < 0.14f) {
+            matNoiseFloorMps2 = (matNoiseFloorMps2 * 0.985f + vibMag * 0.015f).coerceIn(0.01f, 0.12f)
+        }
+        val impulseFloor = maxOf(config.matFloorImpulseMin, matNoiseFloorMps2 * config.mfMatBumpNoiseMult)
         if (vibMag in impulseFloor..config.matFloorImpulseMax) {
             lastFloorImpulseMs = nowMs
         }
@@ -326,9 +336,31 @@ class PostureEvidenceEvaluator(
             reasons = reasons or EvidenceReason.MAT_FLOOR_IMPULSE
         }
 
-        val roomLux = anchors.roomLux.coerceAtLeast(10f)
-        val proxNear = frame.hasProximity && frame.proximityNear
-        val proxFar = !frame.hasProximity || !frame.proximityNear
+        // Learn uncovered roomLux live when flat, still, and proximity reads far (works in dim rooms too!).
+        // While seeding the initial baseline (< 3 samples), accept uncovered flat+still readings >= 2 lux
+        // even if they fall below the default anchors.roomLux (e.g. a 15 lux Fajr/Isha room < 40 * 0.38 = 15.2).
+        val learningInitialRoomLux = matLiveRoomLuxSamples < 3
+        if (frame.hasLight && flatOk && proxFar && kinematics.isStill && frame.lightLux >= 2f &&
+            (learningInitialRoomLux || !matShadowActive)
+        ) {
+            if (matLiveRoomLuxSamples < 10) {
+                matLiveRoomLux = if (matLiveRoomLuxSamples == 0) frame.lightLux else (matLiveRoomLux * 0.7f + frame.lightLux * 0.3f)
+                matLiveRoomLuxSamples += 1
+                if (matLiveRoomLuxSamples == 3) {
+                    // Clear any premature shadow latched against the uncalibrated default roomLux
+                    matShadowActive = false
+                    matShadowConfirmedByImpulse = false
+                    matStepDropSuspected = false
+                }
+            } else {
+                matLiveRoomLux = (matLiveRoomLux * 0.992f + frame.lightLux * 0.008f).coerceAtLeast(3f)
+            }
+        }
+        val roomLux = when {
+            matLiveRoomLuxSamples >= 3 -> matLiveRoomLux.coerceAtLeast(4f)
+            anchors.roomLux > 1f -> anchors.roomLux.coerceAtLeast(4f)
+            else -> 4f
+        }
 
         // Optical shadow hysteresis with room-light-switch rejection:
         // A wall light switch drops lux precipitously in a single step with prox far.
@@ -367,7 +399,6 @@ class PostureEvidenceEvaluator(
             matStepDropSuspected = false
         }
 
-        val flatOk = !frame.hasGravity || frame.gz >= config.matFlatMinGravityZ
         val stillOk = kinematics.isStill || vibMag <= config.matFloorImpulseMax
 
         if (proxNear) reasons = reasons or EvidenceReason.MAT_PROXIMITY_NEAR
@@ -581,6 +612,9 @@ class PostureEvidenceEvaluator(
         matDeepDarkHoldMs = 0L
         matPhoneCoveredLatched = false
         prevTimestampMs = Long.MIN_VALUE
+        matNoiseFloorMps2 = 0.03f
+        matLiveRoomLux = 0f
+        matLiveRoomLuxSamples = 0
         belief.reset()
     }
 }

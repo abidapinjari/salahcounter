@@ -136,6 +136,7 @@ class ActivityGate(
         frame: FusedFrame,
         angles: BodyAngles,
         cameraGuardBlocked: Boolean = false,
+        inLowPhase: Boolean = false,
     ): ActivityGateStatus {
         val nowMs = frame.timestampMs
         var reasons = ActivityGateReason.NONE
@@ -153,7 +154,10 @@ class ActivityGate(
         }
         val linMag = if (rawLinMag.isFinite()) rawLinMag else 0f
 
-        // 1. Update walking detectors (STEP_DETECTOR + 4 s cadence autocorrelation)
+        // 1. Update walking detectors (STEP_DETECTOR + 4 s cadence autocorrelation).
+        // Step events alone MUST NEVER block, cancel, or spoil a rakat once a descent has started;
+        // treat the user as WALKING only when NOT in a low phase AND sustained walking rhythm (ACF)
+        // agrees with steps (or strong sustained cadence ACF alone when upright).
         if (frame.stepEventsSinceLastFrame > 0) {
             val stepsToAdd = frame.stepEventsSinceLastFrame.coerceAtMost(stepTimestamps.size)
             for (i in 0 until stepsToAdd) {
@@ -164,11 +168,6 @@ class ActivityGate(
         }
         val recentSteps = countStepsInWindow(nowMs)
         status.stepsInWindow = recentSteps
-        if (recentSteps >= config.walkSteps) {
-            lastWalkTriggerMs = nowMs
-            lastWalkReasonBit = ActivityGateReason.WALK_STEP_DETECTOR
-            reasons = reasons or ActivityGateReason.WALK_STEP_DETECTOR
-        }
 
         // Push (|accel| - g) into 4 s cadence buffer
         val residual = if (frame.hasAccel) {
@@ -188,14 +187,25 @@ class ActivityGate(
             framesSinceAcf = 0
             val peakAcf = computeCadenceAcfPeak()
             status.cadencePeakAcf = peakAcf
-            if (peakAcf > config.cadenceAcfMin) {
-                lastWalkTriggerMs = nowMs
-                lastWalkReasonBit = ActivityGateReason.WALK_CADENCE_ACF
-                reasons = reasons or ActivityGateReason.WALK_CADENCE_ACF
+        }
+
+        val cadenceAgreed = status.cadencePeakAcf > config.cadenceAcfMin
+        val uprightEnough = !inLowPhase && abs(angles.flexionDeg) < 40f
+        if (mode.isPocket && uprightEnough && (cadenceAgreed && (recentSteps >= config.walkSteps || status.cadencePeakAcf > config.cadenceAcfMin + 0.12f))) {
+            lastWalkTriggerMs = nowMs
+            lastWalkReasonBit = if (recentSteps >= config.walkSteps) {
+                ActivityGateReason.WALK_STEP_DETECTOR or ActivityGateReason.WALK_CADENCE_ACF
+            } else {
+                ActivityGateReason.WALK_CADENCE_ACF
             }
+            reasons = reasons or lastWalkReasonBit
+        } else if (inLowPhase) {
+            // Once a descent has started, never hold or spoil the rakat from walking triggers
+            lastWalkTriggerMs = Long.MIN_VALUE
         }
 
         val isWalking = mode.isPocket &&
+            !inLowPhase &&
             lastWalkTriggerMs != Long.MIN_VALUE &&
             (nowMs - lastWalkTriggerMs) < config.walkReleaseMs
         if (isWalking && (reasons and (ActivityGateReason.WALK_STEP_DETECTOR or ActivityGateReason.WALK_CADENCE_ACF)) == 0) {
@@ -228,38 +238,26 @@ class ActivityGate(
         }
 
         // 3. HANDLING evaluation
+        // Part 4: twist or lateral lean alone while enclosed MUST NOT trigger HANDLING (loose pockets
+        // routinely roll/slide 20-90 deg). Require evidence that the phone left the pocket (proximity
+        // far or bright lux) together with handling movement (or lack of enclosure sensors + high gyro).
         var isHandling = false
         if (mode.isPocket) {
-            // Loose trouser pockets can shift laterally/twist > 35 deg when sitting into Jalsa/Tashahhud
-            // without phone-in-hand pickup; allow up to 48 deg while stably enclosed and not spinning fast.
-            val lateralTwistLimitDeg = if (mode == TrackingMode.POCKET_TROUSER &&
-                isEnclosed &&
-                gyroMag <= config.handlingGyro
-            ) {
-                maxOf(config.handlingLeanDeg, TROUSER_ENCLOSED_HANDLING_LEAN_DEG)
-            } else {
-                config.handlingLeanDeg
-            }
-            if (angles.hingeLearned && angles.lateralDeg.isFinite() && abs(angles.lateralDeg) > lateralTwistLimitDeg) {
-                isHandling = true
-                reasons = reasons or ActivityGateReason.HANDLING_LATERAL_LEAN
-            }
-            if (angles.twistDeg.isFinite() && abs(angles.twistDeg) > lateralTwistLimitDeg) {
-                isHandling = true
-                reasons = reasons or ActivityGateReason.HANDLING_TWIST
-            }
             val proxFar = !frame.hasProximity || !frame.proximityNear
             val brightLux = frame.hasLight && frame.lightLux > pocketBaselineLux * config.handlingLuxRatio
-            if (!isEnclosed && proxFar && brightLux && gyroMag > config.handlingGyro) {
+            val leftPocketEvidence = !isEnclosed && (proxFar || brightLux)
+            if (leftPocketEvidence && gyroMag > config.handlingGyro) {
                 isHandling = true
                 reasons = reasons or ActivityGateReason.HANDLING_POCKET_REMOVED
             }
             val recentSigMotion = frame.lastSignificantMotionMs != Long.MIN_VALUE &&
                 (nowMs - frame.lastSignificantMotionMs) in 0L..config.handlingSigMotionWindowMs
-            if (recentSigMotion && gyroMag > config.handlingGyro) {
+            if (leftPocketEvidence && recentSigMotion && gyroMag > config.handlingGyro) {
                 isHandling = true
                 reasons = reasons or ActivityGateReason.HANDLING_SIG_MOTION
             }
+            // Note: lateral lean and twist while enclosed are intentionally treated as loose-pocket
+            // slips inside MotionPatternRecognizer rather than HANDLING holds.
         }
 
         // 4. NOT_IN_PLACE evaluation

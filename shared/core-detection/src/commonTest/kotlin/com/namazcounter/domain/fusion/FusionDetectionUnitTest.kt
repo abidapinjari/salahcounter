@@ -662,21 +662,22 @@ class FusionDetectionUnitTest {
             )
         }
 
-        // Same 42 deg lateral/twist when NOT enclosed (out of pocket / bright room) -> rejected as HANDLING (> 35 deg)
+        // Same 42 deg lateral/twist when NOT enclosed: calm tilt alone does NOT trigger HANDLING
+        // (old fixed-angle rule replaced); real handling motion (gyro > handlingGyro) DOES trigger HANDLING.
         gate.reset()
-        val unenclosedFrame = FusedFrame().apply {
-            hasGyro = true; wx = 0.1f; wy = 0.1f; wz = 0.1f; gyroAgeMs = 0L
+        val unenclosedMovingFrame = FusedFrame().apply {
+            hasGyro = true; wx = 1.6f; wy = 0.5f; wz = 0.4f; gyroAgeMs = 0L
             hasLinearAccel = true; linDevX = 0f; linDevY = 0f; linDevZ = 0f; linAccelAgeMs = 0L
             hasProximity = true; proximityNear = false; proximityAgeMs = 0L
             hasLight = true; lightLux = 200f; lightAgeMs = 0L
         }
         var handlingTriggered = false
         for (i in 0..25) {
-            unenclosedFrame.timestampMs = 2_000L + i * 20L
-            val status = gate.step(TrackingMode.POCKET_TROUSER, unenclosedFrame, angles)
+            unenclosedMovingFrame.timestampMs = 2_000L + i * 20L
+            val status = gate.step(TrackingMode.POCKET_TROUSER, unenclosedMovingFrame, angles)
             if (status.state == ActivityState.HANDLING) handlingTriggered = true
         }
-        assertTrue(handlingTriggered, "Unenclosed phone at 42 deg lateral/twist must trigger HANDLING")
+        assertTrue(handlingTriggered, "Unenclosed phone with handling motion (gyro > handlingGyro) must trigger HANDLING")
     }
 
     @Test

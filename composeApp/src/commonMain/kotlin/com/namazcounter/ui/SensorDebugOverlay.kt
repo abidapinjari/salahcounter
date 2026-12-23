@@ -151,6 +151,8 @@ fun SensorDebugOverlay(
     modifier: Modifier = Modifier,
     engineVersion: DetectionEngineVersion = DetectionEngineVersion.V3,
     onEngineVersionChange: ((DetectionEngineVersion) -> Unit)? = null,
+    motionFirstEnabled: Boolean = true,
+    onMotionFirstEnabledChange: ((Boolean) -> Unit)? = null,
     fusionStatus: FusionStatus? = null,
     isRecordingCsv: Boolean = false,
     hasRecordedCsv: Boolean = false,
@@ -384,6 +386,73 @@ fun SensorDebugOverlay(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = if (!isV3Selected) AppTheme.ElectricBlueTop else Color(0xFF94A3B8),
+                                    )
+                                }
+                            }
+                        }
+                        if (PhoneDebugRecorder.isDebugBuild && mode.isPocket && onMotionFirstEnabledChange != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = strings.motionFirstModeLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF94A3B8),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("debug_pocket_motion_first")
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (motionFirstEnabled) AppTheme.AccentEmerald.copy(alpha = 0.20f)
+                                            else Color.White.copy(alpha = 0.05f)
+                                        )
+                                        .border(
+                                            1.2.dp,
+                                            if (motionFirstEnabled) AppTheme.AccentEmerald else Color.White.copy(alpha = 0.14f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable { onMotionFirstEnabledChange(true) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.motionFirstModeOn,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (motionFirstEnabled) AppTheme.AccentEmerald else Color(0xFF94A3B8),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("debug_pocket_legacy_angles")
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (!motionFirstEnabled) AppTheme.AccentAmber.copy(alpha = 0.20f)
+                                            else Color.White.copy(alpha = 0.05f)
+                                        )
+                                        .border(
+                                            1.2.dp,
+                                            if (!motionFirstEnabled) AppTheme.AccentAmber else Color.White.copy(alpha = 0.14f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable { onMotionFirstEnabledChange(false) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.motionFirstModeOff,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (!motionFirstEnabled) AppTheme.AccentAmber else Color(0xFF94A3B8),
                                     )
                                 }
                             }

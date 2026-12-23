@@ -1013,4 +1013,6 @@ private fun formatInspectorEvent(ev: TraceEvent): String = when (ev) {
     is TraceEvent.OcclusionChange -> "Occlusion ${ev.from.name} → ${ev.to.name}"
     is TraceEvent.ManualAdjust -> "Manual adjust ${if (ev.delta >= 0) "+${ev.delta}" else "${ev.delta}"} → ${ev.newCompleted}"
     is TraceEvent.CalibrationApplied -> "Calibration: ${ev.summary}"
+    is TraceEvent.MoveSegment ->
+        "Move ${ev.transition}: Δh=${ActionGraphLayout.format2(ev.deltaHM)}m, g=${ActionGraphLayout.format2(ev.gravAngleDeg)}°, ${ev.durMs}ms${if (ev.slip) " [SLIP]" else ""}${if (ev.rejectReason.isNotEmpty()) " (${ev.rejectReason})" else ""}"
 }

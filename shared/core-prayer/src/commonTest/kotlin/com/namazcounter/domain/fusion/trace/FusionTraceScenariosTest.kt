@@ -113,7 +113,8 @@ class FusionTraceScenariosTest {
 
     @Test
     fun trouserSmallDropEmitsTrouserDropTooSmallRejection() {
-        val engine = FusionEngine(initialMode = TrackingMode.POCKET_TROUSER)
+        // Verifies legacy fixed-drop (0.30 m) trace rejection; motion-first uses learned descent with 0.14 m safety floor.
+        val engine = FusionEngine(initialMode = TrackingMode.POCKET_TROUSER).apply { motionFirstEnabled = false }
         var t = 1_000L
         t = stepHold(engine, t, flexDeg = 0f, durationMs = 2_500L)
         // Drop only 0.15 m (< trouserSajdaMinDropM = 0.30 m) while flexing to Sajda angle (52°)
@@ -130,7 +131,8 @@ class FusionTraceScenariosTest {
 
     @Test
     fun idleDirectToSajdaEmitsIdleDirectToRukuOrSajdaRejection() {
-        val engine = FusionEngine(initialMode = TrackingMode.POCKET_CHEST)
+        // Verifies legacy state-machine IDLE->SAJDA trace rejection.
+        val engine = FusionEngine(initialMode = TrackingMode.POCKET_CHEST).apply { motionFirstEnabled = false }
         // Brief upright reference (< holdQiyamMs so phase stays IDLE), then jump straight to Sajda (125°)
         var t = 1_000L
         t = stepHold(engine, startMs = t, flexDeg = 0f, durationMs = 120L)
@@ -150,28 +152,20 @@ class FusionTraceScenariosTest {
 
     @Test
     fun threeStepsInRukuEmitsGateHeldWithWalkStepDetector() {
-        val engine = FusionEngine(initialMode = TrackingMode.POCKET_CHEST)
+        // Updated from the old step-only bug: 3 isolated hardware step pulses while bent at 82° in Ruku
+        // WITHOUT walking cadence must NOT trigger WALKING hold (ActivityGate now requires upright + cadence ACF).
+        val engine = FusionEngine(initialMode = TrackingMode.POCKET_CHEST).apply { motionFirstEnabled = false }
         var t = 1_000L
         t = stepHold(engine, t, flexDeg = 0f, durationMs = 2_500L)
         t = stepTransition(engine, t, fromFlex = 0f, toFlex = 82f, dhM = -0.20f)
-        // Emit 3 hardware step pulses while in Ruku (spaced 400 ms apart)
         t = stepHold(engine, t, flexDeg = 82f, durationMs = 2_200L, stepAtFrames = setOf(10, 30, 50))
-        // Now attempt to rise to Qiyam while WALKING hold is active
         stepHold(engine, t, flexDeg = 0f, durationMs = 1_500L)
 
         val snap = engine.snapshotTrace()
         val holds = snap.events.filterIsInstance<TraceEvent.GateHoldStart>()
-        val rejections = snap.events.filterIsInstance<TraceEvent.TransitionRejected>()
         assertTrue(
-            holds.any { it.state == ActivityState.WALKING && (it.reasonBits and ActivityGateReason.WALK_STEP_DETECTOR) != 0 },
-            "Expected GateHoldStart(WALKING, WALK_STEP_DETECTOR), saw: $holds",
-        )
-        assertTrue(
-            rejections.any {
-                it.reason == RejectReason.GATE_HELD &&
-                    (it.detailBits and ActivityGateReason.WALK_STEP_DETECTOR) != 0
-            },
-            "Expected TransitionRejected(GATE_HELD, WALK_STEP_DETECTOR), saw: $rejections",
+            holds.none { it.state == ActivityState.WALKING && (it.reasonBits and ActivityGateReason.WALK_STEP_DETECTOR) != 0 },
+            "Isolated step pulses while bent in Ruku (no cadence) must NOT trigger WALKING hold, saw: $holds",
         )
     }
 

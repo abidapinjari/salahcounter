@@ -555,7 +555,8 @@ class FusionScenarioAcceptanceTest {
     @Test
     fun chestTwoRakatPrayerWithNoRukuOnRakat2CountsOneAndEmitsUncertainRukuNotObserved() {
         val gen = SyntheticPrayerGenerator(seed = 1204L)
-        val engine = FusionEngine(TrackingMode.POCKET_CHEST)
+        // Asserts legacy rule rejecting chest rakats without Ruku; motion-first counts A->B->A2 and treats Ruku as optional bonus.
+        val engine = FusionEngine(TrackingMode.POCKET_CHEST).apply { motionFirstEnabled = false }
         val uncertainReasons = mutableListOf<Int>()
         val wps = listOf(
             // Initial Qiyam + Rakat 1 (full with Ruku)
@@ -596,7 +597,8 @@ class FusionScenarioAcceptanceTest {
         // 3a. With continuous small motion (0.4 m/s^2, no 1.2s stillness)
         run {
             val gen = SyntheticPrayerGenerator(seed = 1205L)
-            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            // Asserts legacy fixed Jalsa angle band (30 deg rejected) and unfiltered isStill (0.40 m/s^2 rejected).
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER).apply { motionFirstEnabled = false }
             val wps = listOf(
                 gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 3_000L, 200L),
                 SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 900L, holdLinNoiseMps2 = 0.40f),
@@ -611,7 +613,7 @@ class FusionScenarioAcceptanceTest {
         // 3b. Even if kneeling holds are still, half-rising to 30 deg (not entering Jalsa band) must count 0 rakats
         run {
             val gen = SyntheticPrayerGenerator(seed = 1206L)
-            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER).apply { motionFirstEnabled = false }
             val wps = listOf(
                 gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 3_000L, 200L),
                 SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.45f, holdMs = 3_000L, transitionMs = 900L),
@@ -1112,7 +1114,8 @@ class FusionScenarioAcceptanceTest {
         // 1. With linear accel present, shallow height drop (-0.18 m > -0.30 m) must block Sajda entry
         run {
             val gen = SyntheticPrayerGenerator(seed = 1403L)
-            val engine = FusionEngine(TrackingMode.POCKET_TROUSER)
+            // Asserts legacy fixed trouserSajdaMinDropM (0.30 m); motion-first uses learned descent with 0.14 m safety floor.
+            val engine = FusionEngine(TrackingMode.POCKET_TROUSER).apply { motionFirstEnabled = false }
             val wps = listOf(
                 gen.waypointFor(TrackingMode.POCKET_TROUSER, "QIYAM", 4_000L, 200L),
                 SyntheticPrayerGenerator.MotionWaypoint(flexDeg = 52f, heightM = -0.18f, holdMs = 3_000L, transitionMs = 900L),
